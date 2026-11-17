@@ -12,12 +12,30 @@ const cache = new Map<string, { data: any, expiry: number }>();
 const CACHE_TTL = 24 * 60 * 60 * 1000;
 
 import { generateMoodPlaylist } from './src/server/moodPlaylist';
+import { fetchPinterestBoardImages } from './src/server/pinterest';
 
 // Custom plugin to mimic Vercel's API routes locally
 const vercelApiPlugin = () => ({
   name: 'vercel-api-plugin',
   configureServer(server: any) {
     server.middlewares.use(async (req: any, res: any, next: any) => {
+      if (req.url?.startsWith('/api/pinterest-board')) {
+        try {
+          const urlObj = new URL(req.url, 'http://localhost');
+          const boardUrl = urlObj.searchParams.get('boardUrl') || undefined;
+          const images = await fetchPinterestBoardImages(boardUrl);
+          res.setHeader('Content-Type', 'application/json');
+          res.statusCode = 200;
+          res.end(JSON.stringify({ images, count: images.length }));
+        } catch (e: any) {
+          console.error('[Pinterest API Plugin Error]', e);
+          res.setHeader('Content-Type', 'application/json');
+          res.statusCode = 500;
+          res.end(JSON.stringify({ error: e.message, images: [] }));
+        }
+        return;
+      }
+
       if (req.url === '/api/mood-playlist' && req.method === 'POST') {
         let body = '';
         req.on('data', (chunk: any) => { body += chunk.toString(); });

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { TRACK_LIST } from '../data/cyberData';
-import { Play, Pause, SkipBack, SkipForward, Disc, ListMusic, Volume2, X, Shuffle, Timer, Minimize2, Maximize2, Sparkles } from 'lucide-react';
+import { Play, Pause, SkipBack, SkipForward, Disc, ListMusic, Volume2, X, Shuffle, Timer, Minimize2, Maximize2, Sparkles, Eye } from 'lucide-react';
 import { retroAudio } from '../utils/audio';
 import { xaliPlaylist } from '../data/xaliPlaylist';
 import { MoodMixSelector } from './MoodMixSelector';
@@ -65,9 +65,22 @@ const MagicDust = ({ isPlaying }: { isPlaying: boolean }) => {
 interface MusicPlayerProps {
   onTrackChange?: (index: number) => void;
   onPlayStateChange?: (isPlaying: boolean) => void;
+  onSongEnded?: () => void;
+  isContainMode?: boolean;
+  onToggleFitMode?: () => void;
+  isZenMode?: boolean;
+  onToggleZenMode?: () => void;
 }
 
-export const MusicPlayer: React.FC<MusicPlayerProps> = ({ onTrackChange, onPlayStateChange }) => {
+export const MusicPlayer: React.FC<MusicPlayerProps> = ({ 
+  onTrackChange, 
+  onPlayStateChange, 
+  onSongEnded,
+  isContainMode,
+  onToggleFitMode,
+  isZenMode,
+  onToggleZenMode
+}) => {
   const [currentPlaylist, setCurrentPlaylist] = useState(TRACK_LIST);
   const [currentPlaylistName, setCurrentPlaylistName] = useState('default');
   const [currentTrackIndex, setCurrentTrackIndex] = useState(0);
@@ -89,30 +102,59 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ onTrackChange, onPlayS
   const progressIntervalRef = useRef<number | null>(null);
   const sleepTimerIntervalRef = useRef<number | null>(null);
   const onStateChangeRef = useRef<any>(null);
+  const onSongEndedRef = useRef<any>(null);
+  const onTrackChangeRef = useRef<any>(onTrackChange);
+  const onPlayStateChangeRef = useRef<any>(onPlayStateChange);
+  const currentTrackIndexRef = useRef(currentTrackIndex);
+  const currentPlaylistRef = useRef(currentPlaylist);
   const handleKeyDownRef = useRef<any>(null);
   const currentTrack = currentPlaylist[currentTrackIndex] || currentPlaylist[0];
 
   useEffect(() => {
-    if (onTrackChange) {
-      onTrackChange(currentTrackIndex);
-    }
-  }, [currentTrackIndex, onTrackChange]);
+    currentTrackIndexRef.current = currentTrackIndex;
+  }, [currentTrackIndex]);
 
   useEffect(() => {
-    if (onPlayStateChange) {
-      onPlayStateChange(isPlaying);
+    currentPlaylistRef.current = currentPlaylist;
+  }, [currentPlaylist]);
+
+  useEffect(() => {
+    onSongEndedRef.current = onSongEnded;
+  }, [onSongEnded]);
+
+  useEffect(() => {
+    onTrackChangeRef.current = onTrackChange;
+  }, [onTrackChange]);
+
+  useEffect(() => {
+    onPlayStateChangeRef.current = onPlayStateChange;
+  }, [onPlayStateChange]);
+
+  useEffect(() => {
+    if (onTrackChangeRef.current) {
+      onTrackChangeRef.current(currentTrackIndex);
     }
-  }, [isPlaying, onPlayStateChange]);
+  }, [currentTrackIndex]);
+
+  useEffect(() => {
+    if (onPlayStateChangeRef.current) {
+      onPlayStateChangeRef.current(isPlaying);
+    }
+  }, [isPlaying]);
 
   onStateChangeRef.current = (e: any) => {
-    if (e.data === window.YT.PlayerState.PLAYING) {
+    if (e.data === window.YT?.PlayerState?.PLAYING || e.data === 1) {
       setIsPlaying(true);
       setPlayHistory(prev => [currentTrack, ...prev].slice(0, 20)); // Keep last 20
     }
-    if (e.data === window.YT.PlayerState.PAUSED) {
+    if (e.data === window.YT?.PlayerState?.PAUSED || e.data === 2) {
       setIsPlaying(false);
     }
-    if (e.data === window.YT.PlayerState.ENDED) {
+    // YouTube Player State 0 = ENDED (Song Finished)
+    if (e.data === window.YT?.PlayerState?.ENDED || e.data === 0) {
+      if (onSongEndedRef.current) {
+        onSongEndedRef.current();
+      }
       goToTrack('next', true);
     }
   };
@@ -226,48 +268,63 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ onTrackChange, onPlayS
     };
   }, [sleepTimer]);
 
-  const goToTrack = (direction: 'next' | 'prev' | number, autoplay: boolean) => {
+  const goToTrack = (direction: 'next' | 'prev' | number, autoplay: boolean = true) => {
     setProgress(0);
     setCurrentTime(0);
-    setCurrentTrackIndex((prev) => {
-      let nextIdx: number;
-      const playlist = currentPlaylist;
-      
-      if (direction === 'next') {
-        if (isShuffle && playlist.length > 1) {
-          do {
-            nextIdx = Math.floor(Math.random() * playlist.length);
-          } while (nextIdx === prev);
-        } else {
-          nextIdx = (prev + 1) % playlist.length;
-        }
-      }
-      else if (direction === 'prev') {
-        nextIdx = (prev - 1 + playlist.length) % playlist.length;
-      }
-      else {
-        nextIdx = direction;
-      }
 
-      const p = playerRef.current;
-      if (p && playerReady) {
+    const playlist = currentPlaylistRef.current || currentPlaylist;
+    if (!playlist || playlist.length === 0) return;
+
+    let nextIdx: number;
+    const currentIdx = currentTrackIndexRef.current;
+
+    if (direction === 'next') {
+      if (isShuffle && playlist.length > 1) {
+        do {
+          nextIdx = Math.floor(Math.random() * playlist.length);
+        } while (nextIdx === currentIdx);
+      } else {
+        nextIdx = (currentIdx + 1) % playlist.length;
+      }
+    } else if (direction === 'prev') {
+      nextIdx = (currentIdx - 1 + playlist.length) % playlist.length;
+    } else {
+      nextIdx = typeof direction === 'number' ? direction : 0;
+    }
+
+    // Synchronously update track index
+    setCurrentTrackIndex(nextIdx);
+    currentTrackIndexRef.current = nextIdx;
+
+    const nextTrack = playlist[nextIdx];
+    const p = playerRef.current;
+
+    if (p && nextTrack?.youtubeId) {
+      try {
         if (autoplay) {
-          p.loadVideoById(currentPlaylist[nextIdx].youtubeId);
+          if (typeof p.loadVideoById === 'function') {
+            p.loadVideoById(nextTrack.youtubeId);
+          }
           setIsPlaying(true);
         } else {
-          p.cueVideoById(currentPlaylist[nextIdx].youtubeId);
+          if (typeof p.cueVideoById === 'function') {
+            p.cueVideoById(nextTrack.youtubeId);
+          }
           setIsPlaying(false);
         }
+      } catch (err) {
+        console.error('[YouTube Playback Error]', err);
       }
-      return nextIdx;
-    });
+    }
   };
 
-  const handleStartAudio = () => {
+  const handleStartAudio = (e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
     retroAudio.playKeyClick();
     setHasUserInteracted(true);
-    if (playerRef.current && playerReady) {
-      playerRef.current.playVideo();
+    const p = playerRef.current;
+    if (p && typeof p.playVideo === 'function') {
+      p.playVideo();
       setIsPlaying(true);
     }
   };
@@ -276,9 +333,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ onTrackChange, onPlayS
     if (customTracks) {
       setCurrentPlaylistName(playlistName);
       setCurrentPlaylist(customTracks);
+      currentPlaylistRef.current = customTracks;
       setCurrentTrackIndex(0);
-      if (playerRef.current && playerReady) {
-        playerRef.current.loadVideoById(customTracks[0].youtubeId);
+      currentTrackIndexRef.current = 0;
+      const p = playerRef.current;
+      if (p && typeof p.loadVideoById === 'function' && customTracks[0]?.youtubeId) {
+        p.loadVideoById(customTracks[0].youtubeId);
         setIsPlaying(true);
       }
       return;
@@ -287,21 +347,42 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ onTrackChange, onPlayS
     setCurrentPlaylistName(playlistName);
     const newPlaylist = playlistName === 'xali' ? xaliTracks : TRACK_LIST;
     setCurrentPlaylist(newPlaylist);
+    currentPlaylistRef.current = newPlaylist;
     setCurrentTrackIndex(0);
+    currentTrackIndexRef.current = 0;
     
-    if (playerRef.current && playerReady) {
-      playerRef.current.loadVideoById(newPlaylist[0].youtubeId);
+    const p = playerRef.current;
+    if (p && typeof p.loadVideoById === 'function' && newPlaylist[0]?.youtubeId) {
+      p.loadVideoById(newPlaylist[0].youtubeId);
       setIsPlaying(true);
     }
   };
 
-  const handlePlayPause = () => {
+  const handlePlayPause = (e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
     retroAudio.playKeyClick();
     if (!hasUserInteracted) setHasUserInteracted(true);
     const p = playerRef.current;
-    if (p && playerReady) {
-      if (isPlaying) p.pauseVideo();
-      else p.playVideo();
+    if (p) {
+      try {
+        const state = typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
+        // YouTube State: 1 = PLAYING, 3 = BUFFERING
+        if (state === 1 || state === 3) {
+          p.pauseVideo();
+          setIsPlaying(false);
+        } else {
+          p.playVideo();
+          setIsPlaying(true);
+        }
+      } catch {
+        if (isPlaying && typeof p.pauseVideo === 'function') {
+          p.pauseVideo();
+          setIsPlaying(false);
+        } else if (typeof p.playVideo === 'function') {
+          p.playVideo();
+          setIsPlaying(true);
+        }
+      }
     }
   };
 
@@ -345,19 +426,22 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ onTrackChange, onPlayS
     return () => window.removeEventListener('keydown', handler);
   }, []);
 
-  const handleNext = () => {
+  const handleNext = (e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
     retroAudio.playKeyClick();
-    setHasUserInteracted(true);
+    if (!hasUserInteracted) setHasUserInteracted(true);
     goToTrack('next', true);
   };
 
-  const handlePrev = () => {
+  const handlePrev = (e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
     retroAudio.playKeyClick();
-    setHasUserInteracted(true);
+    if (!hasUserInteracted) setHasUserInteracted(true);
     goToTrack('prev', true);
   };
 
-  const handleSelectTrack = (idx: number) => {
+  const handleSelectTrack = (idx: number, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
     retroAudio.playKeyClick();
     setHasUserInteracted(true);
     goToTrack(idx, true);
@@ -367,7 +451,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ onTrackChange, onPlayS
   const handleSeek = (newPct: number) => {
     setProgress(newPct);
     const p = playerRef.current;
-    if (p && playerReady && duration > 0) {
+    if (p && duration > 0 && typeof p.seekTo === 'function') {
       const seekSeconds = (newPct / 100) * duration;
       p.seekTo(seekSeconds, true);
       setCurrentTime(seekSeconds);
@@ -450,10 +534,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ onTrackChange, onPlayS
       )}
 
       {/* Floating Glassmorphic Container for Badges and Music Bar */}
-      <div className="fixed bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 w-[98%] sm:w-[80%] max-w-2xl z-40 flex flex-col gap-2">
+      <div 
+        onClick={(e) => e.stopPropagation()} 
+        className="fixed bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 w-[98%] sm:w-[80%] max-w-2xl z-40 flex flex-col gap-2"
+      >
         
-        {/* Brand Logo & Online Status (Moved from Navbar) */}
-        <div className="flex justify-center items-center gap-1.5 sm:gap-2.5">
+        {/* Brand Logo & Online Status & Smart Controls */}
+        <div className="flex justify-center items-center flex-wrap gap-1.5 sm:gap-2">
           <div className="flex items-center gap-1.5 bg-cyan-950/60 backdrop-blur-md px-3 py-1 rounded-full border border-cyan-500/30 shadow-[0_0_12px_rgba(6,182,212,0.2)] text-[10px] sm:text-xs font-mono">
             <Sparkles className="w-3 h-3 text-cyan-400 animate-pulse" />
             <span className="font-bold text-cyan-300 tracking-wider">@akramiyi</span>
@@ -463,10 +550,48 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ onTrackChange, onPlayS
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_#10b981]" />
             <span className="text-slate-300 font-medium whitespace-nowrap">37 online</span>
           </div>
+
+          {/* Smart Fit / Fill Wallpaper Toggle Button */}
+          {onToggleFitMode && (
+            <button
+              type="button"
+              onClick={onToggleFitMode}
+              className="flex items-center gap-1 bg-black/40 hover:bg-black/60 active:scale-95 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/10 shadow-lg text-[10px] sm:text-xs font-mono text-slate-300 hover:text-white transition-all cursor-pointer touch-manipulation"
+              title={isContainMode ? "Switch to Fill Screen (Crop)" : "Switch to Fit Full Image (No Crop)"}
+            >
+              {isContainMode ? (
+                <>
+                  <Maximize2 className="w-3 h-3 text-red-400" />
+                  <span>Fit</span>
+                </>
+              ) : (
+                <>
+                  <Minimize2 className="w-3 h-3 text-cyan-400" />
+                  <span>Fill</span>
+                </>
+              )}
+            </button>
+          )}
+
+          {/* Zen View Mode Toggle */}
+          {onToggleZenMode && (
+            <button
+              type="button"
+              onClick={onToggleZenMode}
+              className="flex items-center gap-1 bg-black/40 hover:bg-black/60 active:scale-95 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/10 shadow-lg text-[10px] sm:text-xs font-mono text-slate-300 hover:text-white transition-all cursor-pointer touch-manipulation"
+              title={isZenMode ? "Show Titles" : "Zen Mode (Hide Titles)"}
+            >
+              <Eye className="w-3 h-3 text-amber-400" />
+              <span>{isZenMode ? "Zen On" : "Zen"}</span>
+            </button>
+          )}
         </div>
 
         {/* Music Bar */}
-        <div className="bg-gradient-to-r from-[#4a3b32]/95 to-[#933d35]/95 backdrop-blur-xl border border-white/10 rounded-full p-2 sm:p-2.5 shadow-[0_20px_50px_rgba(0,0,0,0.5)] flex items-center justify-between gap-0.5 sm:gap-5 text-white transition-all duration-500 w-full">
+        <div 
+          onClick={(e) => e.stopPropagation()}
+          className="bg-gradient-to-r from-[#4a3b32]/95 to-[#933d35]/95 backdrop-blur-xl border border-white/10 rounded-full p-2 sm:p-2.5 shadow-[0_20px_50px_rgba(0,0,0,0.5)] flex items-center justify-between gap-0.5 sm:gap-4 text-white transition-all duration-500 w-full"
+        >
           
           {/* LEFT: Album Art */}
           <div className="flex-shrink-0 relative">
@@ -477,8 +602,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ onTrackChange, onPlayS
               </>
             )}
             <div
-              onClick={() => setShowTracklist(!showTracklist)}
-              className="relative w-12 h-12 sm:w-16 sm:h-16 rounded-full overflow-hidden border-2 sm:border-4 border-[#5b4a40] cursor-pointer shadow-lg group z-10"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowTracklist(!showTracklist);
+              }}
+              className="relative w-12 h-12 sm:w-16 sm:h-16 rounded-full overflow-hidden border-2 sm:border-4 border-[#5b4a40] cursor-pointer shadow-lg group z-10 touch-manipulation"
             >
               <img
                 src={currentTrack.coverUrl}
@@ -511,9 +639,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ onTrackChange, onPlayS
                   step={0.1}
                   value={progress}
                   onChange={(e) => handleSeek(parseFloat(e.target.value))}
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10 touch-manipulation"
                 />
-                <div className="w-full bg-black/20 h-1.5 rounded-full overflow-hidden relative">
+                <div className="w-full bg-black/20 h-1.5 rounded-full overflow-hidden relative pointer-events-none">
                   <div className="bg-white/90 h-full rounded-full transition-all duration-150" style={{ width: `${progress}%` }} />
                 </div>
                 <div
@@ -528,44 +656,68 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ onTrackChange, onPlayS
           </div>
 
           {/* RIGHT: Controls */}
-          <div className="flex items-center gap-0.5 sm:gap-5 flex-shrink-0 pr-1 sm:pr-4">
+          <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0 pr-1 sm:pr-3">
             {!hasUserInteracted && (
               <button
+                type="button"
                 onClick={handleStartAudio}
-                className="hidden md:flex px-3 py-1.5 rounded-full bg-white/20 hover:bg-white/30 text-white font-mono font-bold text-xs animate-pulse shadow-lg items-center gap-1.5 transition-colors"
+                className="hidden md:flex px-3 py-1.5 rounded-full bg-white/20 hover:bg-white/30 text-white font-mono font-bold text-xs animate-pulse shadow-lg items-center gap-1.5 transition-colors cursor-pointer touch-manipulation"
               >
                 <Volume2 className="w-3.5 h-3.5" />
                 <span>PLAY</span>
               </button>
             )}
 
-            <button onClick={handlePrev} className="p-1 sm:p-0 text-white/70 hover:text-white transition-transform active:scale-90" title="Previous Song">
+            <button 
+              type="button"
+              onClick={handlePrev} 
+              className="p-2 sm:p-2 rounded-full text-white/80 hover:text-white hover:bg-white/10 transition-transform active:scale-90 flex items-center justify-center cursor-pointer touch-manipulation" 
+              title="Previous Song"
+            >
               <SkipBack className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
             </button>
 
             <button
+              type="button"
               onClick={handlePlayPause}
-              className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-white text-black flex items-center justify-center shadow-xl hover:scale-105 active:scale-95 transition-transform mx-1 sm:mx-0 shrink-0"
+              className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-white text-black flex items-center justify-center shadow-xl hover:scale-105 active:scale-95 transition-transform mx-1 shrink-0 cursor-pointer touch-manipulation"
               title={isPlaying ? 'Pause' : 'Play'}
             >
-              {isPlaying ? <Pause className="w-5 h-5 sm:w-6 sm:h-6 fill-current" /> : <Play className="w-5 h-5 sm:w-6 sm:h-6 fill-current ml-1" />}
+              {isPlaying ? <Pause className="w-5 h-5 sm:w-6 sm:h-6 fill-current" /> : <Play className="w-5 h-5 sm:w-6 sm:h-6 fill-current ml-0.5" />}
             </button>
 
-            <button onClick={handleNext} className="p-1 sm:p-0 text-white/70 hover:text-white transition-transform active:scale-90" title="Next Song">
+            <button 
+              type="button"
+              onClick={handleNext} 
+              className="p-2 sm:p-2 rounded-full text-white/80 hover:text-white hover:bg-white/10 transition-transform active:scale-90 flex items-center justify-center cursor-pointer touch-manipulation" 
+              title="Next Song"
+            >
               <SkipForward className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
             </button>
             
             {/* Secondary Controls */}
-            <div className="flex items-center gap-1 sm:gap-3 pl-1 sm:pl-2 border-l border-white/20 ml-1 sm:ml-2">
+            <div className="flex items-center gap-1 pl-1 sm:pl-2 border-l border-white/20 ml-1">
               <button 
-                onClick={() => setIsShuffle(!isShuffle)} 
-                className={`hidden sm:block transition-transform active:scale-90 ${isShuffle ? 'text-white' : 'text-white/40 hover:text-white/70'}`} 
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsShuffle(!isShuffle);
+                }} 
+                className={`hidden sm:flex p-2 rounded-full hover:bg-white/10 transition-transform active:scale-90 items-center justify-center cursor-pointer touch-manipulation ${isShuffle ? 'text-white' : 'text-white/40 hover:text-white/70'}`} 
                 title="Shuffle"
               >
                 <Shuffle className="w-4 h-4 sm:w-5 sm:h-5" />
               </button>
 
-              <button onClick={() => setShowTracklist(!showTracklist)} className="p-1 sm:p-0 text-white/70 hover:text-white transition-transform active:scale-90" title="Toggle Playlist">
+              <button 
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowTracklist(!showTracklist);
+                }} 
+                className="p-2 rounded-full text-white/80 hover:text-white hover:bg-white/10 transition-transform active:scale-90 flex items-center justify-center cursor-pointer touch-manipulation" 
+                title="Toggle Playlist"
+              >
                 <ListMusic className="w-4 h-4 sm:w-5 sm:h-5" />
               </button>
             </div>
