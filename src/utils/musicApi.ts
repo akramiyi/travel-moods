@@ -2,6 +2,7 @@
 // Unified API fetcher for the dedicated Music tab (/api/music/tracks & /api/music/search)
 
 import { Track } from '../types';
+import { SEARCH_TRACKS } from '../data/searchTracks';
 
 export interface MusicFetchResult {
   tracks: Track[];
@@ -43,8 +44,39 @@ export async function fetchMusicTracks(options?: {
 }
 
 export async function searchMusicTracks(query: string, limit: number = 16): Promise<MusicFetchResult> {
+  const trimmed = query.trim();
+  const qLower = trimmed.toLowerCase();
+
+  if (qLower) {
+    const localMatches: Track[] = SEARCH_TRACKS.filter(
+      (t) => t.title.toLowerCase().includes(qLower) || t.artist.toLowerCase().includes(qLower)
+    )
+      .slice(0, limit)
+      .map((t) => ({
+        id: t.id,
+        youtubeId: t.id,
+        title: t.title,
+        artist: t.artist,
+        album: 'Travel Moods',
+        year: '',
+        duration: '',
+        coverUrl: t.artwork,
+        stream_url: t.stream_url,
+        audioUrl: buildProxyStreamUrl(t.stream_url),
+        lyricsSnippet: '',
+      }));
+
+    if (localMatches.length > 0) {
+      return {
+        tracks: localMatches,
+        provider: 'local',
+        hasJamendoKey: false,
+      };
+    }
+  }
+
   const res = await fetch(
-    `/api/music/search?q=${encodeURIComponent(query.trim())}&limit=${limit}`
+    `/api/music/search?q=${encodeURIComponent(trimmed)}&limit=${limit}`
   );
   if (!res.ok) {
     throw new Error(`Search request failed (${res.status})`);
