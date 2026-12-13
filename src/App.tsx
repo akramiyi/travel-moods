@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Navbar } from './components/Navbar';
 import { MusicPlayer } from './components/MusicPlayer';
 import { MusicPage } from './components/MusicPage';
+import { LandingPage } from './components/LandingPage';
 import { InstallPrompt } from './components/InstallPrompt';
 import { Track } from './types';
 import travelHeroImage from './assets/images/travel_jeep_mountain_1786438872225.jpg';
@@ -38,13 +39,16 @@ const FALLBACK_WALLPAPERS: string[] = [
   mobileBg16, mobileBg17, mobileBg18, mobileBg19, mobileBg20,
 ];
 
-function getTabFromPath(): 'moods' | 'music' {
-  if (typeof window === 'undefined') return 'moods';
-  return window.location.pathname.toLowerCase().startsWith('/music') ? 'music' : 'moods';
+function getTabFromPath(): 'landing' | 'moods' | 'music' {
+  if (typeof window === 'undefined') return 'landing';
+  const path = window.location.pathname.toLowerCase();
+  if (path.startsWith('/music')) return 'music';
+  if (path.startsWith('/moods')) return 'moods';
+  return 'landing';
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'moods' | 'music'>(getTabFromPath);
+  const [activeTab, setActiveTab] = useState<'landing' | 'moods' | 'music'>(getTabFromPath);
   const [wallpapers, setWallpapers] = useState<string[]>(FALLBACK_WALLPAPERS);
   const wallpapersRef = useRef<string[]>(wallpapers);
   const [currentBgIndex, setCurrentBgIndex] = useState(0);
@@ -155,7 +159,20 @@ export default function App() {
 
   const currentWallpaper = wallpapers[currentBgIndex] || FALLBACK_WALLPAPERS[0];
   const prevWallpaper = prevBgIndex !== null ? wallpapers[prevBgIndex] : null;
-  const hideBrandBadge = (activeTab === 'moods' && isZenMode) || isDrawerOpen || activeTab === 'music';
+  const hideBrandBadge =
+    activeTab === 'landing' ||
+    (activeTab === 'moods' && isZenMode) ||
+    isDrawerOpen ||
+    activeTab === 'music';
+
+  if (activeTab === 'landing') {
+    return (
+      <>
+        <LandingPage onSelectMode={handleTabChange} />
+        <InstallPrompt />
+      </>
+    );
+  }
 
   return (
     <div className="relative min-h-dvh bg-black text-white font-sans selection:bg-red-500 selection:text-white overflow-hidden">
