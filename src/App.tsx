@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Navbar } from './components/Navbar';
 import { MusicPlayer } from './components/MusicPlayer';
+import { MusicPage } from './components/MusicPage';
 import { InstallPrompt } from './components/InstallPrompt';
+import { Track } from './types';
 import travelHeroImage from './assets/images/travel_jeep_mountain_1786438872225.jpg';
 import mobileBg1 from './assets/images/mobile_bg_1.jpg';
 import mobileBg2 from './assets/images/mobile_bg_2.jpg';
@@ -37,11 +39,19 @@ const FALLBACK_WALLPAPERS: string[] = [
 ];
 
 export default function App() {
+  const [activeTab, setActiveTab] = useState<'moods' | 'music'>('moods');
   const [wallpapers, setWallpapers] = useState<string[]>(FALLBACK_WALLPAPERS);
   const wallpapersRef = useRef<string[]>(wallpapers);
   const [currentBgIndex, setCurrentBgIndex] = useState(0);
   const [prevBgIndex, setPrevBgIndex] = useState<number | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [activeTrack, setActiveTrack] = useState<Track | undefined>(undefined);
+  const [externalPlayRequest, setExternalPlayRequest] = useState<{
+    tracks: Track[];
+    index: number;
+    label: string;
+    nonce: number;
+  } | null>(null);
   const [isContainMode, setIsContainMode] = useState(false);
   const [isZenMode, setIsZenMode] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -114,73 +124,83 @@ export default function App() {
     });
   }, []);
 
-  const handleTrackChange = useCallback(
-    () => {
-      if (isInitialMount.current) {
-        isInitialMount.current = false;
-        return;
-      }
-      changeBackgroundImage();
-    },
-    [changeBackgroundImage]
-  );
+  const handleTrackChange = useCallback(() => {
+    if (isInitialMount.current) {
+      isInitialMount.current = false;
+      return;
+    }
+    changeBackgroundImage();
+  }, [changeBackgroundImage]);
 
   const currentWallpaper = wallpapers[currentBgIndex] || FALLBACK_WALLPAPERS[0];
   const prevWallpaper = prevBgIndex !== null ? wallpapers[prevBgIndex] : null;
-  const hideBrandBadge = isZenMode || isDrawerOpen;
+  const hideBrandBadge = (activeTab === 'moods' && isZenMode) || isDrawerOpen || activeTab === 'music';
 
   return (
     <div className="relative min-h-dvh bg-black text-white font-sans selection:bg-red-500 selection:text-white overflow-hidden">
-      {/* Full-Screen Smart Adaptive Background with Dual-Layer Aura & 1s Smooth Cross-Fade */}
-      <div
-        onClick={changeBackgroundImage}
-        className="fixed inset-0 z-0 bg-black overflow-hidden cursor-pointer select-none"
-      >
-        {/* 1. Ambient Backdrop Glow: Richly fills widescreen & Fit-mode margins with matching colors */}
-        <img
-          src={currentWallpaper}
-          alt=""
-          aria-hidden="true"
-          referrerPolicy="no-referrer"
-          className={`absolute inset-0 w-full h-full object-cover filter blur-3xl scale-110 transition-opacity duration-1000 ${
-            isContainMode ? 'opacity-65 brightness-90' : 'opacity-40 brightness-75'
-          }`}
-        />
-
-        {/* 2. Previous Wallpaper Layer: Stays underneath during 1s cross-fade */}
-        {prevWallpaper && (
+      {/* Full-Screen Smart Adaptive Background (Moods Tab) */}
+      {activeTab === 'moods' && (
+        <div
+          onClick={changeBackgroundImage}
+          className="fixed inset-0 z-0 bg-black overflow-hidden cursor-pointer select-none"
+        >
           <img
-            src={prevWallpaper}
-            alt="Previous Wallpaper"
+            src={currentWallpaper}
+            alt=""
+            aria-hidden="true"
             referrerPolicy="no-referrer"
-            className={`absolute inset-0 w-full h-full object-center filter brightness-95 ${
-              isContainMode ? 'object-contain p-3 sm:p-10' : 'object-cover'
+            className={`absolute inset-0 w-full h-full object-cover filter blur-3xl scale-110 transition-opacity duration-1000 ${
+              isContainMode ? 'opacity-65 brightness-90' : 'opacity-40 brightness-75'
             }`}
           />
-        )}
 
-        {/* 3. Current Wallpaper Layer: Smooth 1s fade-in with Smart Fill/Fit Mode */}
-        <img
-          key={currentWallpaper}
-          src={currentWallpaper}
-          alt="Aesthetic Travel Moods Atmosphere"
-          referrerPolicy="no-referrer"
-          onError={(e) => {
-            (e.target as HTMLImageElement).src = travelHeroImage;
+          {prevWallpaper && (
+            <img
+              src={prevWallpaper}
+              alt="Previous Wallpaper"
+              referrerPolicy="no-referrer"
+              className={`absolute inset-0 w-full h-full object-center filter brightness-95 ${
+                isContainMode ? 'object-contain p-3 sm:p-10' : 'object-cover'
+              }`}
+            />
+          )}
+
+          <img
+            key={currentWallpaper}
+            src={currentWallpaper}
+            alt="Aesthetic Travel Moods Atmosphere"
+            referrerPolicy="no-referrer"
+            onError={(e) => {
+              (e.target as HTMLImageElement).src = travelHeroImage;
+            }}
+            className={`absolute inset-0 w-full h-full object-center filter brightness-95 animate-fade-in transition-all duration-700 ${
+              isContainMode ? 'object-contain p-3 sm:p-10 drop-shadow-2xl' : 'object-cover'
+            }`}
+          />
+
+          <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/40 pointer-events-none" />
+        </div>
+      )}
+
+      {/* Top Header Navbar with Moods | Music Toggle */}
+      <Navbar
+        isHidden={activeTab === 'moods' && isZenMode}
+        activeTab={activeTab}
+        onTabChange={(tab) => setActiveTab(tab)}
+      />
+
+      {/* Dedicated Full-Screen Music Page (MelodySphere-Style) */}
+      {activeTab === 'music' && (
+        <MusicPage
+          currentTrackId={activeTrack?.id}
+          isPlaying={isPlaying}
+          onPlayQueue={(tracks, index, label) => {
+            setExternalPlayRequest({ tracks, index, label, nonce: Date.now() });
           }}
-          className={`absolute inset-0 w-full h-full object-center filter brightness-95 animate-fade-in transition-all duration-700 ${
-            isContainMode ? 'object-contain p-3 sm:p-10 drop-shadow-2xl' : 'object-cover'
-          }`}
         />
+      )}
 
-        {/* 4. Subtle Cinematic Vignette Overlay */}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/40 pointer-events-none" />
-      </div>
-
-      {/* Top Header Navbar */}
-      <Navbar isHidden={isZenMode} />
-
-      {/* Sleek Floating Brand Header (Auto-hides cleanly in Zen mode or when Playlist Drawer opens) */}
+      {/* Sleek Floating Brand Header (Moods Tab Only) */}
       <div
         aria-hidden={hideBrandBadge}
         className={`fixed top-14 sm:top-16 right-3 sm:right-6 z-30 transition-all duration-300 ${
@@ -219,9 +239,12 @@ export default function App() {
         </div>
       </div>
 
-      {/* Floating Glassmorphism Music Player with Background & Smart Controls */}
+      {/* Persistent Bottom Music Player (Works seamlessly across Moods & Music tabs!) */}
       <MusicPlayer
+        isMusicPage={activeTab === 'music'}
+        externalPlayRequest={externalPlayRequest}
         onTrackChange={handleTrackChange}
+        onActiveTrackChange={setActiveTrack}
         onPlayStateChange={(playing) => setIsPlaying(playing)}
         onSongEnded={changeBackgroundImage}
         onDrawerOpenChange={setIsDrawerOpen}

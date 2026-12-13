@@ -107,11 +107,21 @@ const MagicDust = ({ isPlaying }: { isPlaying: boolean }) => {
   );
 };
 
+interface ExternalPlayRequest {
+  tracks: Track[];
+  index: number;
+  label: string;
+  nonce: number;
+}
+
 interface MusicPlayerProps {
   onTrackChange?: (index: number) => void;
+  onActiveTrackChange?: (track: Track | undefined) => void;
   onPlayStateChange?: (isPlaying: boolean) => void;
   onSongEnded?: () => void;
   onDrawerOpenChange?: (isOpen: boolean) => void;
+  isMusicPage?: boolean;
+  externalPlayRequest?: ExternalPlayRequest | null;
   isContainMode?: boolean;
   onToggleFitMode?: () => void;
   isZenMode?: boolean;
@@ -122,9 +132,12 @@ const SLEEP_OPTIONS = [0, 15, 30, 45, 60];
 
 export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   onTrackChange,
+  onActiveTrackChange,
   onPlayStateChange,
   onSongEnded,
   onDrawerOpenChange,
+  isMusicPage = false,
+  externalPlayRequest,
   isContainMode,
   onToggleFitMode,
   isZenMode,
@@ -254,6 +267,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   }, [isPlaying]);
 
+  // Sync external play requests triggered from the dedicated Music tab
+  useEffect(() => {
+    if (!externalPlayRequest) return;
+    const { tracks, index, label } = externalPlayRequest;
+    handlePlaylistSwitch(
+      label,
+      label === 'default' || label === 'xali' ? undefined : tracks,
+      index
+    );
+  }, [externalPlayRequest?.nonce]);
+
   // Auto-scroll to active track whenever drawer opens or track switches
   useEffect(() => {
     if (showTracklist && activeTrackRowRef.current) {
@@ -347,7 +371,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   // Sync MediaSession metadata when track changes
   useEffect(() => {
     updateMediaSessionMetadata(currentTrack);
-  }, [currentTrack]);
+    onActiveTrackChange?.(currentTrack);
+  }, [currentTrack, onActiveTrackChange]);
 
   // Sync MediaSession playback state
   useEffect(() => {
@@ -1424,8 +1449,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             </div>
           )}
 
-          {/* Top Pills: Brand, Online, Wake Lock, Fit/Fill, Zen */}
-          <div className="flex justify-center items-center flex-wrap gap-1 sm:gap-1.5">
+          {/* Top Pills: Brand, Online, Explore, Wake Lock, Fit/Fill, Zen (Hidden on dedicated Music tab) */}
+          {!isMusicPage && (
+            <div className="flex justify-center items-center flex-wrap gap-1 sm:gap-1.5">
             <div className="flex items-center gap-1 bg-cyan-950/75 backdrop-blur-md px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full border border-cyan-500/35 shadow-md text-[10px] sm:text-xs font-mono">
               <Sparkles className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-cyan-400 animate-pulse shrink-0" />
               <span className="font-bold text-cyan-200 tracking-wide">@akramiyi</span>
@@ -1522,7 +1548,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 <span>{isZenMode ? 'Zen On' : 'Zen'}</span>
               </button>
             )}
-          </div>
+            </div>
+          )}
 
           {/* Responsive Music Dock */}
           <div className="bg-gradient-to-r from-[#3f3129]/95 to-[#88352e]/95 backdrop-blur-xl border border-white/15 rounded-3xl sm:rounded-full [@media(max-height:500px)]:rounded-full p-2.5 sm:px-3.5 sm:py-2.5 [@media(max-height:500px)]:py-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.65)] text-white w-full flex flex-col sm:flex-row [@media(max-height:500px)]:flex-row sm:items-center [@media(max-height:500px)]:items-center gap-2 sm:gap-3">

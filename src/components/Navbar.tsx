@@ -1,11 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink, Radio, Music2 } from 'lucide-react';
 
 interface NavbarProps {
   isHidden?: boolean;
+  activeTab: 'moods' | 'music';
+  onTabChange: (tab: 'moods' | 'music') => void;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ isHidden = false }) => {
+export const Navbar: React.FC<NavbarProps> = ({
+  isHidden = false,
+  activeTab,
+  onTabChange,
+}) => {
   const [timeFull, setTimeFull] = useState('');
   const [timeShort, setTimeShort] = useState('');
 
@@ -31,14 +37,14 @@ export const Navbar: React.FC<NavbarProps> = ({ isHidden = false }) => {
   return (
     <header
       aria-hidden={isHidden}
-      className={`fixed top-0 left-0 right-0 z-40 px-3 sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between gap-2 text-white font-sans bg-gradient-to-b from-black/70 via-black/30 to-transparent transition-opacity duration-500 ${
+      className={`fixed top-0 left-0 right-0 z-40 px-2.5 sm:px-6 pt-[max(0.65rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-1.5 sm:gap-3 text-white font-sans bg-gradient-to-b from-black/80 via-black/40 to-transparent transition-opacity duration-500 ${
         isHidden ? 'opacity-0 pointer-events-none invisible' : 'opacity-100 pointer-events-auto visible'
       }`}
     >
       {/* Top Left: Live Clock */}
-      <div className="flex items-center gap-2 bg-black/50 backdrop-blur-md px-3 py-1.5 rounded-full border border-white/15 shadow-md">
-        <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse shrink-0" />
-        <span className="sm:hidden font-mono text-xs font-semibold text-white tracking-wide whitespace-nowrap">
+      <div className="flex items-center gap-1.5 sm:gap-2 bg-black/55 backdrop-blur-md px-2.5 sm:px-3 py-1.5 rounded-full border border-white/15 shadow-md shrink-0">
+        <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-cyan-400 animate-pulse shrink-0" />
+        <span className="sm:hidden font-mono text-[10px] font-semibold text-white tracking-tight whitespace-nowrap">
           {timeShort || '12:00 pm'}
         </span>
         <span className="hidden sm:inline font-mono text-xs sm:text-sm font-semibold text-white tracking-wider whitespace-nowrap">
@@ -46,18 +52,58 @@ export const Navbar: React.FC<NavbarProps> = ({ isHidden = false }) => {
         </span>
       </div>
 
+      {/* Top Center: Moods | Music Section Switcher */}
+      <nav
+        aria-label="Primary sections"
+        role="tablist"
+        className="flex items-center bg-black/70 backdrop-blur-xl p-1 rounded-full border border-white/15 shadow-lg shrink-0"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'moods'}
+          tabIndex={isHidden ? -1 : 0}
+          onClick={() => onTabChange('moods')}
+          className={`flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 py-1 rounded-full text-[11px] sm:text-xs font-bold transition-all cursor-pointer ${
+            activeTab === 'moods'
+              ? 'bg-red-500 text-white shadow-[0_0_12px_rgba(239,68,68,0.5)]'
+              : 'text-slate-300 hover:text-white'
+          }`}
+        >
+          <Radio className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+          <span>Moods</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'music'}
+          tabIndex={isHidden ? -1 : 0}
+          onClick={() => onTabChange('music')}
+          className={`flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 py-1 rounded-full text-[11px] sm:text-xs font-bold transition-all cursor-pointer ${
+            activeTab === 'music'
+              ? 'bg-white text-black shadow-md'
+              : 'text-slate-300 hover:text-white'
+          }`}
+        >
+          <Music2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+          <span>Music</span>
+        </button>
+      </nav>
+
       {/* Top Right: Spotify & YT Music High-Contrast Links */}
-      <div className="flex items-center gap-1.5 sm:gap-2.5 text-xs font-medium shrink-0">
+      <div className="flex items-center gap-1 sm:gap-2 text-xs font-medium shrink-0">
         <a
           href="https://open.spotify.com/playlist/2AVjI8Z57bqMJVtU3V9X1Q"
           target="_blank"
           rel="noopener noreferrer"
           tabIndex={isHidden ? -1 : 0}
-          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-black/60 hover:bg-emerald-950/90 text-white border border-emerald-400/40 backdrop-blur-md transition-all hover:scale-105 shadow-md"
+          className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-full bg-black/60 hover:bg-emerald-950/90 text-white border border-emerald-400/40 backdrop-blur-md transition-all hover:scale-105 shadow-md"
+          title="Open Spotify Playlist"
         >
           <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-          <span className="font-semibold text-[11px] sm:text-xs">Spotify</span>
-          <ExternalLink className="w-3 h-3 text-emerald-300" />
+          <span className="hidden min-[420px]:inline font-semibold text-[11px] sm:text-xs">Spotify</span>
+          <span className="min-[420px]:hidden font-semibold text-[10px]">SP</span>
+          <ExternalLink className="hidden sm:inline w-3 h-3 text-emerald-300" />
         </a>
 
         <a
@@ -65,11 +111,13 @@ export const Navbar: React.FC<NavbarProps> = ({ isHidden = false }) => {
           target="_blank"
           rel="noopener noreferrer"
           tabIndex={isHidden ? -1 : 0}
-          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-black/60 hover:bg-red-950/90 text-white border border-red-400/40 backdrop-blur-md transition-all hover:scale-105 shadow-md"
+          className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-full bg-black/60 hover:bg-red-950/90 text-white border border-red-400/40 backdrop-blur-md transition-all hover:scale-105 shadow-md"
+          title="Open YouTube Music Playlist"
         >
           <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" />
-          <span className="font-semibold text-[11px] sm:text-xs">YT Music</span>
-          <ExternalLink className="w-3 h-3 text-red-300" />
+          <span className="hidden min-[420px]:inline font-semibold text-[11px] sm:text-xs">YT Music</span>
+          <span className="min-[420px]:hidden font-semibold text-[10px]">YT</span>
+          <ExternalLink className="hidden sm:inline w-3 h-3 text-red-300" />
         </a>
       </div>
     </header>
