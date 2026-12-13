@@ -12,7 +12,7 @@ export const SEARCH_TRACKS: SearchTrack[] = [
     title: 'Kesariya (Road Trip Mix)',
     artist: 'Arijit Singh',
     artwork: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=400&q=80',
-    stream_url: "https%3A%2F%2Fweb.saavncdn.com%2F801%2F494fac27d2b65823548df09a02a56e78_96.mp4%3FExpires%3D1797203571%26Signature%3Dp7TljFxV8Z0c0VGdH9apQEL9tYO1Ntu5wqhWhPnTHZ1gH8uz-uml183TC8fLHF2FFNka3VAn98RaV80LpaeFEjok3ElqLCgGSkALOM-XuScsNBTPeSfarRep4JBBjq~rDY3jL2X6XJU-6G8rkwKW1IW~c0gohUbPBst07P0i~GMCYdnbBiHXvbrdVAbDaTd1k3T4HcTFtrFrP5qbUpqOZWRGGc9OPZvhswLvDtRoqJCn8YusxiTtJdD9td3d4moRU-3CR1T2A6VKFR7DJUpd02ekrdYrDKVcilwICcF5fIW11~rJNKS3ohXyXnJ5D1o3uSDQx-DR~O0Ra9Q-z4ynIA__%26Key-Pair-Id%3DAPKAJB334VX63D3WJ5ZQ"
+    stream_url: "https://web.saavncdn.com/801/494fac27d2b65823548df09a02a56e78_96.mp4?Expires=1797203571&Signature=p7TljFxV8Z0c0VGdH9apQEL9tYO1Ntu5wqhWhPnTHZ1gH8uz-uml183TC8fLHF2FFNka3VAn98RaV80LpaeFEjok3ElqLCgGSkALOM-XuScsNBTPeSfarRep4JBBjq~rDY3jL2X6XJU-6G8rkwKW1IW~c0gohUbPBst07P0i~GMCYdnbBiHXvbrdVAbDaTd1k3T4HcTFtrFrP5qbUpqOZWRGGc9OPZvhswLvDtRoqJCn8YusxiTtJdD9td3d4moRU-3CR1T2A6VKFR7DJUpd02ekrdYrDKVcilwICcF5fIW11~rJNKS3ohXyXnJ5D1o3uSDQx-DR~O0Ra9Q-z4ynIA__&Key-Pair-Id=APKAJB334VX63D3WJ5ZQ"
   {
     id: 'track-2',
     title: 'Ilahi',
