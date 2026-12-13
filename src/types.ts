@@ -1,5 +1,6 @@
 export interface Track {
   id: string;
+  track_id?: string;
   youtubeId: string;
   audioUrl?: string;
   stream_url?: string;

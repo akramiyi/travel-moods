@@ -1,5 +1,6 @@
 export interface SearchTrack {
   id: string;
+  track_id?: string;
   title: string;
   artist: string;
   artwork: string;

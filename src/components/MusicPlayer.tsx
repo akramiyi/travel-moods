@@ -402,7 +402,41 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       setBgStatusBanner(null);
       streamExpiredRetriedRef.current = false;
 
-      // 1. Direct stream_url (encoded & routed via /api/music/stream?url=...) or pre-resolved audioUrl
+      // 1. If track_id is present, resolve fresh audioUrl via /api/music/resolve?id=<track_id>
+      if (targetTrack.track_id) {
+        if (nativeAudioRef.current) nativeAudioRef.current.pause();
+        setIsBuffering(true);
+        setIsPlaying(autoplay);
+
+        try {
+          const res = await fetch(
+            `/api/music/resolve?id=${encodeURIComponent(targetTrack.track_id)}`
+          );
+          if (token !== resolveTokenRef.current) return;
+
+          if (res.ok) {
+            const data = await res.json();
+            if (token !== resolveTokenRef.current) return;
+            if (data?.track?.audioUrl) {
+              retryCountRef.current = 0;
+              const resolvedTrack: Track = {
+                ...targetTrack,
+                audioUrl: data.track.audioUrl,
+                rawAudioUrl: data.track.rawAudioUrl,
+                coverUrl: data.track.coverUrl || targetTrack.coverUrl,
+              };
+              setActiveAudioOverride(resolvedTrack);
+              startNativeAudio(resolvedTrack.audioUrl!, autoplay);
+              return;
+            }
+          }
+        } catch {
+          // Fall through to stream_url / title fallback
+        }
+        if (token !== resolveTokenRef.current) return;
+      }
+
+      // 2. Direct stream_url (encoded & routed via /api/music/stream?url=...) or pre-resolved audioUrl
       const directUrl = buildProxyStreamUrl(targetTrack.stream_url) || targetTrack.audioUrl;
 
       if (directUrl) {

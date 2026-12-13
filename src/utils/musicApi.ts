@@ -54,6 +54,7 @@ export async function searchMusicTracks(query: string, limit: number = 16): Prom
       .slice(0, limit)
       .map((t) => ({
         id: t.id,
+        track_id: t.track_id,
         youtubeId: t.id,
         title: t.title,
         artist: t.artist,
