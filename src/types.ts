@@ -2,6 +2,7 @@ export interface Track {
   id: string;
   youtubeId: string;
   audioUrl?: string;
+  rawAudioUrl?: string;
   title: string;
   artist: string;
   album: string;
@@ -9,6 +10,8 @@ export interface Track {
   duration: string;
   coverUrl: string;
   lyricsSnippet?: string;
+  source?: 'youtube' | 'jamendo' | 'freetouse' | 'itunes-preview';
+  isPreview?: boolean;
 }
 
 export interface Quote {

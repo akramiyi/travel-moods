@@ -150,3 +150,84 @@ export function registerMediaSessionHandlers(handlers: MediaSessionHandlers) {
     }
   };
 }
+
+export type EqPresetKey = 'flat' | 'bass' | 'vocal' | 'chill';
+
+export const EQ_PRESETS: Record<EqPresetKey, { label: string; gains: [number, number, number] }> = {
+  flat: { label: 'Flat', gains: [0, 0, 0] },
+  bass: { label: 'Road Bass', gains: [6, 1, 2] },
+  vocal: { label: 'Vocal', gains: [-2, 5, 3] },
+  chill: { label: 'Night Chill', gains: [3, -2, -3] },
+};
+
+/**
+ * Manages a 3-band Web Audio API Equalizer attached to an HTMLAudioElement.
+ * Relies on same-origin audio streams (/api/music/stream) so AudioContext never taints.
+ */
+export class AudioEqualizer {
+  private ctx: AudioContext | null = null;
+  private attachedEl: HTMLAudioElement | null = null;
+  private lowFilter: BiquadFilterNode | null = null;
+  private midFilter: BiquadFilterNode | null = null;
+  private highFilter: BiquadFilterNode | null = null;
+  private preset: EqPresetKey = 'flat';
+
+  attach(audioEl: HTMLAudioElement | null) {
+    if (!audioEl || this.attachedEl === audioEl) {
+      this.resume();
+      return;
+    }
+
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+
+      const ctx = this.ctx || new AudioCtx();
+      this.ctx = ctx;
+
+      const source = ctx.createMediaElementSource(audioEl);
+      const low = ctx.createBiquadFilter();
+      low.type = 'lowshelf';
+      low.frequency.value = 120;
+
+      const mid = ctx.createBiquadFilter();
+      mid.type = 'peaking';
+      mid.frequency.value = 1000;
+      mid.Q.value = 1;
+
+      const high = ctx.createBiquadFilter();
+      high.type = 'highshelf';
+      high.frequency.value = 8000;
+
+      source.connect(low);
+      low.connect(mid);
+      mid.connect(high);
+      high.connect(ctx.destination);
+
+      this.attachedEl = audioEl;
+      this.lowFilter = low;
+      this.midFilter = mid;
+      this.highFilter = high;
+      this.setPreset(this.preset);
+      this.resume();
+    } catch {
+      // Fallback cleanly to un-equalized HTMLAudioElement playback
+    }
+  }
+
+  resume() {
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+  }
+
+  setPreset(key: EqPresetKey) {
+    this.preset = key;
+    const [low, mid, high] = EQ_PRESETS[key].gains;
+    if (this.lowFilter) this.lowFilter.gain.value = low;
+    if (this.midFilter) this.midFilter.gain.value = mid;
+    if (this.highFilter) this.highFilter.gain.value = high;
+  }
+}
