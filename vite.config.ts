@@ -11,8 +11,8 @@ dotenv.config({ path: '.env.local' });
 const cache = new Map<string, { data: any, expiry: number }>();
 const CACHE_TTL = 24 * 60 * 60 * 1000;
 
-import { generateMoodPlaylist } from './src/server/moodPlaylist';
-import { fetchPinterestBoardImages } from './src/server/pinterest';
+import { generateMoodPlaylist } from './api/_lib/moodPlaylist.js';
+import { fetchPinterestBoardImages } from './api/_lib/pinterest.js';
 
 // Custom plugin to mimic Vercel's API routes locally
 const vercelApiPlugin = () => ({
@@ -80,7 +80,7 @@ export default defineConfig(() => {
       vercelApiPlugin(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['pwa-192x192.png', 'pwa-512x512.png'],
+        includeAssets: ['favicon.ico', 'pwa-192x192.png', 'pwa-512x512.png'],
         manifest: {
           name: 'Travel Moods',
           short_name: 'Travel Moods',

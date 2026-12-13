@@ -1,0 +1,152 @@
+// src/utils/backgroundAudio.ts
+// Helpers for Media Session lock-screen controls, silent audio focus anchor,
+// and Screen Wake Lock to prevent auto-sleep during Road Trip Radio playback.
+
+import { Track } from '../types';
+
+/**
+ * Generates a valid 1-second silent PCM WAV Blob URL.
+ * A genuine silent audio track keeps the browser's first-party MediaSession
+ * active and enables lock-screen / Bluetooth playback controls.
+ */
+export function createSilentAudioUrl(): string {
+  const sampleRate = 8000;
+  const numSamples = sampleRate; // 1 second
+  const dataSize = numSamples;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  const writeString = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeString(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeString(8, 'WAVE');
+  writeString(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate, true); // Byte rate
+  view.setUint16(32, 1, true); // Block align
+  view.setUint16(34, 8, true); // 8-bit unsigned PCM
+  writeString(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  // 128 is silence in 8-bit unsigned PCM
+  for (let i = 0; i < dataSize; i++) {
+    view.setUint8(44 + i, 128);
+  }
+
+  const blob = new Blob([buffer], { type: 'audio/wav' });
+  return URL.createObjectURL(blob);
+}
+
+export function updateMediaSessionMetadata(track: Track | undefined) {
+  if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !track) {
+    return;
+  }
+
+  try {
+    const artworkList: MediaImage[] = [];
+    if (track.coverUrl) {
+      artworkList.push({ src: track.coverUrl, sizes: '512x512', type: 'image/jpeg' });
+    }
+    artworkList.push(
+      { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+      { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' }
+    );
+
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: track.title || 'Travel Moods',
+      artist: track.artist || 'Road Trip Radio',
+      album: track.album || 'Travel Moods • @akramiyi',
+      artwork: artworkList,
+    });
+  } catch {
+    // Ignore unsupported MediaMetadata errors
+  }
+}
+
+export function updateMediaSessionPlaybackState(state: 'playing' | 'paused' | 'none') {
+  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+  try {
+    navigator.mediaSession.playbackState = state;
+  } catch {
+    // Ignore
+  }
+}
+
+export function updateMediaSessionPosition(duration: number, position: number) {
+  if (
+    typeof navigator === 'undefined' ||
+    !('mediaSession' in navigator) ||
+    typeof navigator.mediaSession.setPositionState !== 'function'
+  ) {
+    return;
+  }
+  if (!Number.isFinite(duration) || duration <= 0) return;
+  const safePos = Math.max(0, Math.min(position, duration));
+
+  try {
+    navigator.mediaSession.setPositionState({
+      duration,
+      playbackRate: 1,
+      position: safePos,
+    });
+  } catch {
+    // Ignore invalid position state errors on older browsers
+  }
+}
+
+export interface MediaSessionHandlers {
+  onPlay: () => void;
+  onPause: () => void;
+  onNext: () => void;
+  onPrev: () => void;
+  onSeekTo: (seconds: number) => void;
+  onSeekBy: (deltaSeconds: number) => void;
+}
+
+export function registerMediaSessionHandlers(handlers: MediaSessionHandlers) {
+  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return () => {};
+
+  const ms = navigator.mediaSession;
+  const actions: Array<[MediaSessionAction, MediaSessionActionHandler | null]> = [
+    ['play', () => handlers.onPlay()],
+    ['pause', () => handlers.onPause()],
+    ['previoustrack', () => handlers.onPrev()],
+    ['nexttrack', () => handlers.onNext()],
+    ['seekbackward', (details) => handlers.onSeekBy(-(details.seekOffset || 10))],
+    ['seekforward', (details) => handlers.onSeekBy(details.seekOffset || 10)],
+    [
+      'seekto',
+      (details) => {
+        if (typeof details.seekTime === 'number') {
+          handlers.onSeekTo(details.seekTime);
+        }
+      },
+    ],
+  ];
+
+  for (const [action, fn] of actions) {
+    try {
+      ms.setActionHandler(action, fn);
+    } catch {
+      // Action not supported in this browser
+    }
+  }
+
+  return () => {
+    for (const [action] of actions) {
+      try {
+        ms.setActionHandler(action, null);
+      } catch {
+        // Ignore
+      }
+    }
+  };
+}

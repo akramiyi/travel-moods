@@ -4,8 +4,8 @@ import { Download, X } from 'lucide-react';
 interface BeforeInstallPromptEvent extends Event {
   readonly platforms: Array<string>;
   readonly userChoice: Promise<{
-    outcome: 'accepted' | 'dismissed',
-    platform: string
+    outcome: 'accepted' | 'dismissed';
+    platform: string;
   }>;
   prompt(): Promise<void>;
 }
@@ -16,16 +16,13 @@ export const InstallPrompt: React.FC = () => {
 
   useEffect(() => {
     const handleBeforeInstallPrompt = (e: Event) => {
-      // Prevent the mini-infobar from appearing on mobile
       e.preventDefault();
-      
+
       if (localStorage.getItem('pwa-prompt-dismissed') === 'true') {
         return;
       }
-      
-      // Stash the event so it can be triggered later.
+
       setDeferredPrompt(e as BeforeInstallPromptEvent);
-      // Update UI notify the user they can install the PWA
       setIsVisible(true);
     };
 
@@ -39,50 +36,47 @@ export const InstallPrompt: React.FC = () => {
   const handleInstallClick = async () => {
     if (!deferredPrompt) return;
 
-    // Show the install prompt
     deferredPrompt.prompt();
-
-    // Wait for the user to respond to the prompt
     const { outcome } = await deferredPrompt.userChoice;
-    
+
     if (outcome === 'accepted') {
       setIsVisible(false);
     }
-    
-    // We've used the prompt, and can't use it again, throw it away
+
     setDeferredPrompt(null);
   };
 
   if (!isVisible) return null;
 
   return (
-    <div className="fixed bottom-32 sm:bottom-6 left-1/2 -translate-x-1/2 z-[100] w-[92%] sm:w-auto max-w-md">
-      {/* Container matches Astra L9 screenshot aesthetic: dark bg, neon cyan accents */}
-      <div className="bg-[#0a1922]/95 backdrop-blur-xl border border-cyan-500/30 rounded-full p-2 flex items-center justify-between shadow-[0_0_20px_rgba(6,182,212,0.15)] animate-[slideInUp_0.5s_ease-out]">
-        
-        <div className="flex items-center gap-3 pl-3 pr-2">
-          <Download className="w-4 h-4 text-cyan-400" />
-          <span className="text-slate-200 font-medium text-sm tracking-wide">
+    <div className="fixed top-14 sm:top-3 left-1/2 -translate-x-1/2 z-50 w-[92%] sm:w-auto max-w-sm pointer-events-auto">
+      <div className="bg-slate-950/90 backdrop-blur-xl border border-cyan-500/35 rounded-full px-3 py-1.5 flex items-center justify-between gap-2 shadow-[0_8px_30px_rgba(0,0,0,0.6)]">
+        <div className="flex items-center gap-2 min-w-0">
+          <Download className="w-4 h-4 text-cyan-400 shrink-0" />
+          <span className="text-slate-100 font-medium text-xs sm:text-sm truncate">
             Install Travel Moods?
           </span>
         </div>
 
-        <div className="flex items-center gap-1 sm:gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
+            type="button"
             onClick={handleInstallClick}
-            className="bg-[#d4f82a] hover:bg-[#bce019] text-black px-4 py-1.5 rounded-full text-xs font-bold tracking-wider transition-colors shadow-[0_0_10px_rgba(212,248,42,0.3)] ml-2"
+            className="bg-[#d4f82a] hover:bg-[#bce019] text-black px-3 py-1 rounded-full text-xs font-bold tracking-wider transition-colors cursor-pointer"
           >
             INSTALL
           </button>
-          
+
           <button
+            type="button"
+            aria-label="Dismiss install prompt"
             onClick={() => {
               setIsVisible(false);
               localStorage.setItem('pwa-prompt-dismissed', 'true');
             }}
-            className="p-1.5 text-slate-400 hover:text-white transition-colors rounded-full hover:bg-white/10"
+            className="p-1.5 text-slate-300 hover:text-white transition-colors rounded-full hover:bg-white/10 cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>

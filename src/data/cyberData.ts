@@ -348,17 +348,6 @@ export const TRACK_LIST: Track[] = [
     "lyricsSnippet": "Chala chal rahi... dil mein utar gaya..."
   },
   {
-    "id": "32",
-    "youtubeId": "qkZiKkmaBtE",
-    "title": "आते जाते खूबसूरत आवारा सड़को पे Aate Jate Khoobsura...",
-    "artist": "किशोर कुमार",
-    "album": "Travel Moods Hits",
-    "year": "Retro",
-    "duration": "5:15",
-    "coverUrl": "https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=300&auto=format&fit=crop&q=80",
-    "lyricsSnippet": "Chala chal rahi... dil mein utar gaya..."
-  },
-  {
     "id": "33",
     "youtubeId": "eVnG_Rqfgg4",
     "title": "Neele Neele Ambar Par",
@@ -378,17 +367,6 @@ export const TRACK_LIST: Track[] = [
     "year": "Retro",
     "duration": "5:10",
     "coverUrl": "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=300&auto=format&fit=crop&q=80",
-    "lyricsSnippet": "Chala chal rahi... dil mein utar gaya..."
-  },
-  {
-    "id": "35",
-    "youtubeId": "wuLJtA0uJro",
-    "title": "Hum Lakh Chupaye Pyar Magar",
-    "artist": "4K Video Song",
-    "album": "Travel Moods Hits",
-    "year": "Retro",
-    "duration": "4:37",
-    "coverUrl": "https://images.unsplash.com/photo-1476514525535-ce74f45814d0?w=300&auto=format&fit=crop&q=80",
     "lyricsSnippet": "Chala chal rahi... dil mein utar gaya..."
   },
   {
@@ -636,7 +614,7 @@ export const TRACK_LIST: Track[] = [
   },
   {
     "id": "59",
-    "youtubeId": "p4dFh3N3t7s",
+    "youtubeId": "LpX-fCgat1M",
     "title": "Zindagi Ban Gaye Ho Tum",
     "artist": "Udit Narayan & Alka Yagnik",
     "album": "Kasoor",
@@ -657,17 +635,6 @@ export const TRACK_LIST: Track[] = [
     "lyricsSnippet": "Dekha jo tumko... yeh dil ko kya hua..."
   },
   {
-    "id": "61",
-    "youtubeId": "F0l5V2M7uX8",
-    "title": "Koi To Saathi Chahiye",
-    "artist": "Kumar Sanu",
-    "album": "Kasoor",
-    "year": "2001",
-    "duration": "5:35",
-    "coverUrl": "https://images.unsplash.com/photo-1465847899084-d164df4dedc6?w=300&auto=format&fit=crop&q=80",
-    "lyricsSnippet": "Koi to saathi chahiye... yaadon mein rehne ke liye..."
-  },
-  {
     "id": "62",
     "youtubeId": "07D03JLB_DM",
     "title": "Dil Mera Tod Diya",
@@ -677,17 +644,6 @@ export const TRACK_LIST: Track[] = [
     "duration": "4:56",
     "coverUrl": "https://images.unsplash.com/photo-1488646953014-85cb44e25828?w=300&auto=format&fit=crop&q=80",
     "lyricsSnippet": "Dil mera tod diya... pathar se bhi zyada..."
-  },
-  {
-    "id": "63",
-    "youtubeId": "zR0v_7UeW3U",
-    "title": "Kal Raat Ho Gayee",
-    "artist": "Kumar Sanu & Alka Yagnik",
-    "album": "Kasoor",
-    "year": "2001",
-    "duration": "7:38",
-    "coverUrl": "https://images.unsplash.com/photo-1530789253388-582c481c54b0?w=300&auto=format&fit=crop&q=80",
-    "lyricsSnippet": "Kal raat ho gayi... baaton hi baaton mein..."
   }
 ];
 

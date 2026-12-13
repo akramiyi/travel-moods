@@ -31,7 +31,7 @@ export const xaliPlaylist = [
   },
   {
     "id": "x5eYr7voNiY",
-    "title": "Sochengte Tumhe Pyar",
+    "title": "Sochenge Tumhe Pyar",
     "artist": "Kumar Sanu"
   },
   {
@@ -75,17 +75,12 @@ export const xaliPlaylist = [
     "artist": "Alka Yagnik, Kumar Sanu"
   },
   {
-    "id": "R7BsUv3w7AI",
-    "title": "Koi To Saathi Chahiye",
-    "artist": "Kumar Sanu"
-  },
-  {
     "id": "QPcETk9NZQk",
     "title": "Kitni Bechain Hoke",
     "artist": "Alka Yagnik, Udit Narayan"
   },
   {
-    "id": "wwdqSxN-HgY",
+    "id": "07D03JLB_DM",
     "title": "Dil Mera Tod Diya",
     "artist": "Alka Yagnik"
   },
