@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { TRACK_LIST } from '../data/cyberData';
+import { buildProxyStreamUrl } from '../utils/musicApi';
 import {
   Play,
   Pause,
@@ -54,15 +55,7 @@ const xaliTracks: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
   duration: '0:00',
   coverUrl: `https://i.ytimg.com/vi/${t.id}/hqdefault.jpg`,
   lyricsSnippet: '',
-  source: t.stream_url ? undefined : 'youtube',
 }));
-
-declare global {
-  interface Window {
-    YT: any;
-    onYouTubeIframeAPIReady: () => void;
-  }
-}
 
 const AuroraBackground = () => (
   <div className="fixed inset-0 overflow-hidden pointer-events-none z-[-1]">
@@ -158,7 +151,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [progress, setProgress] = useState<number>(0);
   const [showTracklist, setShowTracklist] = useState<boolean>(false);
   const [showExplore, setShowExplore] = useState<boolean>(false);
-  const [playerReady, setPlayerReady] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(0);
 
@@ -176,7 +168,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [wakeLockActive, setWakeLockActive] = useState<boolean>(false);
   const [showBgInfo, setShowBgInfo] = useState<boolean>(false);
 
-  const playerRef = useRef<any>(null);
   const nativeAudioRef = useRef<HTMLAudioElement | null>(null);
   const silentAudioRef = useRef<HTMLAudioElement | null>(null);
   const silentAudioUrlRef = useRef<string | null>(null);
@@ -186,7 +177,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   const progressIntervalRef = useRef<number | null>(null);
   const sleepTimerIntervalRef = useRef<number | null>(null);
-  const onStateChangeRef = useRef<any>(null);
   const onSongEndedRef = useRef<any>(onSongEnded);
   const onTrackChangeRef = useRef<any>(onTrackChange);
   const onPlayStateChangeRef = useRef<any>(onPlayStateChange);
@@ -382,15 +372,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   }, [isPlaying, isNativeAudioTrack, syncSilentKeepAlive]);
 
   const startNativeAudio = useCallback((audioUrl: string, autoplay: boolean) => {
-    const yt = playerRef.current;
-    if (yt && typeof yt.pauseVideo === 'function') {
-      try {
-        yt.pauseVideo();
-      } catch {
-        // Ignore
-      }
-    }
-
     const na = nativeAudioRef.current;
     if (!na) return;
 
@@ -421,10 +402,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       setBgStatusBanner(null);
       streamExpiredRetriedRef.current = false;
 
-      // 1. Direct stream_url (bypasses /api/music/resolve) or pre-resolved audioUrl
-      const directUrl = targetTrack.stream_url
-        ? `/api/music/stream?url=${encodeURIComponent(targetTrack.stream_url)}`
-        : targetTrack.audioUrl;
+      // 1. Direct stream_url (encoded & routed via /api/music/stream?url=...) or pre-resolved audioUrl
+      const directUrl = buildProxyStreamUrl(targetTrack.stream_url) || targetTrack.audioUrl;
 
       if (directUrl) {
         setActiveAudioOverride(null);
@@ -433,99 +412,60 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         return;
       }
 
-      // 2. x@li Background Mode: resolve track via Jamendo API -> fallback 30s official iTunes preview
-      if (playlistName === 'xali' && xaliBgModeRef.current) {
-        if (nativeAudioRef.current) nativeAudioRef.current.pause();
-        const yt = playerRef.current;
-        if (yt && typeof yt.pauseVideo === 'function') {
-          try {
-            yt.pauseVideo();
-          } catch {
-            // Ignore
-          }
-        }
+      // 2. Resolve track via /api/music/resolve (Jamendo API -> fallback 30s official iTunes preview)
+      if (nativeAudioRef.current) nativeAudioRef.current.pause();
 
-        setIsBuffering(true);
-        setIsPlaying(autoplay);
+      setIsBuffering(true);
+      setIsPlaying(autoplay);
 
-        try {
-          const res = await fetch(
-            `/api/music/resolve?title=${encodeURIComponent(
-              targetTrack.title
-            )}&artist=${encodeURIComponent(targetTrack.artist)}`
-          );
-          if (token !== resolveTokenRef.current) return;
-
-          if (res.ok) {
-            const data = await res.json();
-            if (token !== resolveTokenRef.current) return;
-            if (data?.track?.audioUrl) {
-              retryCountRef.current = 0;
-              const resolvedTrack: Track = {
-                ...targetTrack,
-                audioUrl: data.track.audioUrl,
-                rawAudioUrl: data.track.rawAudioUrl,
-                source: data.track.source,
-                isPreview: data.track.isPreview,
-                coverUrl: data.track.coverUrl || targetTrack.coverUrl,
-              };
-              setActiveAudioOverride(resolvedTrack);
-              setBgStatusBanner(
-                resolvedTrack.isPreview
-                  ? 'Playing 30s Lock-Screen Preview (iTunes)'
-                  : 'Playing Full Lock-Screen Audio (Jamendo)'
-              );
-              startNativeAudio(resolvedTrack.audioUrl!, autoplay);
-              return;
-            }
-          }
-        } catch {
-          // Resolve error handled below
-        }
-
+      try {
+        const res = await fetch(
+          `/api/music/resolve?title=${encodeURIComponent(
+            targetTrack.title
+          )}&artist=${encodeURIComponent(targetTrack.artist)}`
+        );
         if (token !== resolveTokenRef.current) return;
-        setActiveAudioOverride(null);
 
-        // Not found on Jamendo or Preview -> skip if within cap, else stop cleanly
-        if (onMiss && retryCountRef.current < 5) {
-          retryCountRef.current += 1;
-          setBgStatusBanner(`Skipping "${targetTrack.title}" (no BG stream found)...`);
-          onMiss();
-          return;
+        if (res.ok) {
+          const data = await res.json();
+          if (token !== resolveTokenRef.current) return;
+          if (data?.track?.audioUrl) {
+            retryCountRef.current = 0;
+            const resolvedTrack: Track = {
+              ...targetTrack,
+              audioUrl: data.track.audioUrl,
+              rawAudioUrl: data.track.rawAudioUrl,
+              source: data.track.source,
+              isPreview: data.track.isPreview,
+              coverUrl: data.track.coverUrl || targetTrack.coverUrl,
+            };
+            setActiveAudioOverride(resolvedTrack);
+            setBgStatusBanner(
+              resolvedTrack.isPreview
+                ? 'Playing 30s Lock-Screen Preview (iTunes)'
+                : 'Playing Full Lock-Screen Audio (Jamendo)'
+            );
+            startNativeAudio(resolvedTrack.audioUrl!, autoplay);
+            return;
+          }
         }
-        setBgStatusBanner('No Jamendo / preview stream found for this track.');
-        setIsBuffering(false);
-        setIsPlaying(false);
+      } catch {
+        // Resolve error handled below
+      }
+
+      if (token !== resolveTokenRef.current) return;
+      setActiveAudioOverride(null);
+
+      // Not found -> skip if within cap, else stop cleanly
+      if (onMiss && retryCountRef.current < 5) {
+        retryCountRef.current += 1;
+        setBgStatusBanner(`Skipping "${targetTrack.title}" (no stream found)...`);
+        onMiss();
         return;
       }
-
-      // 3. Standard YouTube IFrame path
-      setActiveAudioOverride(null);
-      retryCountRef.current = 0;
-      if (nativeAudioRef.current) {
-        nativeAudioRef.current.pause();
-      }
-
-      const p = playerRef.current;
-      if (p && targetTrack.youtubeId) {
-        try {
-          if (autoplay) {
-            setIsBuffering(true);
-            if (typeof p.loadVideoById === 'function') {
-              p.loadVideoById(targetTrack.youtubeId);
-            }
-            setIsPlaying(true);
-          } else {
-            if (typeof p.cueVideoById === 'function') {
-              p.cueVideoById(targetTrack.youtubeId);
-            }
-            setIsPlaying(false);
-            setIsBuffering(false);
-          }
-        } catch (err) {
-          console.error('[YouTube Playback Error]', err);
-        }
-      }
+      setBgStatusBanner('No stream found for this track.');
+      setIsBuffering(false);
+      setIsPlaying(false);
     },
     [startNativeAudio]
   );
@@ -576,10 +516,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         nativeAudioRef.current.currentTime = 0;
         nativeAudioRef.current.play().catch(() => {});
         setIsPlaying(true);
-      } else if (playerRef.current?.seekTo) {
-        playerRef.current.seekTo(0, true);
-        playerRef.current.playVideo?.();
-        setIsPlaying(true);
       }
       return;
     }
@@ -589,35 +525,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
     goToTrack('next', true);
   }, [goToTrack, isNativeAudioTrack]);
-
-  // YouTube player state change listener
-  onStateChangeRef.current = (e: any) => {
-    const YTState = window.YT?.PlayerState;
-    if (e.data === (YTState?.PLAYING ?? 1)) {
-      setIsPlaying(true);
-      setIsBuffering(false);
-      pausedWhileHiddenRef.current = false;
-      const p = playerRef.current;
-      if (p?.getDuration) {
-        const d = p.getDuration();
-        if (d > 0) setDuration(d);
-      }
-    } else if (e.data === (YTState?.BUFFERING ?? 3)) {
-      setIsBuffering(true);
-    } else if (e.data === (YTState?.PAUSED ?? 2)) {
-      if (!userPausedRef.current && Date.now() - trackSwitchTimeRef.current < 1800) {
-        return;
-      }
-      setIsBuffering(false);
-      if (document.visibilityState === 'hidden' && !userPausedRef.current) {
-        pausedWhileHiddenRef.current = true;
-      }
-      setIsPlaying(false);
-    } else if (e.data === (YTState?.ENDED ?? 0)) {
-      setIsBuffering(false);
-      handleTrackCompleted();
-    }
-  };
 
   // Visibility & Focus handler
   useEffect(() => {
@@ -632,15 +539,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         }
         if (pausedWhileHiddenRef.current && !userPausedRef.current) {
           pausedWhileHiddenRef.current = false;
-          if (isNativeAudioTrack && nativeAudioRef.current) {
+          if (nativeAudioRef.current) {
             equalizerRef.current.resume();
             nativeAudioRef.current.play().catch(() => {});
-          } else if (playerRef.current?.playVideo) {
-            const state = playerRef.current.getPlayerState?.();
-            if (state !== 1 && state !== 3) {
-              playerRef.current.playVideo();
-              setIsPlaying(true);
-            }
           }
         }
       }
@@ -648,84 +549,20 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, [keepScreenAwake, requestWakeLock, isNativeAudioTrack]);
-
-  // Initialize YouTube Iframe Player
-  useEffect(() => {
-    function createPlayer() {
-      if (playerRef.current) return;
-      playerRef.current = new window.YT.Player('hidden-yt-player', {
-        videoId: TRACK_LIST[0].youtubeId,
-        playerVars: {
-          autoplay: 0,
-          controls: 0,
-          disablekb: 1,
-          modestbranding: 1,
-          playsinline: 1,
-          rel: 0,
-          showinfo: 0,
-          iv_load_policy: 3,
-        },
-        events: {
-          onReady: (e: any) => {
-            e.target.setVolume(100);
-            setPlayerReady(true);
-          },
-          onStateChange: (e: any) => {
-            if (onStateChangeRef.current) {
-              onStateChangeRef.current(e);
-            }
-          },
-          onError: (e: any) => {
-            console.warn('[YouTube Player] Track unavailable/unembeddable, skipping:', e.data);
-            setIsBuffering(false);
-            if (!isNativeAudioTrack) {
-              goToTrack('next', true);
-            }
-          },
-        },
-      });
-    }
-
-    if (window.YT && window.YT.Player) {
-      createPlayer();
-    } else {
-      const tag = document.createElement('script');
-      tag.src = 'https://www.youtube.com/iframe_api';
-      document.body.appendChild(tag);
-      window.onYouTubeIframeAPIReady = createPlayer;
-    }
-
-    return () => {
-      if (progressIntervalRef.current) window.clearInterval(progressIntervalRef.current);
-    };
-  }, [goToTrack, isNativeAudioTrack]);
+  }, [keepScreenAwake, requestWakeLock]);
 
   // Poll progress and sync MediaSession position state
   useEffect(() => {
     if (progressIntervalRef.current) window.clearInterval(progressIntervalRef.current);
 
-    if (isPlaying && (playerReady || isNativeAudioTrack)) {
+    if (isPlaying && isNativeAudioTrack) {
       progressIntervalRef.current = window.setInterval(() => {
-        if (isNativeAudioTrack && nativeAudioRef.current) {
+        if (nativeAudioRef.current) {
           const na = nativeAudioRef.current;
           const current = na.currentTime || 0;
           const total = na.duration || 0;
           setCurrentTime(current);
           if (Number.isFinite(total) && total > 0) {
-            setDuration(total);
-            setProgress((current / total) * 100);
-            updateMediaSessionPosition(total, current);
-          }
-          return;
-        }
-
-        const p = playerRef.current;
-        if (p?.getCurrentTime && p?.getDuration) {
-          const current = p.getCurrentTime();
-          const total = p.getDuration();
-          setCurrentTime(current);
-          if (total > 0) {
             setDuration(total);
             setProgress((current / total) * 100);
             updateMediaSessionPosition(total, current);
@@ -737,7 +574,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     return () => {
       if (progressIntervalRef.current) window.clearInterval(progressIntervalRef.current);
     };
-  }, [isPlaying, playerReady, isNativeAudioTrack]);
+  }, [isPlaying, isNativeAudioTrack]);
 
   // Sleep Timer Logic
   const startSleepTimer = (minutes: number) => {
@@ -762,7 +599,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (remaining <= 0) {
         userPausedRef.current = true;
         if (nativeAudioRef.current) nativeAudioRef.current.pause();
-        if (playerRef.current?.pauseVideo) playerRef.current.pauseVideo();
         setIsPlaying(false);
         setSleepTimer(null);
         setSleepTimerDisplay('');
@@ -851,34 +687,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         return;
       }
 
-      const p = playerRef.current;
-      if (p) {
-        try {
-          const state = typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
-          if (state === 1 || state === 3) {
-            userPausedRef.current = true;
-            p.pauseVideo();
-            setIsPlaying(false);
-            setIsBuffering(false);
-          } else {
-            userPausedRef.current = false;
-            setIsBuffering(true);
-            p.playVideo();
-            setIsPlaying(true);
-            syncSilentKeepAlive(true);
-          }
-        } catch {
-          if (isPlayingRef.current && typeof p.pauseVideo === 'function') {
-            userPausedRef.current = true;
-            p.pauseVideo();
-            setIsPlaying(false);
-          } else if (typeof p.playVideo === 'function') {
-            userPausedRef.current = false;
-            p.playVideo();
-            setIsPlaying(true);
-            syncSilentKeepAlive(true);
-          }
-        }
+      // No audio source loaded yet -> resolve & start current track
+      if (currentTrack) {
+        userPausedRef.current = false;
+        playTrackItem(currentTrack, currentPlaylistName, true);
       }
     },
     [isNativeAudioTrack, syncSilentKeepAlive, playTrackItem, goToTrack]
@@ -919,26 +731,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         na.currentTime = clamped;
         setCurrentTime(clamped);
         if (na.duration > 0) setProgress((clamped / na.duration) * 100);
-        return;
-      }
-      const p = playerRef.current;
-      if (p && typeof p.seekTo === 'function') {
-        const total = duration || p.getDuration?.() || 0;
-        const clamped = total > 0 ? Math.max(0, Math.min(seconds, total)) : Math.max(0, seconds);
-        p.seekTo(clamped, true);
-        setCurrentTime(clamped);
-        if (total > 0) setProgress((clamped / total) * 100);
       }
     },
-    [duration, isNativeAudioTrack]
+    [isNativeAudioTrack]
   );
 
   const handleSeek = (newPct: number) => {
     setProgress(newPct);
-    const total =
-      isNativeAudioTrack && nativeAudioRef.current
-        ? nativeAudioRef.current.duration || duration
-        : duration || playerRef.current?.getDuration?.() || 0;
+    const total = nativeAudioRef.current?.duration || duration || 0;
     if (total > 0) {
       handleSeekSeconds((newPct / 100) * total);
     }
@@ -949,22 +749,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     return registerMediaSessionHandlers({
       onPlay: () => {
         userPausedRef.current = false;
-        if (isNativeAudioTrack && nativeAudioRef.current) {
+        if (nativeAudioRef.current) {
           equalizerRef.current.attach(nativeAudioRef.current);
           nativeAudioRef.current.play().catch(() => {});
           setIsPlaying(true);
-        } else if (playerRef.current?.playVideo) {
-          playerRef.current.playVideo();
-          setIsPlaying(true);
-          syncSilentKeepAlive(true);
         }
       },
       onPause: () => {
         userPausedRef.current = true;
-        if (isNativeAudioTrack && nativeAudioRef.current) {
+        if (nativeAudioRef.current) {
           nativeAudioRef.current.pause();
-        } else if (playerRef.current?.pauseVideo) {
-          playerRef.current.pauseVideo();
         }
         setIsPlaying(false);
       },
@@ -993,18 +787,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         break;
       case 'ArrowUp':
         e.preventDefault();
-        if (isNativeAudioTrack && nativeAudioRef.current) {
+        if (nativeAudioRef.current) {
           nativeAudioRef.current.volume = Math.min(1, nativeAudioRef.current.volume + 0.1);
-        } else if (playerRef.current?.getVolume) {
-          playerRef.current.setVolume(Math.min(100, playerRef.current.getVolume() + 10));
         }
         break;
       case 'ArrowDown':
         e.preventDefault();
-        if (isNativeAudioTrack && nativeAudioRef.current) {
+        if (nativeAudioRef.current) {
           nativeAudioRef.current.volume = Math.max(0, nativeAudioRef.current.volume - 0.1);
-        } else if (playerRef.current?.getVolume) {
-          playerRef.current.setVolume(Math.max(0, playerRef.current.getVolume() - 10));
         }
         break;
     }
@@ -1125,11 +915,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         }}
         className="hidden"
       />
-
-      {/* Invisible YouTube Player Container */}
-      <div className="fixed -left-[9999px] -top-[9999px] w-1 h-1 opacity-0 pointer-events-none z-0">
-        <div id="hidden-yt-player"></div>
-      </div>
 
       {/* Unified Viewport-Bounded Bottom Flex Stack (ZERO overlap across all screen sizes!) */}
       <div className="fixed inset-x-0 bottom-0 top-14 sm:top-16 [@media(max-height:500px)]:top-12 z-40 pointer-events-none flex flex-col justify-end items-center px-2 sm:px-6 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:pb-5 [@media(max-height:500px)]:pb-1.5 gap-1.5 sm:gap-2">

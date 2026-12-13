@@ -9,6 +9,16 @@ export interface MusicFetchResult {
   hasJamendoKey: boolean;
 }
 
+/**
+ * Encodes a track's direct stream_url and routes it through our same-origin
+ * /api/music/stream proxy so HTML5 <audio> & MediaSession lock-screen controls work.
+ */
+export function buildProxyStreamUrl(streamUrl?: string): string | undefined {
+  const trimmed = streamUrl?.trim();
+  if (!trimmed) return undefined;
+  return `/api/music/stream?url=${encodeURIComponent(trimmed)}`;
+}
+
 export async function fetchMusicTracks(options?: {
   limit?: number;
   offset?: number;
