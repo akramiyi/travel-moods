@@ -7,6 +7,8 @@ import { Play, Disc, Search, X, Sparkles, Compass, Album, ListMusic, Radio } fro
 const xaliMapped: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
   id: `xali-${idx}`,
   youtubeId: t.id,
+  stream_url: t.stream_url,
+  audioUrl: t.stream_url ? `/api/music/stream?url=${encodeURIComponent(t.stream_url)}` : undefined,
   title: t.title,
   artist: t.artist,
   album: 'x@li Playlist',
@@ -14,7 +16,7 @@ const xaliMapped: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
   duration: '0:00',
   coverUrl: `https://i.ytimg.com/vi/${t.id}/hqdefault.jpg`,
   lyricsSnippet: '',
-  source: 'youtube',
+  source: t.stream_url ? undefined : 'youtube',
 }));
 
 const CATEGORY_CHIPS = [

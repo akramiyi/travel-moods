@@ -2,6 +2,7 @@ export interface Track {
   id: string;
   youtubeId: string;
   audioUrl?: string;
+  stream_url?: string;
   rawAudioUrl?: string;
   title: string;
   artist: string;

@@ -45,6 +45,8 @@ import { Track } from '../types';
 const xaliTracks: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
   id: `xali-${idx}`,
   youtubeId: t.id,
+  stream_url: t.stream_url,
+  audioUrl: t.stream_url ? `/api/music/stream?url=${encodeURIComponent(t.stream_url)}` : undefined,
   title: t.title,
   artist: t.artist,
   album: 'x@li Playlist',
@@ -52,7 +54,7 @@ const xaliTracks: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
   duration: '0:00',
   coverUrl: `https://i.ytimg.com/vi/${t.id}/hqdefault.jpg`,
   lyricsSnippet: '',
-  source: 'youtube',
+  source: t.stream_url ? undefined : 'youtube',
 }));
 
 declare global {
@@ -192,7 +194,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   const baseTrack = currentPlaylist[currentTrackIndex] || currentPlaylist[0];
   const currentTrack = activeAudioOverride || baseTrack;
-  const isNativeAudioTrack = Boolean(currentTrack?.audioUrl);
+  const isNativeAudioTrack = Boolean(currentTrack?.audioUrl || currentTrack?.stream_url);
 
   useEffect(() => {
     currentTrackIndexRef.current = currentTrackIndex;
@@ -394,11 +396,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       setBgStatusBanner(null);
       streamExpiredRetriedRef.current = false;
 
-      // 1. Direct MP3 / audioUrl track (Jamendo / FreeToUse / user-hosted)
-      if (targetTrack.audioUrl) {
+      // 1. Direct stream_url (bypasses /api/music/resolve) or pre-resolved audioUrl
+      const directUrl = targetTrack.stream_url
+        ? `/api/music/stream?url=${encodeURIComponent(targetTrack.stream_url)}`
+        : targetTrack.audioUrl;
+
+      if (directUrl) {
         setActiveAudioOverride(null);
         retryCountRef.current = 0;
-        startNativeAudio(targetTrack.audioUrl, autoplay);
+        startNativeAudio(directUrl, autoplay);
         return;
       }
 
@@ -1068,8 +1074,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           handleTrackCompleted();
         }}
         onError={async () => {
-          // Handle stream expiry by re-fetching track stream metadata once before skipping
-          if (!streamExpiredRetriedRef.current && currentTrack?.title) {
+          // Only re-fetch via /api/music/resolve if track did NOT provide a direct stream_url
+          if (!currentTrack?.stream_url && !streamExpiredRetriedRef.current && currentTrack?.title) {
             streamExpiredRetriedRef.current = true;
             try {
               const res = await fetch(
