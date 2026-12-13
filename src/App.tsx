@@ -38,8 +38,13 @@ const FALLBACK_WALLPAPERS: string[] = [
   mobileBg16, mobileBg17, mobileBg18, mobileBg19, mobileBg20,
 ];
 
+function getTabFromPath(): 'moods' | 'music' {
+  if (typeof window === 'undefined') return 'moods';
+  return window.location.pathname.toLowerCase().startsWith('/music') ? 'music' : 'moods';
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'moods' | 'music'>('moods');
+  const [activeTab, setActiveTab] = useState<'moods' | 'music'>(getTabFromPath);
   const [wallpapers, setWallpapers] = useState<string[]>(FALLBACK_WALLPAPERS);
   const wallpapersRef = useRef<string[]>(wallpapers);
   const [currentBgIndex, setCurrentBgIndex] = useState(0);
@@ -57,6 +62,22 @@ export default function App() {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const isInitialMount = useRef(true);
   const lastChangeTime = useRef<number>(0);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setActiveTab(getTabFromPath());
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const handleTabChange = useCallback((tab: 'moods' | 'music') => {
+    setActiveTab(tab);
+    const targetPath = tab === 'music' ? '/music' : '/moods';
+    if (typeof window !== 'undefined' && window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+  }, []);
 
   useEffect(() => {
     wallpapersRef.current = wallpapers;
@@ -186,7 +207,7 @@ export default function App() {
       <Navbar
         isHidden={activeTab === 'moods' && isZenMode}
         activeTab={activeTab}
-        onTabChange={(tab) => setActiveTab(tab)}
+        onTabChange={handleTabChange}
       />
 
       {/* Dedicated Full-Screen Music Page (MelodySphere-Style) */}
