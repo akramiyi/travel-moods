@@ -960,7 +960,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       {/* Unified Viewport-Bounded Bottom Flex Stack (ZERO overlap across all screen sizes!) */}
       <div className="fixed inset-x-0 bottom-0 top-14 sm:top-16 [@media(max-height:500px)]:top-12 z-40 pointer-events-none flex flex-col justify-end items-center px-2 sm:px-6 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:pb-5 [@media(max-height:500px)]:pb-1.5 gap-1.5 sm:gap-2">
-        {/* 0. MelodySphere-Style Explore View */}
+        {/* 0. Explore View */}
         <ExploreSection
           isOpen={showExplore}
           onClose={() => setShowExplore(false)}

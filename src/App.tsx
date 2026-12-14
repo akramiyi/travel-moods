@@ -227,7 +227,7 @@ export default function App() {
         onTabChange={handleTabChange}
       />
 
-      {/* Dedicated Full-Screen Music Page (MelodySphere-Style) */}
+      {/* Dedicated Full-Screen Music Page (Travel Moods Music) */}
       {activeTab === 'music' && (
         <MusicPage
           currentTrackId={activeTrack?.id}

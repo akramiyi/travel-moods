@@ -87,7 +87,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSelectMode }) => {
 
             <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight">Music</h2>
             <p className="text-xs sm:text-sm text-slate-300 mt-2 leading-relaxed">
-              Full-screen MelodySphere player with global search, popular songs, albums, 3-band EQ
+              Full-screen Travel Moods Music player with global search, popular songs, albums, 3-band EQ
               &amp; synced lyrics.
             </p>
 

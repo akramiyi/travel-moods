@@ -240,7 +240,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             <div>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-red-500/15 border border-red-400/30 text-red-300 text-[11px] font-mono mb-2">
                 <Radio className="w-3 h-3 animate-pulse" />
-                MELODYSPHERE • TRAVEL MOODS MUSIC
+                TRAVEL MOODS MUSIC
               </span>
               <h1 className="text-2xl sm:text-4xl font-black text-white tracking-tight">
                 Discover Amazing Music
