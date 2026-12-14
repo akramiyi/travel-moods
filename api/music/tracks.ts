@@ -92,8 +92,14 @@ export default async function handler(req: any, res: any) {
           }
         }
       } catch (err: any) {
-        console.warn('[Music Tracks] Upstream fetch failed, falling back:', err?.message || err);
+        console.warn('[Music Tracks] Upstream fetch failed:', err?.message || err);
       }
+
+      return res.status(200).json({
+        tracks: [],
+        provider: 'none',
+        hasJamendoKey: Boolean(process.env.JAMENDO_CLIENT_ID),
+      });
     }
 
     const payload = await getCatalogTracks({

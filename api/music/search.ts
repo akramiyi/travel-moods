@@ -89,13 +89,11 @@ export default async function handler(req: any, res: any) {
       }
     }
 
-    const payload = await searchCatalogTracks({
-      jamendoClientId: process.env.JAMENDO_CLIENT_ID,
-      query,
-      limit,
+    return res.status(200).json({
+      tracks: [],
+      provider: 'none',
+      hasJamendoKey: Boolean(process.env.JAMENDO_CLIENT_ID),
     });
-
-    return res.status(200).json(payload);
   } catch (error: any) {
     console.error('[Music Search API Error]', error);
     return res.status(500).json({
