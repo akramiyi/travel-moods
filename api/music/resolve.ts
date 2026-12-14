@@ -1,6 +1,6 @@
 import { resolveBackgroundAudioForTrack } from '../_lib/musicService.js';
 
-const DEFAULT_RESOLVE_API_BASE = 'https://saavn-api-rust.vercel.app/api/songs';
+const DEFAULT_RESOLVE_API_BASE = 'https://saavn-api-alpha.vercel.app/api/songs';
 
 function pickAudioUrlFromThirdParty(payload: any): string | null {
   const item = Array.isArray(payload?.data) ? payload.data[0] : payload?.data || payload;
@@ -8,6 +8,9 @@ function pickAudioUrlFromThirdParty(payload: any): string | null {
 
   if (typeof item.stream_url === 'string' && item.stream_url.startsWith('http')) {
     return item.stream_url;
+  }
+  if (typeof item.media_url === 'string' && item.media_url.startsWith('http')) {
+    return item.media_url;
   }
   if (typeof item.url === 'string' && item.url.startsWith('http') && /\.(mp3|mp4|m4a|aac)/i.test(item.url)) {
     return item.url;
