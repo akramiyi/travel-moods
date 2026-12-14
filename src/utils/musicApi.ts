@@ -194,13 +194,64 @@ export async function fetchArtistDetails(id: string): Promise<ArtistProfileData 
   }
 }
 
-export async function fetchSongSuggestions(trackId: string, limit: number = 8): Promise<Track[]> {
+function normalizeBaseTitle(title: string): string {
+  return title
+    .replace(/\s*\(From\s+.*?\)/gi, '')
+    .replace(/\s*\([^)]*(remix|lofi|lo-fi|slowed|reverb|unplugged|cover|version|mashup)[^)]*\)/gi, '')
+    .replace(/\s*\[[^\]]*\]/g, '')
+    .replace(/\b(remix|lofi|lo-fi|slowed|reverb|unplugged|mashup)\b/gi, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export async function fetchSongSuggestions(
+  trackId: string,
+  limit: number = 8,
+  currentTitle: string = '',
+  currentArtist: string = ''
+): Promise<Track[]> {
+  const baseCurrent = normalizeBaseTitle(currentTitle);
+  const seen = new Set<string>();
+  if (baseCurrent) seen.add(baseCurrent);
+
+  const filterFresh = (list: Track[]): Track[] => {
+    const out: Track[] = [];
+    for (const t of list) {
+      if (!t.track_id) continue;
+      const base = normalizeBaseTitle(t.title || '');
+      if (!base || seen.has(base)) continue;
+      if (baseCurrent && (base.includes(baseCurrent) || baseCurrent.includes(base))) continue;
+      seen.add(base);
+      out.push(t);
+    }
+    return out;
+  };
+
+  let collected: Track[] = [];
   try {
-    const res = await fetch(`/api/music/catalog?type=suggestions&id=${encodeURIComponent(trackId)}&limit=${limit}`);
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data?.tracks) ? data.tracks : [];
+    const res = await fetch(
+      `/api/music/catalog?type=suggestions&id=${encodeURIComponent(trackId)}&limit=${limit + 8}`
+    );
+    if (res.ok) {
+      const data = await res.json();
+      const raw: Track[] = Array.isArray(data?.tracks) ? data.tracks : [];
+      collected = filterFresh(raw);
+    }
   } catch {
-    return [];
+    // Fall through to artist search
   }
+
+  if (collected.length < 3) {
+    const primaryArtist = (currentArtist || '').split(',')[0].trim();
+    const fallbackQuery = primaryArtist || 'hindi romantic hits';
+    try {
+      const artistRes = await searchMusicTracks(fallbackQuery, 15);
+      collected = [...collected, ...filterFresh(artistRes.tracks)];
+    } catch {
+      // Ignore
+    }
+  }
+
+  return collected.slice(0, limit);
 }

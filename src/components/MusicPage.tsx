@@ -143,7 +143,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const normalizeTrackKey = (t: Track) =>
     `${t.title
       .replace(/\s*\(From\s+.*?\)/gi, '')
+      .replace(/\s*\([^)]*(remix|lofi|lo-fi|slowed|reverb|unplugged|cover|version|mashup)[^)]*\)/gi, '')
       .replace(/\s*\[.*?\]/g, '')
+      .replace(/\b(remix|lofi|lo-fi|slowed|reverb|unplugged|mashup)\b/gi, '')
       .toLowerCase()
       .replace(/\s+/g, ' ')
       .trim()}::${(t.artist || '').split(',')[0].toLowerCase().trim()}`;

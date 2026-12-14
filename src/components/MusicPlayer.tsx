@@ -616,7 +616,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const idx = currentTrackIndexRef.current;
     const active = list[idx];
     if (idx >= list.length - 1 && active?.track_id) {
-      fetchSongSuggestions(active.track_id, 5).then((suggestions) => {
+      fetchSongSuggestions(active.track_id, 5, active.title, active.artist).then((suggestions) => {
         if (suggestions.length > 0) {
           const existingIds = new Set(list.map((t) => t.id));
           const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
@@ -653,7 +653,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const idx = currentTrackIndexRef.current;
     const active = list[idx];
     if (idx >= list.length - 1 && active?.track_id) {
-      fetchSongSuggestions(active.track_id, 5).then((suggestions) => {
+      fetchSongSuggestions(active.track_id, 5, active.title, active.artist).then((suggestions) => {
         if (suggestions.length > 0) {
           const existingIds = new Set(list.map((t) => t.id));
           const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
@@ -849,7 +849,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const idx = currentTrackIndexRef.current;
     const active = list[idx];
     if (idx >= list.length - 1 && active?.track_id) {
-      fetchSongSuggestions(active.track_id, 5).then((suggestions) => {
+      fetchSongSuggestions(active.track_id, 5, active.title, active.artist).then((suggestions) => {
         if (suggestions.length > 0) {
           const existingIds = new Set(list.map((t) => t.id));
           const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
@@ -1080,7 +1080,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const idx = currentTrackIndexRef.current;
     const active = list[idx];
     if (idx >= list.length - 1 && active?.track_id) {
-      fetchSongSuggestions(active.track_id, 5).then((suggestions) => {
+      fetchSongSuggestions(active.track_id, 5, active.title, active.artist).then((suggestions) => {
         if (suggestions.length > 0) {
           const existingIds = new Set(list.map((t) => t.id));
           const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
