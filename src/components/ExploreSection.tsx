@@ -370,7 +370,6 @@ export const ExploreSection: React.FC<ExploreSectionProps> = ({
                     </span>
                   </div>
                   <h4 className="font-bold text-sm text-white truncate">{pl.title}</h4>
-                  <p className="text-xs text-white/75 font-mono mt-0.5">{pl.count} tracks</p>
                 </button>
               ))}
             </div>
