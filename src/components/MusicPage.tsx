@@ -156,10 +156,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     () => [
       {
         id: 'ms-top-bg',
-        tag: provider === 'jamendo' ? 'JAMENDO HD' : 'FREE MP3',
+        tag: 'CHILL MIX',
         title: 'Lock-Screen Chill Mix',
         subtitle: 'Non-stop background audio',
-        tracks: apiTracks.length > 0 ? apiTracks : TRACK_LIST,
         gradient: 'from-emerald-900/90 via-teal-900/70 to-slate-900',
         label: 'bgradio',
       },
@@ -168,7 +167,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         tag: '90s GOLD',
         title: 'Trending Bollywood Retro',
         subtitle: 'Evergreen road trip hits',
-        tracks: TRACK_LIST,
         gradient: 'from-rose-900/90 via-red-900/70 to-slate-900',
         label: 'default',
       },
@@ -177,7 +175,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         tag: 'CURATED',
         title: 'x@li Midnight Drive',
         subtitle: 'Late night romantic & lofi',
-        tracks: xaliSeedTracks,
         gradient: 'from-indigo-900/90 via-purple-900/70 to-slate-900',
         label: 'xali',
       },
@@ -186,14 +183,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         tag: 'MONSOON',
         title: 'Rainy Highway Vibes',
         subtitle: 'Best monsoon classics',
-        tracks: TRACK_LIST.filter((t) =>
-          /barsaat|rimjhim|bheegi|pyar|dil/i.test(t.title)
-        ),
         gradient: 'from-cyan-900/90 via-sky-900/70 to-slate-900',
         label: 'Monsoon Vibes',
       },
     ],
-    [apiTracks, provider]
+    []
   );
 
   const albumGrid = useMemo(() => {
@@ -394,8 +388,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               <button
                 key={pl.id}
                 type="button"
-                disabled={pl.tracks.length === 0}
-                onClick={() => onPlayQueue(pl.tracks, 0, pl.label)}
+                onClick={async () => {
+                  try {
+                    const res = await searchMusicTracks(pl.title, 12);
+                    if (res.tracks.length > 0) {
+                      onPlayQueue(res.tracks, 0, pl.label);
+                    }
+                  } catch {
+                    // Do not fall back to freetouse/local tracks
+                  }
+                }}
                 className={`p-4 rounded-2xl bg-gradient-to-br ${pl.gradient} border border-white/15 hover:border-white/35 text-left transition-all group cursor-pointer shadow-lg`}
               >
                 <div className="flex items-center justify-between mb-3">
@@ -408,9 +410,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 </div>
                 <h3 className="font-bold text-base text-white truncate">{pl.title}</h3>
                 <p className="text-xs text-white/70 truncate mt-0.5">{pl.subtitle}</p>
-                <p className="text-[11px] font-mono text-white/60 mt-2">
-                  {pl.tracks.length} tracks
-                </p>
               </button>
             ))}
           </div>
