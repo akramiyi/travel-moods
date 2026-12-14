@@ -125,12 +125,20 @@ export default async function handler(req: any, res: any) {
 
     if (type === 'artists') {
       const results = Array.isArray(payload?.results) ? payload.results : [];
-      const items = results.map((ar: any) => ({
-        id: String(ar?.id || ''),
-        name: decodeHtmlEntities(ar?.name || 'Artist'),
-        role: decodeHtmlEntities(ar?.role || 'Artist'),
-        coverUrl: pickImage(ar?.image),
-      }));
+      const items = results.map((ar: any) => {
+        const name = decodeHtmlEntities(ar?.name || 'Artist');
+        const rawImg = pickImage(ar?.image);
+        const coverUrl =
+          rawImg && !rawImg.includes('artist-default')
+            ? rawImg
+            : `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=random&size=256`;
+        return {
+          id: String(ar?.id || ''),
+          name,
+          role: decodeHtmlEntities(ar?.role || 'Artist'),
+          coverUrl,
+        };
+      });
       return res.status(200).json({ items });
     }
 
@@ -148,10 +156,16 @@ export default async function handler(req: any, res: any) {
     if (type === 'artist') {
       const topSongs = Array.isArray(payload?.topSongs) ? payload.topSongs : [];
       const topAlbums = Array.isArray(payload?.topAlbums) ? payload.topAlbums : [];
+      const name = decodeHtmlEntities(payload?.name || 'Artist');
+      const rawImg = pickImage(payload?.image);
+      const coverUrl =
+        rawImg && !rawImg.includes('artist-default')
+          ? rawImg
+          : `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=random&size=256`;
       return res.status(200).json({
         id: String(payload?.id || id),
-        name: decodeHtmlEntities(payload?.name || 'Artist'),
-        coverUrl: pickImage(payload?.image),
+        name,
+        coverUrl,
         followerCount: payload?.followerCount || '',
         topSongs: topSongs.map(mapSong),
         topAlbums: topAlbums.map((a: any) => ({

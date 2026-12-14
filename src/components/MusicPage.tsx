@@ -624,8 +624,15 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   className="p-2.5 rounded-2xl bg-white/5 border border-white/10 hover:border-white/30 text-center transition-all group cursor-pointer"
                 >
                   <img
-                    src={art.coverUrl || '/pwa-512x512.png'}
+                    src={
+                      art.coverUrl ||
+                      `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`
+                    }
                     alt={art.name}
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`;
+                    }}
                     className="w-16 h-16 sm:w-20 sm:h-20 mx-auto rounded-full object-cover mb-2 group-hover:scale-105 transition-transform"
                   />
                   <p className="text-xs font-semibold text-white truncate">{art.name}</p>
@@ -736,8 +743,15 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 <>
                   <div className="flex items-center gap-4">
                     <img
-                      src={selectedArtist.coverUrl || '/pwa-512x512.png'}
+                      src={
+                        selectedArtist.coverUrl ||
+                        `https://ui-avatars.com/api/?name=${encodeURIComponent(selectedArtist.name)}&background=random&size=256`
+                      }
                       alt={selectedArtist.name}
+                      onError={(e) => {
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(selectedArtist.name)}&background=random&size=256`;
+                      }}
                       className="w-20 h-20 rounded-full object-cover"
                     />
                     <div className="min-w-0 flex-1">
