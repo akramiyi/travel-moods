@@ -399,6 +399,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       onMiss?: () => void
     ) => {
       const token = ++resolveTokenRef.current;
+      console.log('[playTrackItem] targetTrack:', targetTrack);
       setBgStatusBanner(null);
       streamExpiredRetriedRef.current = false;
 
