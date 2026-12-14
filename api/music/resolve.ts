@@ -39,34 +39,42 @@ export default async function handler(req: any, res: any) {
     // 1. Resolve by track.id via generic third-party endpoint (configurable via MUSIC_RESOLVE_API_BASE)
     if (id) {
       const apiBase = (process.env.MUSIC_RESOLVE_API_BASE || DEFAULT_RESOLVE_API_BASE).replace(/\/+$/, '');
-      const upstreamRes = await fetch(`${apiBase}/${encodeURIComponent(id)}`, {
-        headers: { Accept: 'application/json' },
-      });
+      try {
+        const upstreamRes = await fetch(`${apiBase}/${encodeURIComponent(id)}`, {
+          headers: { Accept: 'application/json' },
+        });
 
-      if (upstreamRes.ok) {
-        const data = await upstreamRes.json();
-        const rawAudioUrl = pickAudioUrlFromThirdParty(data);
-        if (rawAudioUrl) {
-          const item = Array.isArray(data?.data) ? data.data[0] : data?.data || data;
-          const images = Array.isArray(item?.image) ? item.image : [];
-          const coverUrl = images[images.length - 1]?.url || images[images.length - 1]?.link || '';
+        if (upstreamRes.ok) {
+          const data = await upstreamRes.json();
+          const rawAudioUrl = pickAudioUrlFromThirdParty(data);
+          if (rawAudioUrl) {
+            const item = Array.isArray(data?.data) ? data.data[0] : data?.data || data;
+            const images = Array.isArray(item?.image) ? item.image : [];
+            const coverUrl = images[images.length - 1]?.url || images[images.length - 1]?.link || '';
 
-          return res.status(200).json({
-            track: {
-              id: item?.id || id,
-              title: item?.name || item?.title || title || 'Unknown Track',
-              artist: item?.artists?.primary?.[0]?.name || item?.primaryArtists || artist || 'Unknown Artist',
-              coverUrl,
-              rawAudioUrl,
-              audioUrl: `/api/music/stream?url=${encodeURIComponent(rawAudioUrl)}`,
-              source: 'third-party',
-            },
-          });
+            return res.status(200).json({
+              track: {
+                id: item?.id || id,
+                title: item?.name || item?.title || title || 'Unknown Track',
+                artist: item?.artists?.primary?.[0]?.name || item?.primaryArtists || artist || 'Unknown Artist',
+                coverUrl,
+                rawAudioUrl,
+                audioUrl: `/api/music/stream?url=${encodeURIComponent(rawAudioUrl)}`,
+                source: 'third-party',
+              },
+            });
+          }
+          console.warn('[Music Resolve] Upstream OK but no audio URL found for id:', id);
+        } else {
+          const errText = await upstreamRes.text().catch(() => '');
+          console.warn('[Music Resolve] Upstream non-OK:', upstreamRes.status, errText.slice(0, 200));
         }
+      } catch (upstreamErr: any) {
+        console.error('[Music Resolve] Upstream fetch failed:', upstreamErr?.message || upstreamErr);
       }
 
       if (!title) {
-        return res.status(404).json({ error: 'Could not resolve stream for track id', track: null });
+        return res.status(200).json({ track: null, fallback: true, error: 'Upstream resolve failed; use stream_url fallback' });
       }
     }
 
