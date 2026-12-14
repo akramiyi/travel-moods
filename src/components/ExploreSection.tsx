@@ -343,9 +343,25 @@ export const ExploreSection: React.FC<ExploreSectionProps> = ({
                   key={pl.id}
                   type="button"
                   disabled={pl.tracks.length === 0}
-                  onClick={() => {
+                  onClick={async () => {
+                    try {
+                      const res = await fetch(
+                        `/api/music/search?q=${encodeURIComponent(pl.title)}&limit=12`
+                      );
+                      if (res.ok) {
+                        const data = await res.json();
+                        if (Array.isArray(data?.tracks) && data.tracks.length > 0) {
+                          onPlayTrack(data.tracks, 0, pl.label);
+                          onClose();
+                          return;
+                        }
+                      }
+                    } catch {
+                      // Fall back to local playlist tracks below
+                    }
                     if (pl.tracks.length > 0) {
                       onPlayTrack(pl.tracks, 0, pl.label);
+                      onClose();
                     }
                   }}
                   className={`text-left p-3.5 rounded-2xl bg-gradient-to-br ${pl.gradient} border border-white/15 hover:border-white/35 transition-all group cursor-pointer disabled:opacity-50`}
