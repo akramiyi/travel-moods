@@ -101,3 +101,106 @@ export async function searchMusicTracks(query: string, limit: number = 16): Prom
     hasJamendoKey: false,
   };
 }
+
+export interface CatalogAlbum {
+  id: string;
+  name: string;
+  artist: string;
+  year: string;
+  coverUrl: string;
+}
+
+export interface CatalogPlaylist {
+  id: string;
+  name: string;
+  subtitle: string;
+  coverUrl: string;
+}
+
+export interface CatalogArtist {
+  id: string;
+  name: string;
+  role: string;
+  coverUrl: string;
+}
+
+export interface ArtistProfileData {
+  id: string;
+  name: string;
+  coverUrl: string;
+  followerCount?: string | number;
+  topSongs: Track[];
+  topAlbums: CatalogAlbum[];
+}
+
+export interface CollectionDetailsData {
+  id: string;
+  name: string;
+  description: string;
+  coverUrl: string;
+  tracks: Track[];
+}
+
+export async function fetchCatalogAlbums(q: string = 'hindi top', limit: number = 12): Promise<CatalogAlbum[]> {
+  try {
+    const res = await fetch(`/api/music/catalog?type=albums&q=${encodeURIComponent(q)}&limit=${limit}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.items) ? data.items : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchCatalogPlaylists(q: string = 'hindi top', limit: number = 12): Promise<CatalogPlaylist[]> {
+  try {
+    const res = await fetch(`/api/music/catalog?type=playlists&q=${encodeURIComponent(q)}&limit=${limit}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.items) ? data.items : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchCatalogArtists(q: string = 'arijit', limit: number = 12): Promise<CatalogArtist[]> {
+  try {
+    const res = await fetch(`/api/music/catalog?type=artists&q=${encodeURIComponent(q)}&limit=${limit}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.items) ? data.items : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchCollectionDetails(type: 'album' | 'playlist', id: string): Promise<CollectionDetailsData | null> {
+  try {
+    const res = await fetch(`/api/music/catalog?type=${type}&id=${encodeURIComponent(id)}`);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchArtistDetails(id: string): Promise<ArtistProfileData | null> {
+  try {
+    const res = await fetch(`/api/music/catalog?type=artist&id=${encodeURIComponent(id)}`);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchSongSuggestions(trackId: string, limit: number = 8): Promise<Track[]> {
+  try {
+    const res = await fetch(`/api/music/catalog?type=suggestions&id=${encodeURIComponent(trackId)}&limit=${limit}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.tracks) ? data.tracks : [];
+  } catch {
+    return [];
+  }
+}

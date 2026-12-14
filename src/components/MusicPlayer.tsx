@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { TRACK_LIST } from '../data/cyberData';
-import { buildProxyStreamUrl } from '../utils/musicApi';
+import { buildProxyStreamUrl, fetchSongSuggestions } from '../utils/musicApi';
 import {
   Play,
   Pause,
@@ -584,7 +584,25 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       trackSwitchTimeRef.current = Date.now();
 
       playTrackItem(nextTrack, currentPlaylistNameRef.current, autoplay, () => {
+        const list = currentPlaylistRef.current;
+    const idx = currentTrackIndexRef.current;
+    const active = list[idx];
+    if (idx >= list.length - 1 && active?.track_id) {
+      fetchSongSuggestions(active.track_id, 5).then((suggestions) => {
+        if (suggestions.length > 0) {
+          const existingIds = new Set(list.map((t) => t.id));
+          const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
+          if (fresh.length > 0) {
+            const updated = [...list, ...fresh];
+            setCurrentPlaylist(updated);
+            currentPlaylistRef.current = updated;
+          }
+        }
         goToTrack('next', true);
+      });
+      return;
+    }
+    goToTrack('next', true);
       });
     },
     [playTrackItem]
@@ -602,6 +620,24 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
     if (onSongEndedRef.current) {
       onSongEndedRef.current();
+    }
+    const list = currentPlaylistRef.current;
+    const idx = currentTrackIndexRef.current;
+    const active = list[idx];
+    if (idx >= list.length - 1 && active?.track_id) {
+      fetchSongSuggestions(active.track_id, 5).then((suggestions) => {
+        if (suggestions.length > 0) {
+          const existingIds = new Set(list.map((t) => t.id));
+          const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
+          if (fresh.length > 0) {
+            const updated = [...list, ...fresh];
+            setCurrentPlaylist(updated);
+            currentPlaylistRef.current = updated;
+          }
+        }
+        goToTrack('next', true);
+      });
+      return;
     }
     goToTrack('next', true);
   }, [goToTrack, isNativeAudioTrack]);
@@ -781,7 +817,25 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (e) e.stopPropagation();
       retroAudio.playKeyClick();
       if (!isNativeAudioTrack) syncSilentKeepAlive(true);
-      goToTrack('next', true);
+      const list = currentPlaylistRef.current;
+    const idx = currentTrackIndexRef.current;
+    const active = list[idx];
+    if (idx >= list.length - 1 && active?.track_id) {
+      fetchSongSuggestions(active.track_id, 5).then((suggestions) => {
+        if (suggestions.length > 0) {
+          const existingIds = new Set(list.map((t) => t.id));
+          const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
+          if (fresh.length > 0) {
+            const updated = [...list, ...fresh];
+            setCurrentPlaylist(updated);
+            currentPlaylistRef.current = updated;
+          }
+        }
+        goToTrack('next', true);
+      });
+      return;
+    }
+    goToTrack('next', true);
     },
     [goToTrack, syncSilentKeepAlive, isNativeAudioTrack]
   );
@@ -994,7 +1048,25 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           }
           console.warn('[Native Audio] Stream unavailable or expired, skipping track.');
           setIsBuffering(false);
-          goToTrack('next', true);
+          const list = currentPlaylistRef.current;
+    const idx = currentTrackIndexRef.current;
+    const active = list[idx];
+    if (idx >= list.length - 1 && active?.track_id) {
+      fetchSongSuggestions(active.track_id, 5).then((suggestions) => {
+        if (suggestions.length > 0) {
+          const existingIds = new Set(list.map((t) => t.id));
+          const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
+          if (fresh.length > 0) {
+            const updated = [...list, ...fresh];
+            setCurrentPlaylist(updated);
+            currentPlaylistRef.current = updated;
+          }
+        }
+        goToTrack('next', true);
+      });
+      return;
+    }
+    goToTrack('next', true);
         }}
         className="hidden"
       />

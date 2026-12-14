@@ -2,7 +2,18 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Track } from '../types';
 import { TRACK_LIST } from '../data/cyberData';
 import { xaliPlaylist } from '../data/xaliPlaylist';
-import { fetchMusicTracks, searchMusicTracks } from '../utils/musicApi';
+import {
+  fetchMusicTracks,
+  searchMusicTracks,
+  fetchCatalogAlbums,
+  fetchCatalogArtists,
+  fetchCollectionDetails,
+  fetchArtistDetails,
+  CatalogAlbum,
+  CatalogArtist,
+  ArtistProfileData,
+  CollectionDetailsData,
+} from '../utils/musicApi';
 import {
   Search,
   X,
@@ -14,6 +25,8 @@ import {
   Album,
   RefreshCw,
   Radio,
+  User,
+  ArrowLeft,
 } from 'lucide-react';
 
 const xaliSeedTracks: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
@@ -64,6 +77,37 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
   const [popularLimit, setPopularLimit] = useState(8);
   const [recentLimit, setRecentLimit] = useState(8);
+
+  const [topAlbums, setTopAlbums] = useState<CatalogAlbum[]>([]);
+  const [topArtists, setTopArtists] = useState<CatalogArtist[]>([]);
+  const [selectedArtist, setSelectedArtist] = useState<ArtistProfileData | null>(null);
+  const [selectedCollection, setSelectedCollection] = useState<CollectionDetailsData | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  useEffect(() => {
+    Promise.all([fetchCatalogAlbums('hindi top', 8), fetchCatalogArtists('arijit', 8)]).then(
+      ([albs, arts]) => {
+        setTopAlbums(albs);
+        setTopArtists(arts);
+      }
+    );
+  }, []);
+
+  const openArtistProfile = async (artistId: string) => {
+    setDetailLoading(true);
+    setSelectedCollection(null);
+    const data = await fetchArtistDetails(artistId);
+    setSelectedArtist(data);
+    setDetailLoading(false);
+  };
+
+  const openAlbumDetails = async (albumId: string) => {
+    setDetailLoading(true);
+    setSelectedArtist(null);
+    const data = await fetchCollectionDetails('album', albumId);
+    setSelectedCollection(data);
+    setDetailLoading(false);
+  };
 
   const loadInitialMusic = useCallback(async (tag: string) => {
     setIsLoading(true);
@@ -281,10 +325,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             </button>
           </form>
 
-          {/* Vibe Filter Chips */}
+          {/* Moods & Genres Filter Chips */}
           {!activeQuery && (
             <div className="flex items-center gap-2 flex-wrap">
-              {VIBE_CHIPS.map((chip) => (
+              {[
+                { id: 'all', label: 'All' },
+                { id: 'romance', label: 'Romance' },
+                { id: 'party', label: 'Party' },
+                { id: 'lofi', label: 'Lo-Fi' },
+                { id: 'sad', label: 'Sad' },
+                { id: 'workout', label: 'Workout' },
+                { id: 'retro', label: 'Retro' },
+              ].map((chip) => (
                 <button
                   key={chip.id}
                   type="button"
@@ -499,6 +551,32 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
           {isLoading ? (
             renderSkeletonGrid(4)
+          ) : topAlbums.length > 0 ? (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+              {topAlbums.map((alb) => (
+                <button
+                  key={alb.id}
+                  type="button"
+                  onClick={() => openAlbumDetails(alb.id)}
+                  className="p-3 rounded-2xl bg-white/5 border border-white/10 hover:border-white/30 text-left transition-all group cursor-pointer"
+                >
+                  <div className="relative aspect-square rounded-xl overflow-hidden mb-2.5 bg-slate-800">
+                    <img
+                      src={alb.coverUrl || '/pwa-512x512.png'}
+                      alt={alb.name}
+                      loading="lazy"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                    <span className="absolute bottom-2 right-2 w-9 h-9 rounded-full bg-red-500 text-white flex items-center justify-center shadow-lg opacity-95 group-hover:scale-110 transition-transform">
+                      <Play className="w-4 h-4 fill-current ml-0.5" />
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-mono text-cyan-300 uppercase">{alb.year || 'Album'}</span>
+                  <h3 className="font-bold text-xs sm:text-sm text-white line-clamp-2 whitespace-normal">{alb.name}</h3>
+                  <p className="text-[11px] text-slate-400 truncate">{alb.artist}</p>
+                </button>
+              ))}
+            </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
               {albumGrid.map((alb) => (
@@ -529,6 +607,180 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             </div>
           )}
         </section>
+
+        {/* 5. Top Artists */}
+        {topArtists.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex items-center gap-2">
+              <User className="w-5 h-5 text-emerald-400" />
+              <h2 className="text-lg sm:text-xl font-bold text-white">Top Artists</h2>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+              {topArtists.map((art) => (
+                <button
+                  key={art.id}
+                  type="button"
+                  onClick={() => openArtistProfile(art.id)}
+                  className="p-2.5 rounded-2xl bg-white/5 border border-white/10 hover:border-white/30 text-center transition-all group cursor-pointer"
+                >
+                  <img
+                    src={art.coverUrl || '/pwa-512x512.png'}
+                    alt={art.name}
+                    className="w-16 h-16 sm:w-20 sm:h-20 mx-auto rounded-full object-cover mb-2 group-hover:scale-105 transition-transform"
+                  />
+                  <p className="text-xs font-semibold text-white truncate">{art.name}</p>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* 6. Radio & Charts */}
+        <section className="space-y-3">
+          <div className="flex items-center gap-2">
+            <Radio className="w-5 h-5 text-amber-400" />
+            <h2 className="text-lg sm:text-xl font-bold text-white">Radio &amp; Charts</h2>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {[
+              { title: 'Hindi Radio', query: 'hindi radio hits', gradient: 'from-amber-900/80 to-slate-900' },
+              { title: 'Top 50 Bollywood', query: 'top 50 bollywood', gradient: 'from-rose-900/80 to-slate-900' },
+              { title: 'Viral Charts', query: 'viral hindi hits', gradient: 'from-violet-900/80 to-slate-900' },
+            ].map((ch) => (
+              <button
+                key={ch.title}
+                type="button"
+                onClick={async () => {
+                  const res = await searchMusicTracks(ch.query, 15);
+                  if (res.tracks.length > 0) onPlayQueue(res.tracks, 0, ch.title);
+                }}
+                className={`p-4 rounded-2xl bg-gradient-to-r ${ch.gradient} border border-white/15 hover:border-white/35 flex items-center justify-between text-left cursor-pointer transition-all`}
+              >
+                <div>
+                  <span className="text-[10px] font-mono text-white/70 uppercase">LIVE STATION</span>
+                  <h3 className="font-bold text-sm sm:text-base text-white">{ch.title}</h3>
+                </div>
+                <span className="w-9 h-9 rounded-full bg-white text-black flex items-center justify-center">
+                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {/* Artist Profile / Album Details Modal */}
+        {(detailLoading || selectedArtist || selectedCollection) && (
+          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+            <div className="w-full max-w-2xl max-h-[80vh] overflow-y-auto rounded-2xl bg-slate-900 border border-white/15 p-5 space-y-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedArtist(null);
+                  setSelectedCollection(null);
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-mono text-slate-300 hover:text-white cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back</span>
+              </button>
+
+              {detailLoading ? (
+                <div className="py-10 text-center text-sm text-slate-400">Loading details...</div>
+              ) : selectedCollection ? (
+                <>
+                  <div className="flex items-center gap-4">
+                    <img
+                      src={selectedCollection.coverUrl || '/pwa-512x512.png'}
+                      alt={selectedCollection.name}
+                      className="w-20 h-20 rounded-xl object-cover"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-lg font-bold text-white truncate">{selectedCollection.name}</h3>
+                      <p className="text-xs text-slate-400">{selectedCollection.tracks.length} tracks</p>
+                      {selectedCollection.tracks.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onPlayQueue(selectedCollection.tracks, 0, selectedCollection.name);
+                            setSelectedCollection(null);
+                          }}
+                          className="mt-2 px-4 py-1.5 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer"
+                        >
+                          Play All
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    {selectedCollection.tracks.map((t, idx) => (
+                      <button
+                        key={`${t.id}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          onPlayQueue(selectedCollection.tracks, idx, selectedCollection.name);
+                          setSelectedCollection(null);
+                        }}
+                        className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-white/10 text-left cursor-pointer"
+                      >
+                        <img src={t.coverUrl || '/pwa-512x512.png'} alt={t.title} className="w-10 h-10 rounded-lg object-cover" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-white truncate">{t.title}</p>
+                          <p className="text-[11px] text-slate-400 truncate">{t.artist}</p>
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-400">{t.duration}</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : selectedArtist ? (
+                <>
+                  <div className="flex items-center gap-4">
+                    <img
+                      src={selectedArtist.coverUrl || '/pwa-512x512.png'}
+                      alt={selectedArtist.name}
+                      className="w-20 h-20 rounded-full object-cover"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-lg font-bold text-white truncate">{selectedArtist.name}</h3>
+                      {selectedArtist.topSongs.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onPlayQueue(selectedArtist.topSongs, 0, selectedArtist.name);
+                            setSelectedArtist(null);
+                          }}
+                          className="mt-2 px-4 py-1.5 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer"
+                        >
+                          Play Top Songs
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    {selectedArtist.topSongs.map((t, idx) => (
+                      <button
+                        key={`${t.id}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          onPlayQueue(selectedArtist.topSongs, idx, selectedArtist.name);
+                          setSelectedArtist(null);
+                        }}
+                        className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-white/10 text-left cursor-pointer"
+                      >
+                        <img src={t.coverUrl || '/pwa-512x512.png'} alt={t.title} className="w-10 h-10 rounded-lg object-cover" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-white truncate">{t.title}</p>
+                          <p className="text-[11px] text-slate-400 truncate">{t.album}</p>
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-400">{t.duration}</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : null}
+            </div>
+          </div>
+        )}
 
         {/* 4. Recent Songs Grid */}
         <section className="space-y-3 pb-4">
