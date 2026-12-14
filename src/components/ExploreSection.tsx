@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Track } from '../types';
 import { TRACK_LIST } from '../data/cyberData';
 import { xaliPlaylist } from '../data/xaliPlaylist';
+import { SEARCH_TRACKS } from '../data/searchTracks';
 import { Play, Disc, Search, X, Sparkles, Compass, Album, ListMusic, Radio } from 'lucide-react';
 
 const xaliMapped: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
@@ -47,20 +48,53 @@ export const ExploreSection: React.FC<ExploreSectionProps> = ({
   const [popularLimit, setPopularLimit] = useState(8);
   const [recentLimit, setRecentLimit] = useState(8);
   const [bgTracks, setBgTracks] = useState<Track[]>([]);
+  const [trendingTracks, setTrendingTracks] = useState<Track[]>([]);
+  const [newReleaseTracks, setNewReleaseTracks] = useState<Track[]>([]);
   const [bgLoading, setBgLoading] = useState(false);
 
   useEffect(() => {
     if (!isOpen || bgTracks.length > 0) return;
     let isMounted = true;
     setBgLoading(true);
-    fetch('/api/music/tracks?limit=12&offset=0&tag=all')
-      .then((res) => (res.ok ? res.json() : { tracks: [] }))
-      .then((data) => {
-        if (isMounted && Array.isArray(data?.tracks)) {
-          setBgTracks(data.tracks);
-        }
+    const localFallback: Track[] = SEARCH_TRACKS.map((t) => ({
+      id: t.id,
+      track_id: t.track_id,
+      youtubeId: t.id,
+      title: t.title,
+      artist: t.artist,
+      album: 'Travel Moods',
+      year: '',
+      duration: '',
+      coverUrl: t.artwork,
+      stream_url: t.stream_url,
+      audioUrl: t.stream_url ? `/api/music/stream?url=${encodeURIComponent(t.stream_url)}` : undefined,
+      lyricsSnippet: '',
+    }));
+
+    Promise.all([
+      fetch('/api/music/tracks?limit=12&offset=0&tag=all').then((r) => (r.ok ? r.json() : { tracks: [] })),
+      fetch('/api/music/tracks?limit=10&offset=0&tag=trending').then((r) => (r.ok ? r.json() : { tracks: [] })),
+      fetch('/api/music/tracks?limit=10&offset=0&tag=new-releases').then((r) => (r.ok ? r.json() : { tracks: [] })),
+    ])
+      .then(([allData, trendingData, newData]) => {
+        if (!isMounted) return;
+        if (Array.isArray(allData?.tracks)) setBgTracks(allData.tracks);
+        setTrendingTracks(
+          Array.isArray(trendingData?.tracks) && trendingData.tracks.length > 0
+            ? trendingData.tracks
+            : localFallback
+        );
+        setNewReleaseTracks(
+          Array.isArray(newData?.tracks) && newData.tracks.length > 0
+            ? newData.tracks
+            : localFallback
+        );
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!isMounted) return;
+        setTrendingTracks(localFallback);
+        setNewReleaseTracks(localFallback);
+      })
       .finally(() => {
         if (isMounted) setBgLoading(false);
       });
@@ -236,6 +270,57 @@ export const ExploreSection: React.FC<ExploreSectionProps> = ({
 
         {/* Scrollable Content */}
         <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-7">
+          {/* 0. Trending Now & New Releases */}
+          {[
+            { title: 'Trending Now', items: trendingTracks, label: 'trending' },
+            { title: 'New Releases', items: newReleaseTracks, label: 'new-releases' },
+          ].map((row) => (
+            <div key={row.label}>
+              <div className="flex items-center gap-2 mb-3">
+                <Disc className="w-4 h-4 text-red-400" />
+                <h3 className="text-sm sm:text-base font-bold text-white">{row.title}</h3>
+              </div>
+              {bgLoading && row.items.length === 0 ? (
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                  {Array.from({ length: 5 }).map((_, i) => (
+                    <div key={i} className="rounded-xl bg-white/5 border border-white/10 p-2.5 animate-pulse">
+                      <div className="aspect-square rounded-lg bg-white/10 mb-2" />
+                      <div className="h-3 bg-white/10 rounded w-3/4 mb-1.5" />
+                      <div className="h-2.5 bg-white/10 rounded w-1/2" />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
+                  {row.items.map((t, idx) => (
+                    <button
+                      key={`${row.label}-${t.id}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        onPlayTrack(row.items, idx, row.label);
+                        onClose();
+                      }}
+                      className="w-36 sm:w-40 shrink-0 text-left rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 p-2.5 transition-colors cursor-pointer group"
+                    >
+                      <div className="relative aspect-square rounded-lg overflow-hidden bg-slate-900 mb-2">
+                        <img
+                          src={t.coverUrl || '/pwa-512x512.png'}
+                          alt={t.title}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                        />
+                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                          <Play className="w-6 h-6 text-white fill-current" />
+                        </div>
+                      </div>
+                      <p className="text-xs font-semibold text-white line-clamp-2 whitespace-normal">{t.title}</p>
+                      <p className="text-[11px] text-slate-400 truncate mt-0.5">{t.artist}</p>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+
           {/* 1. Featured Playlists Grid */}
           <div>
             <div className="flex items-center gap-2 mb-3">
