@@ -141,44 +141,32 @@ export const ExploreSection: React.FC<ExploreSectionProps> = ({
         id: 'fp-retro',
         tag: 'RETRO GOLD',
         title: '90s Bollywood Highway',
-        count: TRACK_LIST.length,
         gradient: 'from-rose-900/80 to-amber-900/60',
-        tracks: TRACK_LIST,
         label: 'default',
       },
       {
         id: 'fp-xali',
         tag: 'CURATED MIX',
         title: 'x@li Midnight Drive',
-        count: xaliMapped.length,
         gradient: 'from-indigo-900/80 to-purple-900/60',
-        tracks: xaliMapped,
         label: 'xali',
       },
       {
         id: 'fp-bg',
         tag: 'LOCK-SCREEN READY',
         title: 'Background MP3 Radio',
-        count: bgTracks.length || 12,
         gradient: 'from-emerald-900/80 to-teal-900/60',
-        tracks: bgTracks,
         label: 'bgradio',
       },
       {
         id: 'fp-monsoon',
         tag: 'MONSOON VIBES',
         title: 'Rain & Romantic Classics',
-        count: TRACK_LIST.filter((t) =>
-          /barsaat|rimjhim|bheegi|pyar|dil/i.test(t.title)
-        ).length,
         gradient: 'from-cyan-900/80 to-slate-900/70',
-        tracks: TRACK_LIST.filter((t) =>
-          /barsaat|rimjhim|bheegi|pyar|dil/i.test(t.title)
-        ),
         label: 'Monsoon Classics',
       },
     ],
-    [bgTracks]
+    []
   );
 
   const albumCards = useMemo(() => {
