@@ -30,10 +30,11 @@ export default async function handler(req: any, res: any) {
     const limit = parseInt(String(req.query?.limit || '15'), 10) || 15;
 
     if (query) {
+      const language = String(req.query?.language || 'hindi').trim();
       const apiBase = (process.env.MUSIC_SEARCH_API_BASE || DEFAULT_SEARCH_API_BASE).replace(/\/+$/, '');
       try {
         const upstreamRes = await fetch(
-          `${apiBase}?query=${encodeURIComponent(query)}&limit=${limit}`,
+          `${apiBase}?query=${encodeURIComponent(query)}&limit=${limit}&language=${encodeURIComponent(language)}`,
           { headers: { Accept: 'application/json' } }
         );
 
