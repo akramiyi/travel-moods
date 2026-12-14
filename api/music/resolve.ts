@@ -43,18 +43,20 @@ export default async function handler(req: any, res: any) {
     if (id) {
       const apiBase = (process.env.MUSIC_RESOLVE_API_BASE || DEFAULT_RESOLVE_API_BASE).replace(/\/+$/, '');
       try {
-        let upstreamRes = await fetch(`${apiBase}/${encodeURIComponent(id)}`, {
-          headers: { Accept: 'application/json' },
-        });
+        const candidateUrls = [
+          `${apiBase}?id=${encodeURIComponent(id)}`,
+          `${apiBase}/${encodeURIComponent(id)}`,
+          `${apiBase}?ids=${encodeURIComponent(id)}`,
+        ];
 
-        // Some saavn-api mirrors expect ?ids=<id> instead of /<id>
-        if (upstreamRes.status === 400 || upstreamRes.status === 404) {
-          upstreamRes = await fetch(`${apiBase}?ids=${encodeURIComponent(id)}`, {
-            headers: { Accept: 'application/json' },
-          });
+        let upstreamRes: Response | null = null;
+        for (const url of candidateUrls) {
+          const resAttempt = await fetch(url, { headers: { Accept: 'application/json' } });
+          upstreamRes = resAttempt;
+          if (resAttempt.ok) break;
         }
 
-        if (upstreamRes.ok) {
+        if (upstreamRes && upstreamRes.ok) {
           const data = await upstreamRes.json();
           const rawAudioUrl = pickAudioUrlFromThirdParty(data);
           if (rawAudioUrl) {
