@@ -37,8 +37,17 @@ export default async function handler(req: any, res: any) {
             : [];
 
           if (results.length > 0) {
+            console.log('[Music Tracks] Raw item sample:', JSON.stringify(results[0]).slice(0, 400));
             const tracks = results.map((item: any) => {
-              const songId = String(item?.id || item?.songId || item?.track_id || '');
+              const rawId =
+                item?.id ||
+                item?.songid ||
+                item?.songId ||
+                item?.track_id ||
+                (typeof item?.perma_url === 'string' ? item.perma_url.split('/').filter(Boolean).pop() : '') ||
+                (typeof item?.url === 'string' ? item.url.split('/').filter(Boolean).pop() : '') ||
+                '';
+              const songId = String(rawId);
               const images = Array.isArray(item?.image) ? item.image : [];
               const coverUrl =
                 images[images.length - 1]?.url ||
