@@ -18,6 +18,7 @@ export const SEARCH_TRACKS: SearchTrack[] = [
   },
   {
     id: 'track-2',
+    track_id: 'ilahi-id',
     title: 'Ilahi',
     artist: 'Arijit Singh',
     artwork: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=400&q=80',
@@ -25,6 +26,7 @@ export const SEARCH_TRACKS: SearchTrack[] = [
   },
   {
     id: 'track-3',
+    track_id: 'safarnama-id',
     title: 'Safarnama',
     artist: 'Lucky Ali',
     artwork: 'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=400&q=80',
@@ -32,6 +34,7 @@ export const SEARCH_TRACKS: SearchTrack[] = [
   },
   {
     id: 'track-4',
+    track_id: 'khaabon-ke-parinday-id',
     title: 'Khaabon Ke Parinday',
     artist: 'Mohit Chauhan, Alyssa Mendonsa',
     artwork: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=400&q=80',
@@ -39,6 +42,7 @@ export const SEARCH_TRACKS: SearchTrack[] = [
   },
   {
     id: 'track-5',
+    track_id: 'kun-faya-kun-id',
     title: 'Kun Faya Kun',
     artist: 'A.R. Rahman, Javed Ali, Mohit Chauhan',
     artwork: 'https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=400&q=80',
@@ -46,6 +50,7 @@ export const SEARCH_TRACKS: SearchTrack[] = [
   },
   {
     id: 'track-6',
+    track_id: 'hairat-id',
     title: 'Hairat',
     artist: 'Lucky Ali',
     artwork: 'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=400&q=80',
