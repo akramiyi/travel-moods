@@ -404,6 +404,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       // 1. If track_id is present, resolve fresh audioUrl via /api/music/resolve?id=<track_id>
       if (targetTrack.track_id) {
+        console.log(`Resolving: ${targetTrack.track_id}`);
         if (nativeAudioRef.current) nativeAudioRef.current.pause();
         setIsBuffering(true);
         setIsPlaying(autoplay);
