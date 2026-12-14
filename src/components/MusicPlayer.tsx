@@ -43,6 +43,7 @@ import { MoodMixSelector } from './MoodMixSelector';
 import { BackgroundRadioTab } from './BackgroundRadioTab';
 import { LyricsModal } from './LyricsModal';
 import { ExploreSection } from './ExploreSection';
+import { NowPlayingModal } from './NowPlayingModal';
 import { Track } from '../types';
 
 const xaliTracks: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
@@ -165,7 +166,33 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [eqPreset, setEqPreset] = useState<EqPresetKey>('flat');
   const [showEqMenu, setShowEqMenu] = useState<boolean>(false);
   const [showLyrics, setShowLyrics] = useState<boolean>(false);
+  const [showNowPlaying, setShowNowPlaying] = useState<boolean>(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
+  const [crossfadeEnabled, setCrossfadeEnabled] = useState<boolean>(false);
+  const [likedSongs, setLikedSongs] = useState<Track[]>(() => {
+    try {
+      const raw = localStorage.getItem('travel_moods_liked_songs');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
   const [bgStatusBanner, setBgStatusBanner] = useState<string | null>(null);
+
+  const toggleLikeTrack = useCallback((track: Track) => {
+    if (!track || track.id === 'placeholder') return;
+    setLikedSongs((prev) => {
+      const exists = prev.some((t) => t.id === track.id);
+      const next = exists ? prev.filter((t) => t.id !== track.id) : [track, ...prev];
+      try {
+        localStorage.setItem('travel_moods_liked_songs', JSON.stringify(next));
+        window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
 
   // Background & Screen Wake Lock States
   const [keepScreenAwake, setKeepScreenAwake] = useState<boolean>(true);
@@ -403,6 +430,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     na.pause();
     na.volume = 0;
     na.src = audioUrl;
+    na.playbackRate = playbackSpeed;
     na.load();
     if (autoplay) {
       setIsBuffering(true);
@@ -1512,8 +1540,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 aria-label="Toggle playlist drawer"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setShowExplore(false);
-                  setShowTracklist((prev) => !prev);
+                  setShowNowPlaying(true);
                 }}
                 className="relative flex-shrink-0 w-11 h-11 sm:w-14 sm:h-14 [@media(max-height:500px)]:w-10 [@media(max-height:500px)]:h-10 rounded-full overflow-hidden border-2 sm:border-[3px] border-[#5b4a40] cursor-pointer shadow-lg group touch-manipulation"
               >
@@ -1831,8 +1858,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 aria-expanded={showTracklist}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setShowExplore(false);
-                  setShowTracklist((prev) => !prev);
+                  setShowNowPlaying(true);
                 }}
                 className={`hidden sm:flex [@media(max-height:500px)]:flex sm:order-9 p-2 rounded-full transition-all active:scale-90 items-center justify-center cursor-pointer touch-manipulation ${
                   showTracklist
@@ -1904,6 +1930,48 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           </div>
         </div>
       )}
+      <NowPlayingModal
+        isOpen={showNowPlaying}
+        onClose={() => setShowNowPlaying(false)}
+        track={currentTrack}
+        isPlaying={isPlaying}
+        isBuffering={isBuffering}
+        currentTime={currentTime}
+        duration={duration}
+        progress={progress}
+        isShuffle={isShuffle}
+        repeatMode={repeatMode}
+        playbackSpeed={playbackSpeed}
+        crossfadeEnabled={crossfadeEnabled}
+        eqPreset={eqPreset}
+        sleepTimerDisplay={sleepTimerDisplay}
+        isLiked={likedSongs.some((t) => t.id === currentTrack.id)}
+        equalizer={equalizerRef.current}
+        onTogglePlay={() => handlePlayPause()}
+        onNext={() => handleNext()}
+        onPrev={() => handlePrev()}
+        onSeekPct={handleSeek}
+        onSeekSeconds={handleSeekSeconds}
+        onToggleShuffle={() => setIsShuffle((p) => !p)}
+        onCycleRepeat={() =>
+          setRepeatMode((prev) => (prev === 'all' ? 'one' : prev === 'one' ? 'off' : 'all'))
+        }
+        onChangeSpeed={(spd) => {
+          setPlaybackSpeed(spd);
+          if (nativeAudioRef.current) nativeAudioRef.current.playbackRate = spd;
+        }}
+        onToggleCrossfade={() => setCrossfadeEnabled((p) => !p)}
+        onChangeEq={(preset) => {
+          setEqPreset(preset);
+          equalizerRef.current.setPreset(preset);
+        }}
+        onSetSleepTimer={(mins) => startSleepTimer(mins)}
+        onToggleLike={toggleLikeTrack}
+        onOpenQueue={() => {
+          setShowTracklist(true);
+          setShowMyQueue(true);
+        }}
+      />
     </>
   );
 };

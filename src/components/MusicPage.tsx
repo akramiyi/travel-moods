@@ -84,6 +84,36 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [selectedCollection, setSelectedCollection] = useState<CollectionDetailsData | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
+  const [searchHistory, setSearchHistory] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('travel_moods_search_history');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [likedSongs, setLikedSongs] = useState<Track[]>(() => {
+    try {
+      const raw = localStorage.getItem('travel_moods_liked_songs');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    const syncLikes = () => {
+      try {
+        const raw = localStorage.getItem('travel_moods_liked_songs');
+        setLikedSongs(raw ? JSON.parse(raw) : []);
+      } catch {
+        // Ignore
+      }
+    };
+    window.addEventListener('travel-moods-likes-updated', syncLikes);
+    return () => window.removeEventListener('travel-moods-likes-updated', syncLikes);
+  }, []);
+
   useEffect(() => {
     Promise.all([fetchCatalogAlbums('hindi top', 8), fetchCatalogArtists('arijit', 8)]).then(
       ([albs, arts]) => {
@@ -134,6 +164,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       setSearchResults(null);
       return;
     }
+
+    setSearchHistory((prev) => {
+      const updated = [q, ...prev.filter((item) => item.toLowerCase() !== q.toLowerCase())].slice(0, 6);
+      try {
+        localStorage.setItem('travel_moods_search_history', JSON.stringify(updated));
+      } catch {
+        // Ignore
+      }
+      return updated;
+    });
 
     setIsSearching(true);
     setErrorMsg(null);
@@ -350,6 +390,45 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   {chip.label}
                 </button>
               ))}
+            </div>
+          )}
+
+          {/* Recent Search History */}
+          {!activeQuery && searchHistory.length > 0 && (
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[11px] font-mono text-slate-400">Recent:</span>
+              {searchHistory.map((term) => (
+                <button
+                  key={term}
+                  type="button"
+                  onClick={() => {
+                    setSearchInput(term);
+                    runSearch(term);
+                  }}
+                  className="px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/15 border border-white/10 text-[11px] text-slate-300 cursor-pointer"
+                >
+                  {term}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Liked Songs Quick Row */}
+          {!activeQuery && likedSongs.length > 0 && (
+            <div className="p-3.5 rounded-2xl bg-emerald-950/35 border border-emerald-500/25 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-emerald-300">Liked Songs ({likedSongs.length})</p>
+                <p className="text-[11px] text-slate-300 truncate">
+                  {likedSongs.map((t) => t.title).slice(0, 3).join(' • ')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onPlayQueue(likedSongs, 0, 'Liked Songs')}
+                className="px-3.5 py-1.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-bold shrink-0 cursor-pointer"
+              >
+                Play Liked
+              </button>
             </div>
           )}
 
@@ -604,6 +683,45 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   </p>
                 </button>
               ))}
+            </div>
+          )}
+
+          {/* Recent Search History */}
+          {!activeQuery && searchHistory.length > 0 && (
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[11px] font-mono text-slate-400">Recent:</span>
+              {searchHistory.map((term) => (
+                <button
+                  key={term}
+                  type="button"
+                  onClick={() => {
+                    setSearchInput(term);
+                    runSearch(term);
+                  }}
+                  className="px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/15 border border-white/10 text-[11px] text-slate-300 cursor-pointer"
+                >
+                  {term}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Liked Songs Quick Row */}
+          {!activeQuery && likedSongs.length > 0 && (
+            <div className="p-3.5 rounded-2xl bg-emerald-950/35 border border-emerald-500/25 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-emerald-300">Liked Songs ({likedSongs.length})</p>
+                <p className="text-[11px] text-slate-300 truncate">
+                  {likedSongs.map((t) => t.title).slice(0, 3).join(' • ')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onPlayQueue(likedSongs, 0, 'Liked Songs')}
+                className="px-3.5 py-1.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-bold shrink-0 cursor-pointer"
+              >
+                Play Liked
+              </button>
             </div>
           )}
         </section>

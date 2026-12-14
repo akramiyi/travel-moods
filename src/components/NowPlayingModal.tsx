@@ -1,0 +1,603 @@
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  ChevronDown,
+  Play,
+  Pause,
+  SkipBack,
+  SkipForward,
+  Shuffle,
+  Repeat,
+  Repeat1,
+  Timer,
+  Share2,
+  ListMusic,
+  Download,
+  SlidersHorizontal,
+  Check,
+  Heart,
+  Sparkles,
+  Loader2,
+} from 'lucide-react';
+import { Track } from '../types';
+import { AudioEqualizer, EQ_PRESETS, EqPresetKey } from '../utils/backgroundAudio';
+
+interface SyncedLine {
+  time: number;
+  text: string;
+}
+
+function parseLrc(lrcText: string): SyncedLine[] {
+  const lines: SyncedLine[] = [];
+  const regex = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]\s*(.*)/;
+  for (const raw of lrcText.split('\n')) {
+    const match = regex.exec(raw.trim());
+    if (!match) continue;
+    const mins = parseInt(match[1], 10);
+    const secs = parseInt(match[2], 10);
+    const msStr = (match[3] || '0').padEnd(3, '0').slice(0, 3);
+    const time = mins * 60 + secs + parseInt(msStr, 10) / 1000;
+    const text = match[4]?.trim();
+    if (text) lines.push({ time, text });
+  }
+  return lines.sort((a, b) => a.time - b.time);
+}
+
+const FALLBACK_PALETTES = [
+  'rgb(19, 78, 74)',
+  'rgb(88, 28, 135)',
+  'rgb(127, 29, 29)',
+  'rgb(30, 58, 138)',
+  'rgb(120, 53, 15)',
+];
+
+function extractDominantColor(url: string, seed: string): Promise<string> {
+  return new Promise((resolve) => {
+    const fallbackIndex =
+      Math.abs(seed.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0)) %
+      FALLBACK_PALETTES.length;
+    const fallback = FALLBACK_PALETTES[fallbackIndex];
+
+    if (!url || url.startsWith('/')) {
+      resolve(fallback);
+      return;
+    }
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 16;
+        canvas.height = 16;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(fallback);
+        ctx.drawImage(img, 0, 0, 16, 16);
+        const data = ctx.getImageData(0, 0, 16, 16).data;
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        let count = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          r += data[i];
+          g += data[i + 1];
+          b += data[i + 2];
+          count++;
+        }
+        if (count === 0) return resolve(fallback);
+        // Darken slightly so white text always pops
+        const dr = Math.max(18, Math.floor((r / count) * 0.55));
+        const dg = Math.max(18, Math.floor((g / count) * 0.55));
+        const db = Math.max(24, Math.floor((b / count) * 0.55));
+        resolve(`rgb(${dr}, ${dg}, ${db})`);
+      } catch {
+        resolve(fallback);
+      }
+    };
+    img.onerror = () => resolve(fallback);
+    img.src = url;
+  });
+}
+
+function formatClock(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+interface NowPlayingModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  track: Track;
+  isPlaying: boolean;
+  isBuffering: boolean;
+  currentTime: number;
+  duration: number;
+  progress: number;
+  isShuffle: boolean;
+  repeatMode: 'off' | 'all' | 'one';
+  playbackSpeed: number;
+  crossfadeEnabled: boolean;
+  eqPreset: EqPresetKey;
+  sleepTimerDisplay: string;
+  isLiked: boolean;
+  equalizer: AudioEqualizer;
+  onTogglePlay: () => void;
+  onNext: () => void;
+  onPrev: () => void;
+  onSeekPct: (pct: number) => void;
+  onSeekSeconds: (sec: number) => void;
+  onToggleShuffle: () => void;
+  onCycleRepeat: () => void;
+  onChangeSpeed: (speed: number) => void;
+  onToggleCrossfade: () => void;
+  onChangeEq: (preset: EqPresetKey) => void;
+  onSetSleepTimer: (minutes: number) => void;
+  onToggleLike: (track: Track) => void;
+  onOpenQueue: () => void;
+}
+
+export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
+  isOpen,
+  onClose,
+  track,
+  isPlaying,
+  isBuffering,
+  currentTime,
+  duration,
+  progress,
+  isShuffle,
+  repeatMode,
+  playbackSpeed,
+  crossfadeEnabled,
+  eqPreset,
+  sleepTimerDisplay,
+  isLiked,
+  equalizer,
+  onTogglePlay,
+  onNext,
+  onPrev,
+  onSeekPct,
+  onSeekSeconds,
+  onToggleShuffle,
+  onCycleRepeat,
+  onChangeSpeed,
+  onToggleCrossfade,
+  onChangeEq,
+  onSetSleepTimer,
+  onToggleLike,
+  onOpenQueue,
+}) => {
+  const [bgColor, setBgColor] = useState('rgb(19, 78, 74)');
+  const [syncedLines, setSyncedLines] = useState<SyncedLine[]>([]);
+  const [plainLyrics, setPlainLyrics] = useState<string | null>(null);
+  const [lyricsLoading, setLyricsLoading] = useState(false);
+  const [showFullLyrics, setShowFullLyrics] = useState(false);
+  const [showSleepOptions, setShowSleepOptions] = useState(false);
+  const [showEqOptions, setShowEqOptions] = useState(false);
+  const [shareToast, setShareToast] = useState<string | null>(null);
+  const [vizBars, setVizBars] = useState<number[]>(Array(16).fill(18));
+  const activeLineRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    extractDominantColor(track.coverUrl, track.title).then(setBgColor);
+  }, [isOpen, track.coverUrl, track.title]);
+
+  useEffect(() => {
+    if (!isOpen || !track.title || track.id === 'placeholder') return;
+    let active = true;
+    setLyricsLoading(true);
+    setSyncedLines([]);
+    setPlainLyrics(null);
+
+    fetch(
+      `/api/music/lyrics?title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(
+        track.artist
+      )}`
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        if (data.syncedLyrics) setSyncedLines(parseLrc(data.syncedLyrics));
+        if (data.plainLyrics) setPlainLyrics(data.plainLyrics);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLyricsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isOpen, track.id, track.title, track.artist]);
+
+  useEffect(() => {
+    if (!isOpen || !isPlaying) return;
+    let rafId = 0;
+    const freqData = new Uint8Array(32);
+
+    const tick = () => {
+      const ok = equalizer.getFrequencyData(freqData);
+      if (ok) {
+        const nextBars = Array.from({ length: 16 }, (_, i) => {
+          const val = freqData[i] || 0;
+          return Math.max(14, Math.min(100, Math.round((val / 255) * 100)));
+        });
+        setVizBars(nextBars);
+      } else {
+        setVizBars((prev) =>
+          prev.map((_, i) => Math.max(15, Math.min(90, 25 + Math.round(Math.sin(Date.now() / 160 + i) * 30 + 25))))
+        );
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isOpen, isPlaying, equalizer]);
+
+  const activeLineIdx = syncedLines.reduce((acc, line, idx) => {
+    return line.time <= currentTime ? idx : acc;
+  }, -1);
+
+  useEffect(() => {
+    if (activeLineRef.current) {
+      activeLineRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeLineIdx]);
+
+  if (!isOpen) return null;
+
+  const handleShare = async () => {
+    const shareText = `Listening to "${track.title}" by ${track.artist} on Travel Moods`;
+    const shareUrl = window.location.href;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: track.title, text: shareText, url: shareUrl });
+        return;
+      } catch {
+        // Fall through
+      }
+    }
+    window.open(
+      `https://wa.me/?text=${encodeURIComponent(`${shareText} ${shareUrl}`)}`,
+      '_blank',
+      'noopener,noreferrer'
+    );
+    setShareToast('Share link opened');
+    window.setTimeout(() => setShareToast(null), 2000);
+  };
+
+  const handleDownload = () => {
+    if (!track.audioUrl) return;
+    const a = document.createElement('a');
+    a.href = track.audioUrl;
+    a.download = `${track.title || 'track'}.mp4`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  const speeds = [0.5, 1, 1.5, 2];
+
+  return (
+    <div
+      className="fixed inset-0 z-50 overflow-y-auto text-white transition-colors duration-700"
+      style={{
+        background: `linear-gradient(180deg, ${bgColor} 0%, #090d16 65%, #05070c 100%)`,
+      }}
+    >
+      <div className="max-w-2xl mx-auto min-h-full flex flex-col px-5 pt-4 pb-10 gap-5">
+        {/* Top Bar */}
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Now Playing"
+            className="p-2 rounded-full bg-black/25 hover:bg-black/45 transition-colors cursor-pointer"
+          >
+            <ChevronDown className="w-6 h-6" />
+          </button>
+          <div className="text-center min-w-0 flex-1">
+            <p className="text-[10px] font-mono uppercase tracking-widest text-white/70">
+              Playing from Album
+            </p>
+            <p className="text-xs font-bold truncate">{track.album || 'Travel Moods'}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenQueue();
+            }}
+            aria-label="Open Queue"
+            className="p-2 rounded-full bg-black/25 hover:bg-black/45 transition-colors cursor-pointer"
+            title="Queue"
+          >
+            <ListMusic className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Centered Album Art */}
+        <div className="flex flex-col items-center">
+          <div className="w-64 h-64 sm:w-80 sm:h-80 rounded-2xl overflow-hidden shadow-2xl border border-white/15 bg-black/30">
+            <img
+              src={track.coverUrl || '/pwa-512x512.png'}
+              alt={track.title}
+              className="w-full h-full object-cover"
+            />
+          </div>
+
+          {/* Live Audio Waveform Visualizer */}
+          <div className="flex items-end justify-center gap-1 h-7 mt-4">
+            {vizBars.map((h, i) => (
+              <span
+                key={i}
+                className="w-1.5 rounded-full bg-white/70 transition-all duration-100"
+                style={{ height: `${isPlaying ? h : 14}%` }}
+              />
+            ))}
+          </div>
+        </div>
+
+        {/* Title, Artist & Like Button */}
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-xl sm:text-2xl font-black truncate">{track.title}</h2>
+            <p className="text-sm text-white/75 truncate">{track.artist}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onToggleLike(track)}
+            aria-label={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+            className={`w-10 h-10 rounded-full flex items-center justify-center transition-all cursor-pointer shrink-0 ${
+              isLiked
+                ? 'bg-emerald-500 text-black shadow-lg'
+                : 'bg-white/10 text-white hover:bg-white/20'
+            }`}
+          >
+            {isLiked ? <Check className="w-5 h-5 stroke-[3]" /> : <Heart className="w-5 h-5" />}
+          </button>
+        </div>
+
+        {/* Seekable Progress Bar */}
+        <div className="space-y-1.5">
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={0.1}
+            value={Number.isFinite(progress) ? progress : 0}
+            onChange={(e) => onSeekPct(parseFloat(e.target.value))}
+            className="w-full accent-white cursor-pointer h-1.5"
+          />
+          <div className="flex justify-between text-[11px] font-mono text-white/70">
+            <span>{formatClock(currentTime)}</span>
+            <span>{formatClock(duration)}</span>
+          </div>
+        </div>
+
+        {/* Primary Controls */}
+        <div className="flex items-center justify-between px-2">
+          <button
+            type="button"
+            onClick={onToggleShuffle}
+            className={`p-2 rounded-full cursor-pointer ${isShuffle ? 'text-emerald-400' : 'text-white/75 hover:text-white'}`}
+            title="Shuffle"
+          >
+            <Shuffle className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            onClick={onPrev}
+            className="p-2 rounded-full text-white hover:scale-110 transition-transform cursor-pointer"
+            title="Previous"
+          >
+            <SkipBack className="w-7 h-7 fill-current" />
+          </button>
+          <button
+            type="button"
+            onClick={onTogglePlay}
+            className="w-16 h-16 rounded-full bg-white text-black flex items-center justify-center shadow-xl hover:scale-105 transition-transform cursor-pointer"
+            title={isPlaying ? 'Pause' : 'Play'}
+          >
+            {isBuffering ? (
+              <Loader2 className="w-7 h-7 animate-spin" />
+            ) : isPlaying ? (
+              <Pause className="w-7 h-7 fill-current" />
+            ) : (
+              <Play className="w-7 h-7 fill-current ml-0.5" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onNext}
+            className="p-2 rounded-full text-white hover:scale-110 transition-transform cursor-pointer"
+            title="Next"
+          >
+            <SkipForward className="w-7 h-7 fill-current" />
+          </button>
+          <button
+            type="button"
+            onClick={onCycleRepeat}
+            className={`p-2 rounded-full cursor-pointer ${repeatMode !== 'off' ? 'text-emerald-400' : 'text-white/75 hover:text-white'}`}
+            title={`Repeat: ${repeatMode}`}
+          >
+            {repeatMode === 'one' ? <Repeat1 className="w-5 h-5" /> : <Repeat className="w-5 h-5" />}
+          </button>
+        </div>
+
+        {/* Utility Row: Speed, Crossfade, Sleep Timer, EQ, Download, Share */}
+        <div className="flex items-center justify-between flex-wrap gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => {
+              const nextIdx = (speeds.indexOf(playbackSpeed) + 1) % speeds.length;
+              onChangeSpeed(speeds[nextIdx]);
+            }}
+            className="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-mono cursor-pointer"
+          >
+            {playbackSpeed}x
+          </button>
+          <button
+            type="button"
+            onClick={onToggleCrossfade}
+            className={`px-2.5 py-1 rounded-full text-xs font-mono border cursor-pointer ${
+              crossfadeEnabled
+                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                : 'bg-white/10 border-transparent text-white/80'
+            }`}
+          >
+            Crossfade {crossfadeEnabled ? 'ON' : 'OFF'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowSleepOptions((p) => !p);
+              setShowEqOptions(false);
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-mono cursor-pointer"
+          >
+            <Timer className="w-3.5 h-3.5" />
+            <span>{sleepTimerDisplay || 'Timer'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowEqOptions((p) => !p);
+              setShowSleepOptions(false);
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-mono cursor-pointer"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>{EQ_PRESETS[eqPreset].label}</span>
+          </button>
+          <button
+            type="button"
+            disabled={!track.audioUrl}
+            onClick={handleDownload}
+            className="p-2 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-40 cursor-pointer"
+            title="Download"
+          >
+            <Download className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleShare}
+            className="p-2 rounded-full bg-white/10 hover:bg-white/20 cursor-pointer"
+            title="Share"
+          >
+            <Share2 className="w-4 h-4" />
+          </button>
+        </div>
+
+        {shareToast && (
+          <p className="text-center text-xs font-mono text-emerald-300">{shareToast}</p>
+        )}
+
+        {showSleepOptions && (
+          <div className="flex items-center justify-center gap-2 flex-wrap p-3 rounded-2xl bg-black/40 border border-white/10">
+            {[
+              { label: 'Off', mins: 0 },
+              { label: '15 min', mins: 15 },
+              { label: '30 min', mins: 30 },
+              { label: '1 hour', mins: 60 },
+            ].map((opt) => (
+              <button
+                key={opt.label}
+                type="button"
+                onClick={() => {
+                  onSetSleepTimer(opt.mins);
+                  setShowSleepOptions(false);
+                }}
+                className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-mono cursor-pointer"
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {showEqOptions && (
+          <div className="flex items-center justify-center gap-2 flex-wrap p-3 rounded-2xl bg-black/40 border border-white/10">
+            {(Object.keys(EQ_PRESETS) as EqPresetKey[]).map((key) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  onChangeEq(key);
+                  setShowEqOptions(false);
+                }}
+                className={`px-3 py-1 rounded-full text-xs font-mono cursor-pointer ${
+                  eqPreset === key ? 'bg-white text-black font-bold' : 'bg-white/10 text-white'
+                }`}
+              >
+                {EQ_PRESETS[key].label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Lyrics Poster Style Card */}
+        <div className="rounded-2xl bg-black/35 border border-white/15 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-emerald-400" />
+              <span className="text-xs font-mono uppercase tracking-wider text-white/80">
+                Lyrics preview
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowFullLyrics((p) => !p)}
+              className="text-xs font-mono px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 cursor-pointer"
+            >
+              {showFullLyrics ? 'Compact' : 'Expand'}
+            </button>
+          </div>
+
+          {lyricsLoading ? (
+            <p className="text-xs text-white/60 py-4 text-center">Loading synced lyrics...</p>
+          ) : syncedLines.length > 0 ? (
+            <div
+              className={`space-y-2 overflow-y-auto pr-1 ${
+                showFullLyrics ? 'max-h-96' : 'max-h-48'
+              }`}
+            >
+              {syncedLines.map((line, idx) => {
+                const isActive = idx === activeLineIdx;
+                return (
+                  <button
+                    key={`${line.time}-${idx}`}
+                    ref={isActive ? activeLineRef : null}
+                    type="button"
+                    onClick={() => onSeekSeconds(line.time)}
+                    className={`block w-full text-left transition-all cursor-pointer ${
+                      isActive
+                        ? 'text-lg sm:text-xl font-bold text-white'
+                        : 'text-sm text-white/45 hover:text-white/75'
+                    }`}
+                  >
+                    {line.text}
+                  </button>
+                );
+              })}
+            </div>
+          ) : plainLyrics ? (
+            <pre
+              className={`whitespace-pre-wrap font-sans text-sm text-white/80 overflow-y-auto ${
+                showFullLyrics ? 'max-h-96' : 'max-h-48'
+              }`}
+            >
+              {plainLyrics}
+            </pre>
+          ) : (
+            <p className="text-xs text-white/50 py-3 text-center">
+              No synced lyrics available for this track.
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

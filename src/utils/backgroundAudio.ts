@@ -170,6 +170,7 @@ export class AudioEqualizer {
   private lowFilter: BiquadFilterNode | null = null;
   private midFilter: BiquadFilterNode | null = null;
   private highFilter: BiquadFilterNode | null = null;
+  private analyser: AnalyserNode | null = null;
   private preset: EqPresetKey = 'flat';
 
   attach(audioEl: HTMLAudioElement | null) {
@@ -201,15 +202,21 @@ export class AudioEqualizer {
       high.type = 'highshelf';
       high.frequency.value = 8000;
 
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      analyser.smoothingTimeConstant = 0.8;
+
       source.connect(low);
       low.connect(mid);
       mid.connect(high);
-      high.connect(ctx.destination);
+      high.connect(analyser);
+      analyser.connect(ctx.destination);
 
       this.attachedEl = audioEl;
       this.lowFilter = low;
       this.midFilter = mid;
       this.highFilter = high;
+      this.analyser = analyser;
       this.setPreset(this.preset);
       this.resume();
     } catch {
@@ -229,5 +236,11 @@ export class AudioEqualizer {
     if (this.lowFilter) this.lowFilter.gain.value = low;
     if (this.midFilter) this.midFilter.gain.value = mid;
     if (this.highFilter) this.highFilter.gain.value = high;
+  }
+
+  getFrequencyData(target: Uint8Array<ArrayBuffer>): boolean {
+    if (!this.analyser) return false;
+    this.analyser.getByteFrequencyData(target);
+    return true;
   }
 }
