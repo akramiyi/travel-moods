@@ -342,7 +342,6 @@ export const ExploreSection: React.FC<ExploreSectionProps> = ({
                 <button
                   key={pl.id}
                   type="button"
-                  disabled={pl.tracks.length === 0}
                   onClick={async () => {
                     try {
                       const res = await fetch(
@@ -357,11 +356,7 @@ export const ExploreSection: React.FC<ExploreSectionProps> = ({
                         }
                       }
                     } catch {
-                      // Fall back to local playlist tracks below
-                    }
-                    if (pl.tracks.length > 0) {
-                      onPlayTrack(pl.tracks, 0, pl.label);
-                      onClose();
+                      // Skip if API fails
                     }
                   }}
                   className={`text-left p-3.5 rounded-2xl bg-gradient-to-br ${pl.gradient} border border-white/15 hover:border-white/35 transition-all group cursor-pointer disabled:opacity-50`}

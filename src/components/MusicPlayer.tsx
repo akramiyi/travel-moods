@@ -406,7 +406,21 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       setBgStatusBanner(null);
       streamExpiredRetriedRef.current = false;
 
-      // 1. If track_id is present, resolve fresh audioUrl via /api/music/resolve?id=<track_id>
+      // 1. Strict track_id check: no track plays without track_id
+      if (!targetTrack?.track_id) {
+        if (nativeAudioRef.current) nativeAudioRef.current.pause();
+        if (onMiss && retryCountRef.current < 5) {
+          retryCountRef.current += 1;
+          setBgStatusBanner(`Skipping "${targetTrack?.title || 'track'}" (missing track_id)...`);
+          onMiss();
+          return;
+        }
+        setIsBuffering(false);
+        setIsPlaying(false);
+        return;
+      }
+
+      // 2. Resolve fresh audioUrl via /api/music/resolve?id=<track_id>
       if (targetTrack.track_id) {
         console.log(`Resolving: ${targetTrack.track_id}`);
         if (nativeAudioRef.current) nativeAudioRef.current.pause();
