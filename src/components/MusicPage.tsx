@@ -140,15 +140,23 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setDetailLoading(false);
   };
 
+  const normalizeTrackKey = (t: Track) =>
+    `${t.title
+      .replace(/\s*\(From\s+.*?\)/gi, '')
+      .replace(/\s*\[.*?\]/g, '')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim()}::${(t.artist || '').split(',')[0].toLowerCase().trim()}`;
+
   const loadInitialMusic = useCallback(async (tag: string) => {
     setIsLoading(true);
     setErrorMsg(null);
     try {
       const q = tag === 'all' ? 'hindi hits' : `hindi ${tag}`;
-      const res = await searchMusicTracks(q, 16);
+      const res = await searchMusicTracks(q, 20);
       const seen = new Set<string>();
       const unique = res.tracks.filter((t) => {
-        const key = t.title.toLowerCase().replace(/\s+/g, ' ').trim();
+        const key = normalizeTrackKey(t);
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
@@ -195,8 +203,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       const seen = new Set<string>();
       const merged: Track[] = [];
       for (const item of [...res.tracks, ...localMatches]) {
-        if (!seen.has(item.id)) {
-          seen.add(item.id);
+        const key = normalizeTrackKey(item);
+        if (!seen.has(key)) {
+          seen.add(key);
           merged.push(item);
         }
       }
