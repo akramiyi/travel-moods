@@ -1567,14 +1567,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               <div className="flex-1 flex flex-col justify-center min-w-0">
                 <button
                   type="button"
-                  aria-label="Open Playlist Queue"
+                  aria-label="Open Now Playing"
                   className="relative text-left w-full cursor-pointer"
                   onClick={(e) => {
                     e.stopPropagation();
                     setShowExplore(false);
-                    setShowTracklist(true);
+                    setShowTracklist(false);
+                    setShowNowPlaying(true);
                   }}
-                  title="Open Album / Playlist Tracks"
+                  title="Open Now Playing"
                 >
                   <MagicDust isPlaying={isPlaying} />
                   <div className="flex items-center gap-1.5 min-w-0">
