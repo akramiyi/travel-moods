@@ -48,6 +48,7 @@ export const ExploreSection: React.FC<ExploreSectionProps> = ({
   const [popularLimit, setPopularLimit] = useState(8);
   const [recentLimit, setRecentLimit] = useState(8);
   const [bgTracks, setBgTracks] = useState<Track[]>([]);
+  const [popularTracks, setPopularTracks] = useState<Track[]>([]);
   const [trendingTracks, setTrendingTracks] = useState<Track[]>([]);
   const [newReleaseTracks, setNewReleaseTracks] = useState<Track[]>([]);
   const [bgLoading, setBgLoading] = useState(false);
@@ -73,12 +74,16 @@ export const ExploreSection: React.FC<ExploreSectionProps> = ({
 
     Promise.all([
       fetch('/api/music/tracks?limit=12&offset=0&tag=all').then((r) => (r.ok ? r.json() : { tracks: [] })),
+      fetch('/api/music/search?q=popular&limit=12').then((r) => (r.ok ? r.json() : { tracks: [] })),
       fetch('/api/music/tracks?limit=10&offset=0&tag=trending').then((r) => (r.ok ? r.json() : { tracks: [] })),
       fetch('/api/music/tracks?limit=10&offset=0&tag=new-releases').then((r) => (r.ok ? r.json() : { tracks: [] })),
     ])
-      .then(([allData, trendingData, newData]) => {
+      .then(([allData, popularData, trendingData, newData]) => {
         if (!isMounted) return;
         if (Array.isArray(allData?.tracks)) setBgTracks(allData.tracks);
+        if (Array.isArray(popularData?.tracks) && popularData.tracks.length > 0) {
+          setPopularTracks(popularData.tracks);
+        }
         setTrendingTracks(
           Array.isArray(trendingData?.tracks) && trendingData.tracks.length > 0
             ? trendingData.tracks
@@ -105,7 +110,12 @@ export const ExploreSection: React.FC<ExploreSectionProps> = ({
 
   const filteredPopular = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const base = selectedCategory === 'bgmp3' ? bgTracks : TRACK_LIST;
+    const base =
+      selectedCategory === 'bgmp3'
+        ? bgTracks
+        : popularTracks.length > 0
+        ? popularTracks
+        : TRACK_LIST;
     return base.filter((t) => {
       const hay = `${t.title} ${t.artist} ${t.album} ${t.year}`.toLowerCase();
       if (q && !hay.includes(q)) return false;
@@ -114,7 +124,7 @@ export const ExploreSection: React.FC<ExploreSectionProps> = ({
       if (selectedCategory === 'roadtrip') return /rahi|safar|hawa|barsaat|chaand/i.test(hay);
       return true;
     });
-  }, [searchQuery, selectedCategory, bgTracks]);
+  }, [searchQuery, selectedCategory, bgTracks, popularTracks]);
 
   const filteredRecent = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
