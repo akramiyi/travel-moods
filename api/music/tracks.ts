@@ -2,6 +2,16 @@ import { getCatalogTracks } from '../_lib/musicService.js';
 
 const DEFAULT_TRENDING_API_BASE = 'https://saavn-api-alpha.vercel.app/api/search/songs';
 
+function decodeHtmlEntities(text: unknown): string {
+  if (typeof text !== 'string') return '';
+  return text
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;|&apos;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+}
+
 function formatDuration(seconds: unknown): string {
   const num = Number(seconds);
   if (!Number.isFinite(num) || num <= 0) return '';
@@ -72,9 +82,9 @@ export default async function handler(req: any, res: any) {
                 id: songId,
                 track_id: songId,
                 youtubeId: songId,
-                title: item?.title || item?.song || item?.name || 'Unknown Track',
-                artist: primaryArtist,
-                album: item?.album?.name || item?.album || 'Single',
+                title: decodeHtmlEntities(item?.title || item?.song || item?.name || 'Unknown Track'),
+                artist: decodeHtmlEntities(primaryArtist),
+                album: decodeHtmlEntities(item?.album?.name || item?.album || 'Single'),
                 year: item?.year ? String(item.year) : '',
                 duration: formatDuration(item?.duration),
                 coverUrl,

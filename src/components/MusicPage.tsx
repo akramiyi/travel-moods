@@ -158,7 +158,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {
         id: 'ms-top-bg',
         tag: 'CHILL MIX',
-        title: 'Lock-Screen Chill Mix',
+        title: 'Chill Hits',
         subtitle: 'Non-stop background audio',
         gradient: 'from-emerald-900/90 via-teal-900/70 to-slate-900',
         label: 'bgradio',
@@ -166,7 +166,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {
         id: 'ms-retro',
         tag: '90s GOLD',
-        title: 'Trending Bollywood Retro',
+        title: 'Bollywood Retro Hits',
         subtitle: 'Evergreen road trip hits',
         gradient: 'from-rose-900/90 via-red-900/70 to-slate-900',
         label: 'default',
@@ -174,7 +174,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {
         id: 'ms-xali',
         tag: 'CURATED',
-        title: 'x@li Midnight Drive',
+        title: 'Midnight Drive',
         subtitle: 'Late night romantic & lofi',
         gradient: 'from-indigo-900/90 via-purple-900/70 to-slate-900',
         label: 'xali',
@@ -182,7 +182,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {
         id: 'ms-monsoon',
         tag: 'MONSOON',
-        title: 'Rainy Highway Vibes',
+        title: 'Rainy Songs',
         subtitle: 'Best monsoon classics',
         gradient: 'from-cyan-900/90 via-sky-900/70 to-slate-900',
         label: 'Monsoon Vibes',

@@ -24,6 +24,8 @@ import {
   FileText,
   Radio,
   Compass,
+  Download,
+  ListPlus,
 } from 'lucide-react';
 import { retroAudio } from '../utils/audio';
 import {
@@ -142,6 +144,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [xaliBgMode, setXaliBgMode] = useState<boolean>(false);
   const [customMixTracks, setCustomMixTracks] = useState<Track[]>([]);
   const [customMixLabel, setCustomMixLabel] = useState<string>('');
+  const [customQueue, setCustomQueue] = useState<Track[]>([]);
+  const [showMyQueue, setShowMyQueue] = useState<boolean>(false);
   const [currentTrackIndex, setCurrentTrackIndex] = useState<number>(0);
   const [activeAudioOverride, setActiveAudioOverride] = useState<Track | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -1028,6 +1032,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowMyQueue((prev) => !prev)}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-mono border transition-colors cursor-pointer ${
+                      showMyQueue
+                        ? 'bg-red-500/20 border-red-400/40 text-red-300'
+                        : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+                    }`}
+                  >
+                    My Queue ({customQueue.length})
+                  </button>
                   {sleepTimerDisplay && (
                     <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[10px] font-mono">
                       {sleepTimerDisplay}
@@ -1505,6 +1520,41 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
               {/* Mobile-only Lyrics + Quick Playlist Buttons on top right */}
               <div className="sm:hidden [@media(max-height:500px)]:hidden flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  aria-label="Add current track to queue"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!currentTrack || currentTrack.id === 'placeholder') return;
+                    setCustomQueue((prev) =>
+                      prev.some((t) => t.id === currentTrack.id) ? prev : [...prev, currentTrack]
+                    );
+                    setBgStatusBanner(`Added "${currentTrack.title}" to My Queue`);
+                  }}
+                  className="p-2 rounded-full text-white/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer touch-manipulation"
+                  title="Add to Queue"
+                >
+                  <ListPlus className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Download current track"
+                  disabled={!currentTrack?.audioUrl}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!currentTrack?.audioUrl) return;
+                    const a = document.createElement('a');
+                    a.href = currentTrack.audioUrl;
+                    a.download = `${currentTrack.title || 'track'}.mp4`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                  }}
+                  className="p-2 rounded-full text-white/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer touch-manipulation disabled:opacity-40"
+                  title="Download Track"
+                >
+                  <Download className="w-4 h-4" />
+                </button>
                 <button
                   type="button"
                   aria-label="View synced lyrics"
