@@ -195,7 +195,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const streamExpiredRetriedRef = useRef<boolean>(false);
   const handleKeyDownRef = useRef<any>(null);
 
-  const baseTrack = currentPlaylist[currentTrackIndex] || currentPlaylist[0];
+  const PLACEHOLDER_TRACK: Track = {
+    id: 'placeholder',
+    youtubeId: '',
+    title: 'Koi gaana select karein',
+    artist: 'Travel Moods',
+    album: 'Travel Moods',
+    year: '',
+    duration: '0:00',
+    coverUrl: '/pwa-512x512.png',
+    lyricsSnippet: '',
+  };
+
+  const baseTrack = currentPlaylist[currentTrackIndex] || currentPlaylist[0] || PLACEHOLDER_TRACK;
   const currentTrack = activeAudioOverride || baseTrack;
   const isNativeAudioTrack = Boolean(currentTrack?.audioUrl || currentTrack?.stream_url);
 
