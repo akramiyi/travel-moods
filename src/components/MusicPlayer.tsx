@@ -1565,7 +1565,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
               {/* Title + Artist + Desktop Seekbar */}
               <div className="flex-1 flex flex-col justify-center min-w-0">
-                <div className="relative">
+                <div
+                  className="relative cursor-pointer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowExplore(false);
+                    setShowTracklist(true);
+                  }}
+                  title="Open Album / Playlist Tracks"
+                >
                   <MagicDust isPlaying={isPlaying} />
                   <div className="flex items-center gap-1.5 min-w-0">
                     <h3 className="font-bold text-sm sm:text-base truncate text-white tracking-wide leading-tight">

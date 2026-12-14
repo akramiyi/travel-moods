@@ -177,7 +177,9 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const [showEqOptions, setShowEqOptions] = useState(false);
   const [shareToast, setShareToast] = useState<string | null>(null);
   const [vizBars, setVizBars] = useState<number[]>(Array(16).fill(18));
+  const lyricsContainerRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
+  const touchStartXRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -215,20 +217,26 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   useEffect(() => {
     if (!isOpen || !isPlaying) return;
     let rafId = 0;
+    let lastTick = 0;
     const freqData = new Uint8Array(32);
 
-    const tick = () => {
-      const ok = equalizer.getFrequencyData(freqData);
-      if (ok) {
-        const nextBars = Array.from({ length: 16 }, (_, i) => {
-          const val = freqData[i] || 0;
-          return Math.max(14, Math.min(100, Math.round((val / 255) * 100)));
-        });
-        setVizBars(nextBars);
-      } else {
-        setVizBars((prev) =>
-          prev.map((_, i) => Math.max(15, Math.min(90, 25 + Math.round(Math.sin(Date.now() / 160 + i) * 30 + 25))))
-        );
+    const tick = (now: number) => {
+      if (now - lastTick >= 55) {
+        lastTick = now;
+        const ok = equalizer.getFrequencyData(freqData);
+        if (ok) {
+          const nextBars = Array.from({ length: 16 }, (_, i) => {
+            const val = freqData[i] || 0;
+            return Math.max(14, Math.min(100, Math.round((val / 255) * 100)));
+          });
+          setVizBars(nextBars);
+        } else {
+          setVizBars((prev) =>
+            prev.map((_, i) =>
+              Math.max(15, Math.min(90, 25 + Math.round(Math.sin(now / 180 + i) * 30 + 25)))
+            )
+          );
+        }
       }
       rafId = requestAnimationFrame(tick);
     };
@@ -241,8 +249,12 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   }, -1);
 
   useEffect(() => {
-    if (activeLineRef.current) {
-      activeLineRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const container = lyricsContainerRef.current;
+    const activeEl = activeLineRef.current;
+    if (container && activeEl) {
+      const targetTop =
+        activeEl.offsetTop - container.clientHeight / 2 + activeEl.clientHeight / 2;
+      container.scrollTop = Math.max(0, targetTop);
     }
   }, [activeLineIdx]);
 
@@ -318,15 +330,35 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           </button>
         </div>
 
-        {/* Centered Album Art */}
-        <div className="flex flex-col items-center">
-          <div className="w-64 h-64 sm:w-80 sm:h-80 rounded-2xl overflow-hidden shadow-2xl border border-white/15 bg-black/30">
+        {/* Centered Album Art (Swipe Left/Right to Change Song) */}
+        <div
+          className="flex flex-col items-center"
+          onTouchStart={(e) => {
+            touchStartXRef.current = e.touches[0]?.clientX ?? null;
+          }}
+          onTouchEnd={(e) => {
+            if (touchStartXRef.current === null) return;
+            const endX = e.changedTouches[0]?.clientX ?? touchStartXRef.current;
+            const deltaX = endX - touchStartXRef.current;
+            touchStartXRef.current = null;
+            if (deltaX < -50) onNext();
+            else if (deltaX > 50) onPrev();
+          }}
+        >
+          <div className="w-64 h-64 sm:w-80 sm:h-80 rounded-2xl overflow-hidden shadow-2xl border border-white/15 bg-black/30 select-none">
             <img
               src={track.coverUrl || '/pwa-512x512.png'}
               alt={track.title}
               className="w-full h-full object-cover"
             />
           </div>
+
+          {/* Current Lyric Line Highlight below Album Art */}
+          {activeLineIdx >= 0 && syncedLines[activeLineIdx] && (
+            <p className="mt-3 px-3 text-center text-sm sm:text-base font-bold text-white/95 line-clamp-2">
+              {syncedLines[activeLineIdx].text}
+            </p>
+          )}
 
           {/* Live Audio Waveform Visualizer */}
           <div className="flex items-end justify-center gap-1 h-7 mt-4">
@@ -560,10 +592,20 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             <p className="text-xs text-white/60 py-4 text-center">Loading synced lyrics...</p>
           ) : syncedLines.length > 0 ? (
             <div
-              className={`space-y-2 overflow-y-auto pr-1 ${
-                showFullLyrics ? 'max-h-96' : 'max-h-48'
+              ref={lyricsContainerRef}
+              className={`relative space-y-2.5 overflow-y-auto pr-1 ${
+                showFullLyrics ? 'fixed inset-0 z-50 bg-black/95 p-6 pt-16 pb-20' : 'max-h-56'
               }`}
             >
+              {showFullLyrics && (
+                <button
+                  type="button"
+                  onClick={() => setShowFullLyrics(false)}
+                  className="fixed top-4 right-4 z-50 px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-xs font-mono text-white cursor-pointer"
+                >
+                  Close Poster
+                </button>
+              )}
               {syncedLines.map((line, idx) => {
                 const isActive = idx === activeLineIdx;
                 return (
@@ -572,9 +614,13 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                     ref={isActive ? activeLineRef : null}
                     type="button"
                     onClick={() => onSeekSeconds(line.time)}
-                    className={`block w-full text-left transition-all cursor-pointer ${
+                    className={`block w-full text-left transition-colors cursor-pointer ${
                       isActive
-                        ? 'text-lg sm:text-xl font-bold text-white'
+                        ? showFullLyrics
+                          ? 'text-2xl sm:text-3xl font-black text-white'
+                          : 'text-lg sm:text-xl font-bold text-white'
+                        : showFullLyrics
+                        ? 'text-base sm:text-lg text-white/35 hover:text-white/70'
                         : 'text-sm text-white/45 hover:text-white/75'
                     }`}
                   >
