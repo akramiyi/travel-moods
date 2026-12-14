@@ -387,6 +387,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const na = nativeAudioRef.current;
     if (!na) return;
 
+    try {
+      const nav = navigator as any;
+      if (nav?.audioSession) {
+        nav.audioSession.type = 'playback';
+      }
+    } catch {
+      // Ignore on browsers without AudioSession API
+    }
+
     na.volume = 0;
     na.src = audioUrl;
     na.load();
