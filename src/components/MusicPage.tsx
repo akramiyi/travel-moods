@@ -83,9 +83,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     loadInitialMusic(selectedVibe);
   }, [selectedVibe, loadInitialMusic]);
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = searchInput.trim();
+  const runSearch = useCallback(async (q: string) => {
     setActiveQuery(q);
     if (!q) {
       setSearchResults(null);
@@ -116,6 +114,24 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     } finally {
       setIsSearching(false);
     }
+  }, []);
+
+  useEffect(() => {
+    const q = searchInput.trim();
+    if (!q) {
+      setActiveQuery('');
+      setSearchResults(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      runSearch(q);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, runSearch]);
+
+  const handleSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    runSearch(searchInput.trim());
   };
 
   const clearSearch = () => {
@@ -345,7 +361,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         </div>
                       </div>
                       <div className="min-w-0 flex-1">
-                        <h3 className="font-semibold text-xs sm:text-sm truncate">{t.title}</h3>
+                        <h3 className="font-semibold text-xs sm:text-sm line-clamp-2 whitespace-normal">{t.title}</h3>
                         <p className="text-[11px] text-slate-400 truncate">{t.artist}</p>
                       </div>
                       {isActive && (
@@ -444,7 +460,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         </div>
                       </div>
                       <div className="min-w-0 flex-1">
-                        <h3 className="font-semibold text-xs sm:text-sm truncate">{t.title}</h3>
+                        <h3 className="font-semibold text-xs sm:text-sm line-clamp-2 whitespace-normal">{t.title}</h3>
                         <p className="text-[11px] text-slate-400 truncate">
                           {t.artist} {t.duration && t.duration !== '0:00' ? `• ${t.duration}` : ''}
                         </p>
@@ -562,7 +578,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         </div>
                       </div>
                       <div className="min-w-0 flex-1">
-                        <h3 className="font-semibold text-xs sm:text-sm truncate">{t.title}</h3>
+                        <h3 className="font-semibold text-xs sm:text-sm line-clamp-2 whitespace-normal">{t.title}</h3>
                         <p className="text-[11px] text-slate-400 truncate">{t.artist}</p>
                       </div>
                     </button>

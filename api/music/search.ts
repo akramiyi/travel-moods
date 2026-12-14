@@ -63,7 +63,7 @@ export default async function handler(req: any, res: any) {
                 id: songId,
                 track_id: songId,
                 youtubeId: songId,
-                title: item?.name || item?.title || 'Unknown Track',
+                title: item?.title || item?.song || item?.name || 'Unknown Track',
                 artist: primaryArtist,
                 album: item?.album?.name || item?.album || 'Single',
                 year: item?.year ? String(item.year) : '',

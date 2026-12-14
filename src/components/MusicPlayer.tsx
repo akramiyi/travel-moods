@@ -375,7 +375,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const na = nativeAudioRef.current;
     if (!na) return;
 
+    na.volume = 0;
     na.src = audioUrl;
+    na.load();
     if (autoplay) {
       setIsBuffering(true);
       setIsPlaying(true);
@@ -912,6 +914,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           if (Number.isFinite(d) && d > 0) setDuration(d);
         }}
         onPlaying={() => {
+          if (nativeAudioRef.current) {
+            nativeAudioRef.current.volume = 1;
+          }
           setIsPlaying(true);
           setIsBuffering(false);
           pausedWhileHiddenRef.current = false;
