@@ -1,6 +1,6 @@
 import { searchCatalogTracks } from '../_lib/musicService.js';
 
-const DEFAULT_SEARCH_API_BASE = 'https://jiosaavn-api-ts.vercel.app/api/search/songs';
+const DEFAULT_SEARCH_API_BASE = 'https://saavn-api-rust.vercel.app/api/search/songs';
 
 function formatDuration(seconds: unknown): string {
   const num = Number(seconds);

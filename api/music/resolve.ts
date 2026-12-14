@@ -1,6 +1,6 @@
 import { resolveBackgroundAudioForTrack } from '../_lib/musicService.js';
 
-const DEFAULT_RESOLVE_API_BASE = 'https://jiosaavn-api-ts.vercel.app/api/songs';
+const DEFAULT_RESOLVE_API_BASE = 'https://saavn-api-rust.vercel.app/api/songs';
 
 function pickAudioUrlFromThirdParty(payload: any): string | null {
   const item = Array.isArray(payload?.data) ? payload.data[0] : payload?.data || payload;
