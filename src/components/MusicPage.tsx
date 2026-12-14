@@ -69,7 +69,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setIsLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetchMusicTracks({ limit: 24, offset: 0, tag });
+      const q = tag === 'all' ? 'popular' : tag;
+      const res = await searchMusicTracks(q, 12);
       setApiTracks(res.tracks);
       setProvider(res.provider);
     } catch {

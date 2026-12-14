@@ -396,6 +396,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       // Ignore on browsers without AudioSession API
     }
 
+    na.pause();
     na.volume = 0;
     na.src = audioUrl;
     na.load();
@@ -404,6 +405,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       setIsPlaying(true);
       equalizerRef.current.attach(na);
       na.play().catch((err) => {
+        if (err?.name === 'AbortError') return;
         console.warn('[Native Audio Play Error]', err);
         setIsBuffering(false);
         setIsPlaying(false);
