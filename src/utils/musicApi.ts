@@ -47,6 +47,25 @@ export async function searchMusicTracks(query: string, limit: number = 16): Prom
   const trimmed = query.trim();
   const qLower = trimmed.toLowerCase();
 
+  try {
+    const res = await fetch(
+      `/api/music/search?q=${encodeURIComponent(trimmed)}&limit=${limit}`
+    );
+    if (res.ok) {
+      const data = await res.json();
+      const tracks: Track[] = Array.isArray(data?.tracks) ? data.tracks : [];
+      if (tracks.length > 0) {
+        return {
+          tracks,
+          provider: data?.provider || 'jiosaavn-mirror',
+          hasJamendoKey: Boolean(data?.hasJamendoKey),
+        };
+      }
+    }
+  } catch {
+    // Fall back to local SEARCH_TRACKS below
+  }
+
   if (qLower) {
     const localMatches: Track[] = SEARCH_TRACKS.filter(
       (t) => t.title.toLowerCase().includes(qLower) || t.artist.toLowerCase().includes(qLower)
@@ -76,16 +95,9 @@ export async function searchMusicTracks(query: string, limit: number = 16): Prom
     }
   }
 
-  const res = await fetch(
-    `/api/music/search?q=${encodeURIComponent(trimmed)}&limit=${limit}`
-  );
-  if (!res.ok) {
-    throw new Error(`Search request failed (${res.status})`);
-  }
-  const data = await res.json();
   return {
-    tracks: Array.isArray(data?.tracks) ? data.tracks : [],
-    provider: data?.provider || 'freetouse',
-    hasJamendoKey: Boolean(data?.hasJamendoKey),
+    tracks: [],
+    provider: 'local',
+    hasJamendoKey: false,
   };
 }
