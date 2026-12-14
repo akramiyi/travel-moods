@@ -1537,7 +1537,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               {/* Interactive Vinyl Disc Button */}
               <button
                 type="button"
-                aria-label="Toggle playlist drawer"
+                aria-label="Open Now Playing"
                 onClick={(e) => {
                   e.stopPropagation();
                   setShowNowPlaying(true);
@@ -1565,8 +1565,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
               {/* Title + Artist + Desktop Seekbar */}
               <div className="flex-1 flex flex-col justify-center min-w-0">
-                <div
-                  className="relative cursor-pointer"
+                <button
+                  type="button"
+                  aria-label="Open Playlist Queue"
+                  className="relative text-left w-full cursor-pointer"
                   onClick={(e) => {
                     e.stopPropagation();
                     setShowExplore(false);
@@ -1588,7 +1590,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   <p className="text-[11px] sm:text-xs text-white/75 truncate leading-snug">
                     {currentTrack.artist}
                   </p>
-                </div>
+                </button>
 
                 {/* Desktop / Landscape inline seekbar */}
                 <div className="hidden sm:flex [@media(max-height:500px)]:flex flex-col gap-0.5 mt-1">
