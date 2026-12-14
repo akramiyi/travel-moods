@@ -36,24 +36,41 @@ export default async function handler(req: any, res: any) {
             : [];
 
           if (results.length > 0) {
+            console.log('[Music Search] Raw item sample:', JSON.stringify(results[0]).slice(0, 400));
             const tracks = results.map((item: any) => {
+              const songId = String(item?.id || item?.songId || item?.track_id || '');
               const images = Array.isArray(item?.image) ? item.image : [];
-              const coverUrl = images[images.length - 1]?.url || images[images.length - 1]?.link || '';
+              const coverUrl =
+                images[images.length - 1]?.url ||
+                images[images.length - 1]?.link ||
+                (typeof item?.image === 'string' ? item.image : '');
               const primaryArtist =
                 item?.artists?.primary?.map((a: any) => a?.name).filter(Boolean).join(', ') ||
                 item?.primaryArtists ||
+                item?.artist ||
                 'Unknown Artist';
 
+              const downloads = Array.isArray(item?.downloadUrl) ? item.downloadUrl : [];
+              const bestDownload = downloads.length > 0 ? downloads[downloads.length - 1] : null;
+              const rawStreamUrl =
+                (typeof item?.stream_url === 'string' && item.stream_url) ||
+                bestDownload?.url ||
+                bestDownload?.link ||
+                (typeof item?.downloadUrl === 'string' ? item.downloadUrl : '') ||
+                '';
+
               return {
-                id: String(item?.id || ''),
-                track_id: String(item?.id || ''),
-                youtubeId: String(item?.id || ''),
+                id: songId,
+                track_id: songId,
+                youtubeId: songId,
                 title: item?.name || item?.title || 'Unknown Track',
                 artist: primaryArtist,
-                album: item?.album?.name || 'Single',
+                album: item?.album?.name || item?.album || 'Single',
                 year: item?.year ? String(item.year) : '',
                 duration: formatDuration(item?.duration),
                 coverUrl,
+                stream_url: rawStreamUrl,
+                audioUrl: rawStreamUrl ? `/api/music/stream?url=${encodeURIComponent(rawStreamUrl)}` : '',
                 lyricsSnippet: '',
               };
             });
