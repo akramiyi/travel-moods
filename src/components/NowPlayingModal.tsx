@@ -563,7 +563,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           ) : syncedLines.length > 0 ? (
             <div
               ref={lyricsContainerRef}
-              className={`relative space-y-2.5 overflow-y-auto pr-1 ${
+              className={`relative space-y-2.5 overflow-y-auto overflow-x-hidden no-scrollbar pr-1 ${
                 showFullLyrics
                   ? 'fixed inset-0 z-50 bg-black/55 backdrop-blur-xl p-6 pt-16 pb-20 text-center'
                   : 'max-h-56'
