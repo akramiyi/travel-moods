@@ -3,6 +3,7 @@
 html,
 body {
   overscroll-behavior-y: none;
+  touch-action: pan-x pan-y;
   color-scheme: dark;
   background-color: #000000;
 }
