@@ -169,7 +169,11 @@ export async function fetchUserPlaylistsFromDb(userId: string): Promise<CustomPl
   const tracksByPlaylist = new Map<string, Track[]>();
   for (const row of items || []) {
     const list = tracksByPlaylist.get(row.playlist_id) || [];
-    if (row.track_data) list.push(row.track_data as Track);
+    if (row.track_data) {
+      const tr = { ...(row.track_data as Track) } as Track & { addedAt?: string };
+      if (row.created_at && !tr.addedAt) tr.addedAt = row.created_at;
+      list.push(tr);
+    }
     tracksByPlaylist.set(row.playlist_id, list);
   }
 

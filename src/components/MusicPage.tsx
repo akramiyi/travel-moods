@@ -408,11 +408,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
   const handleAddTrackToPlaylist = async (playlistId: string, track: Track) => {
     if (!requireAuth('Please sign up or sign in to add songs to a playlist.')) return;
-    await addTrackToPlaylistInDb(user!.id, playlistId, track);
+    const trackWithDate = { ...track, addedAt: new Date().toISOString() } as Track & { addedAt?: string };
+    await addTrackToPlaylistInDb(user!.id, playlistId, trackWithDate);
     setCustomPlaylists((prev) => {
       const next = prev.map((pl) =>
         pl.id === playlistId && !pl.tracks.some((t) => t.id === track.id)
-          ? { ...pl, tracks: [...pl.tracks, track] }
+          ? { ...pl, tracks: [...pl.tracks, trackWithDate] }
           : pl
       );
       try {
@@ -479,6 +480,21 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     const secs = totalSec % 60;
     if (hrs > 0) return `${countLabel}, ${hrs} hr ${mins} min`;
     return `${countLabel}, ${mins} min ${secs} sec`;
+  };
+
+  const formatRelativeDateAdded = (rawDate?: string): string => {
+    if (!rawDate) return 'Today';
+    const ts = Date.parse(rawDate);
+    if (Number.isNaN(ts)) return rawDate;
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 60) return 'Just now';
+    const mins = Math.floor(diffSec / 60);
+    if (mins < 60) return `${mins} ${mins === 1 ? 'minute' : 'minutes'} ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs} ${hrs === 1 ? 'hour' : 'hours'} ago`;
+    const days = Math.floor(hrs / 24);
+    if (days < 30) return `${days} ${days === 1 ? 'day' : 'days'} ago`;
+    return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   };
 
   const toggleLikeFromRow = (track: Track) => {
@@ -2841,12 +2857,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             {activeCustomPlaylist.tracks.length > 0 && (
               <div className="space-y-1">
                 {/* Pic-2 Spotify Table Header (# | Title | Album | Date added | Clock) */}
-                <div className="grid grid-cols-[24px_1fr_auto] sm:grid-cols-[28px_2fr_1.2fr_1fr_auto] items-center gap-3 px-3 py-2 border-b border-white/10 text-xs font-medium text-[#b3b3b3]">
+                <div className="grid grid-cols-[24px_minmax(0,1fr)_96px] sm:grid-cols-[28px_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1fr)_96px] items-center gap-3 px-3 py-2 border-b border-white/10 text-xs font-medium text-[#b3b3b3]">
                   <span className="text-center">#</span>
                   <span>Title</span>
                   <span className="hidden sm:block truncate">Album</span>
                   <span className="hidden sm:block truncate">Date added</span>
-                  <span className="flex items-center justify-end pr-6">
+                  <span className="flex items-center justify-end pr-7">
                     <Clock className="w-4 h-4" />
                   </span>
                 </div>
@@ -2857,7 +2873,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   return (
                     <div
                       key={`${t.id}-${idx}`}
-                      className="relative grid grid-cols-[24px_1fr_auto] sm:grid-cols-[28px_2fr_1.2fr_1fr_auto] items-center gap-3 px-3 py-2 rounded-md hover:bg-white/10 group transition-colors"
+                      className="relative grid grid-cols-[24px_minmax(0,1fr)_96px] sm:grid-cols-[28px_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1fr)_96px] items-center gap-3 px-3 py-2 rounded-md hover:bg-white/10 group transition-colors"
                     >
                       <button
                         type="button"
@@ -2890,7 +2906,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       </span>
 
                       <span className="hidden sm:block text-xs text-[#b3b3b3] truncate">
-                        {(t as any).addedAt || 'Recently'}
+                        {formatRelativeDateAdded((t as any).addedAt)}
                       </span>
 
                       <div className="flex items-center justify-end gap-2.5 shrink-0">
