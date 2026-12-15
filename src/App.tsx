@@ -51,6 +51,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<'moods' | 'music'>(getTabFromPath);
   const [wallpapers, setWallpapers] = useState<string[]>(FALLBACK_WALLPAPERS);
   const wallpapersRef = useRef<string[]>(wallpapers);
+  const pinterestLoadedRef = useRef(false);
   const [currentBgIndex, setCurrentBgIndex] = useState(0);
   const [prevBgIndex, setPrevBgIndex] = useState<number | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -114,8 +115,10 @@ export default function App() {
     wallpapersRef.current = wallpapers;
   }, [wallpapers]);
 
-  // Fetch Pinterest images once when app loads and store in array
+  // Fetch Pinterest images only when Moods tab is active
   useEffect(() => {
+    if (activeTab !== 'moods' || pinterestLoadedRef.current) return;
+    pinterestLoadedRef.current = true;
     let isMounted = true;
     const fetchPinterestWallpapers = async () => {
       try {
@@ -142,7 +145,7 @@ export default function App() {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [activeTab]);
 
   // Preload next wallpaper for instant, zero-flicker crossfade transitions
   useEffect(() => {

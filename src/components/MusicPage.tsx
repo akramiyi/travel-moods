@@ -61,6 +61,7 @@ import {
   copyShareLink,
   nativeShare,
 } from '../utils/shareUtils';
+import { fetchLyricsCached } from '../utils/lyricsCache';
 
 const xaliSeedTracks: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
   id: `xali-${idx}`,
@@ -345,12 +346,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       return;
     }
     let cancelled = false;
-    const params = new URLSearchParams({
-      title: activeTrack.title || '',
-      artist: activeTrack.artist || '',
-    });
-    fetch(`/api/music/lyrics?${params.toString()}`)
-      .then((r) => (r.ok ? r.json() : null))
+    fetchLyricsCached(activeTrack.title || '', activeTrack.artist || '')
       .then((data) => {
         if (cancelled || !data) return;
         const raw = data.syncedLyrics || data.plainLyrics || '';
@@ -776,6 +772,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           <form onSubmit={handleSearch} className="relative flex-1 max-w-[474px]">
             <Search className="w-5 h-5 text-[#b3b3b3] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
+              id="spotify-search-input"
+              name="search"
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
@@ -1016,7 +1014,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           ref={scrollContainerRef}
           className="fixed inset-x-0 top-14 bottom-0 [@media(max-height:500px)]:top-12 z-20 lg:static lg:flex-1 lg:min-w-0 lg:rounded-lg bg-gradient-to-b from-[#10494c]/35 via-[#121212] to-[#121212] overflow-y-auto"
         >
-          <div className="max-w-6xl mx-auto px-3.5 sm:px-5 pt-4 sm:pt-5 pb-40 lg:pb-10 space-y-6">
+          <div
+            className={`max-w-6xl mx-auto px-3.5 sm:px-5 pt-4 sm:pt-5 pb-40 lg:pb-10 space-y-6 ${
+              showLikedView ||
+              showProfileView ||
+              expandedShelf ||
+              activeCustomPlaylist ||
+              sharedPlaylistView ||
+              selectedArtist ||
+              selectedCollection
+                ? 'hidden'
+                : ''
+            }`}
+          >
         {/* Home Header & Moods/Genres Filter Chips */}
         <div className="space-y-4">
           {/* Moods & Genres Filter Chips (Single horizontal row, Spotify white active pill) */}

@@ -43,15 +43,32 @@ export async function signOutUser() {
   await supabase.auth.signOut();
 }
 
+const likedInFlight = new Map<string, Promise<Track[]>>();
+const likedCache = new Map<string, { ts: number; data: Track[] }>();
+
 export async function fetchLikedSongsFromDb(userId: string): Promise<Track[]> {
   if (!supabase) return [];
-  const { data, error } = await supabase
-    .from('liked_songs')
-    .select('track_data')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false });
-  if (error || !data) return [];
-  return data.map((row: any) => row.track_data as Track).filter(Boolean);
+  const cached = likedCache.get(userId);
+  if (cached && Date.now() - cached.ts < 5000) return cached.data;
+  const pending = likedInFlight.get(userId);
+  if (pending) return pending;
+
+  const promise = (async () => {
+    const { data, error } = await supabase
+      .from('liked_songs')
+      .select('track_data')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
+    if (error || !data) return [];
+    const mapped = data.map((row: any) => row.track_data as Track).filter(Boolean);
+    likedCache.set(userId, { ts: Date.now(), data: mapped });
+    return mapped;
+  })().finally(() => {
+    likedInFlight.delete(userId);
+  });
+
+  likedInFlight.set(userId, promise);
+  return promise;
 }
 
 export async function upsertLikedSongInDb(userId: string, track: Track) {

@@ -24,6 +24,7 @@ import {
 import { Track } from '../types';
 import { AudioEqualizer, EQ_PRESETS, EqPresetKey } from '../utils/backgroundAudio';
 import { buildSongShareUrl, openWhatsAppShare, copyShareLink, nativeShare } from '../utils/shareUtils';
+import { fetchLyricsCached } from '../utils/lyricsCache';
 
 interface SyncedLine {
   time: number;
@@ -198,12 +199,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     let active = true;
     setLyricsLoading(true);
 
-    fetch(
-      `/api/music/lyrics?title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(
-        track.artist
-      )}`
-    )
-      .then((r) => (r.ok ? r.json() : null))
+    fetchLyricsCached(track.title, track.artist)
       .then((data) => {
         if (!active || !data) return;
         if (data.syncedLyrics) setSyncedLines(parseLrc(data.syncedLyrics));
@@ -472,6 +468,47 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           </button>
         </div>
 
+        {showShareOptions && (
+          <div className="flex items-center justify-center gap-2 flex-wrap p-2 rounded-2xl bg-black/65 border border-white/15">
+            <button
+              type="button"
+              onClick={() => {
+                const { shareText, shareUrl } = getSongSharePayload();
+                openWhatsAppShare(shareText, shareUrl);
+                setShareToast('Opened WhatsApp share');
+                window.setTimeout(() => setShareToast(null), 2000);
+              }}
+              className="px-3.5 py-1.5 rounded-full bg-[#25D366] hover:brightness-110 text-black text-xs font-bold cursor-pointer"
+            >
+              WhatsApp
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const { shareUrl } = getSongSharePayload();
+                const ok = await copyShareLink(shareUrl);
+                setShareToast(ok ? 'Link copied!' : 'Copy failed');
+                window.setTimeout(() => setShareToast(null), 2000);
+              }}
+              className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
+            >
+              Copy Link
+            </button>
+            {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const { shareText, shareUrl } = getSongSharePayload();
+                  await nativeShare(track.title, shareText, shareUrl);
+                }}
+                className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
+              >
+                More
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Utility Row: Speed, Sleep Timer, Download, Share */}
         <div className="flex items-center justify-between flex-wrap gap-2 pt-1">
           <button
@@ -525,47 +562,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             <Share2 className="w-4 h-4" />
           </button>
         </div>
-
-        {showShareOptions && (
-          <div className="flex items-center justify-center gap-2 flex-wrap p-2.5 rounded-2xl bg-black/50 border border-white/10">
-            <button
-              type="button"
-              onClick={() => {
-                const { shareText, shareUrl } = getSongSharePayload();
-                openWhatsAppShare(shareText, shareUrl);
-                setShareToast('Opened WhatsApp share');
-                window.setTimeout(() => setShareToast(null), 2000);
-              }}
-              className="px-3.5 py-1.5 rounded-full bg-[#25D366] hover:brightness-110 text-black text-xs font-bold cursor-pointer"
-            >
-              WhatsApp
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                const { shareUrl } = getSongSharePayload();
-                const ok = await copyShareLink(shareUrl);
-                setShareToast(ok ? 'Link copied!' : 'Copy failed');
-                window.setTimeout(() => setShareToast(null), 2000);
-              }}
-              className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
-            >
-              Copy Link
-            </button>
-            {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
-              <button
-                type="button"
-                onClick={async () => {
-                  const { shareText, shareUrl } = getSongSharePayload();
-                  await nativeShare(track.title, shareText, shareUrl);
-                }}
-                className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
-              >
-                More
-              </button>
-            )}
-          </div>
-        )}
 
         {shareToast && (
           <p className="text-center text-xs font-mono text-emerald-300">{shareToast}</p>

@@ -519,8 +519,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       onMiss?: () => void
     ) => {
       const token = ++resolveTokenRef.current;
-      console.log('Track ID:', targetTrack.track_id);
-      console.log('[playTrackItem] targetTrack:', targetTrack);
       setBgStatusBanner(null);
       streamExpiredRetriedRef.current = false;
 
@@ -540,7 +538,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       // 2. Resolve fresh audioUrl via /api/music/resolve?id=<track_id>
       if (targetTrack.track_id) {
-        console.log(`Resolving: ${targetTrack.track_id}`);
         if (nativeAudioRef.current) nativeAudioRef.current.pause();
         setIsBuffering(true);
         setIsPlaying(autoplay);
@@ -1114,7 +1111,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   return (
     <>
-      <AuroraBackground />
+      {!isMusicPage && <AuroraBackground />}
 
       {/* Native HTML5 Audio Engine (same-origin /api/music/stream -> 100% lock-screen & minimize background play!) */}
       <audio
