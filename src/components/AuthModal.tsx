@@ -31,6 +31,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
   const [editingUsername, setEditingUsername] = useState(false);
   const [usernameDraft, setUsernameDraft] = useState('');
   const [showSettingsInfo, setShowSettingsInfo] = useState(false);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
 
   useEffect(() => {
     if (!user) {
@@ -101,12 +102,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
     setLoading(true);
     await signOutUser();
     setLoading(false);
+    setConfirmSignOut(false);
     onClose();
   };
 
   if (user) {
     return (
-      <div onClick={onClose} className="fixed inset-0 z-50">
+      <div
+        onClick={() => {
+          setConfirmSignOut(false);
+          onClose();
+        }}
+        className="fixed inset-0 z-50"
+      >
         <div
           onClick={(e) => e.stopPropagation()}
           className="fixed top-14 sm:top-16 right-3 sm:right-6 w-64 rounded-lg bg-[#282828] border border-white/10 shadow-2xl p-1.5 text-white"
@@ -239,15 +247,42 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
           )}
 
           <div className="pt-1 border-b border-white/10 pb-1">
-            <button
-              type="button"
-              onClick={handleSignOut}
-              disabled={loading}
-              className="w-full px-3 py-2 rounded text-left text-sm text-white hover:bg-white/10 flex items-center justify-between cursor-pointer disabled:opacity-50"
-            >
-              <span>Log out</span>
-              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogOut className="w-4 h-4 text-[#b3b3b3]" />}
-            </button>
+            {confirmSignOut ? (
+              <div className="mx-1.5 my-1 p-2.5 rounded bg-[#1f1f1f] space-y-2">
+                <p className="text-xs font-semibold text-white">
+                  Log out of Travel Moods?
+                </p>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmSignOut(false)}
+                    disabled={loading}
+                    className="px-2.5 py-1 rounded text-xs text-[#b3b3b3] hover:text-white cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    disabled={loading}
+                    className="px-3 py-1 rounded bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer flex items-center gap-1 disabled:opacity-50"
+                  >
+                    {loading && <Loader2 className="w-3 h-3 animate-spin" />}
+                    <span>Yes, Log out</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmSignOut(true)}
+                disabled={loading}
+                className="w-full px-3 py-2 rounded text-left text-sm text-white hover:bg-white/10 flex items-center justify-between cursor-pointer disabled:opacity-50"
+              >
+                <span>Log out</span>
+                <LogOut className="w-4 h-4 text-[#b3b3b3]" />
+              </button>
+            )}
           </div>
 
           {/* Spotify-style "Your Updates" Footer */}
