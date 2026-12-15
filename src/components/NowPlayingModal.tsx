@@ -176,7 +176,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const [showSleepOptions, setShowSleepOptions] = useState(false);
   const [showEqOptions, setShowEqOptions] = useState(false);
   const [shareToast, setShareToast] = useState<string | null>(null);
-  const [vizBars, setVizBars] = useState<number[]>(Array(16).fill(18));
   const lyricsContainerRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
   const touchStartXRef = useRef<number | null>(null);
@@ -214,36 +213,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     };
   }, [isOpen, track.id, track.title, track.artist]);
 
-  useEffect(() => {
-    if (!isOpen || !isPlaying) return;
-    let rafId = 0;
-    let lastTick = 0;
-    const freqData = new Uint8Array(32);
-
-    const tick = (now: number) => {
-      if (now - lastTick >= 55) {
-        lastTick = now;
-        const ok = equalizer.getFrequencyData(freqData);
-        if (ok) {
-          const nextBars = Array.from({ length: 16 }, (_, i) => {
-            const val = freqData[i] || 0;
-            return Math.max(14, Math.min(100, Math.round((val / 255) * 100)));
-          });
-          setVizBars(nextBars);
-        } else {
-          setVizBars((prev) =>
-            prev.map((_, i) =>
-              Math.max(15, Math.min(90, 25 + Math.round(Math.sin(now / 180 + i) * 30 + 25)))
-            )
-          );
-        }
-      }
-      rafId = requestAnimationFrame(tick);
-    };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [isOpen, isPlaying, equalizer]);
-
   const activeLineIdx = syncedLines.reduce((acc, line, idx) => {
     return line.time <= currentTime ? idx : acc;
   }, -1);
@@ -254,7 +223,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     if (container && activeEl) {
       const targetTop =
         activeEl.offsetTop - container.clientHeight / 2 + activeEl.clientHeight / 2;
-      container.scrollTop = Math.max(0, targetTop);
+      container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
     }
   }, [activeLineIdx]);
 
@@ -353,23 +322,15 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             />
           </div>
 
-          {/* Current Lyric Line Highlight below Album Art */}
+          {/* Current Lyric Line Highlight below Album Art (Smooth Fade-Slide) */}
           {activeLineIdx >= 0 && syncedLines[activeLineIdx] && (
-            <p className="mt-3 px-3 text-center text-sm sm:text-base font-bold text-white/95 line-clamp-2">
+            <p
+              key={activeLineIdx}
+              className="mt-3 px-3 text-center text-sm sm:text-base font-bold text-white/95 line-clamp-2 transition-all duration-500 ease-out animate-[fadeIn_0.45s_ease-out]"
+            >
               {syncedLines[activeLineIdx].text}
             </p>
           )}
-
-          {/* Live Audio Waveform Visualizer */}
-          <div className="flex items-end justify-center gap-1 h-7 mt-4">
-            {vizBars.map((h, i) => (
-              <span
-                key={i}
-                className="w-1.5 rounded-full bg-white/70 transition-all duration-100"
-                style={{ height: `${isPlaying ? h : 14}%` }}
-              />
-            ))}
-          </div>
         </div>
 
         {/* Title, Artist & Like Button */}
@@ -608,20 +569,26 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               )}
               {syncedLines.map((line, idx) => {
                 const isActive = idx === activeLineIdx;
+                const dist = activeLineIdx >= 0 ? Math.abs(idx - activeLineIdx) : 2;
+                const opacityClass = isActive
+                  ? 'opacity-100 scale-[1.04]'
+                  : dist === 1
+                  ? 'opacity-65 hover:opacity-90'
+                  : 'opacity-35 hover:opacity-70';
                 return (
                   <button
                     key={`${line.time}-${idx}`}
                     ref={isActive ? activeLineRef : null}
                     type="button"
                     onClick={() => onSeekSeconds(line.time)}
-                    className={`block w-full text-left transition-colors cursor-pointer ${
+                    className={`block w-full text-left origin-left transition-all duration-500 ease-out cursor-pointer ${opacityClass} ${
                       isActive
                         ? showFullLyrics
                           ? 'text-2xl sm:text-3xl font-black text-white'
                           : 'text-lg sm:text-xl font-bold text-white'
                         : showFullLyrics
-                        ? 'text-base sm:text-lg text-white/35 hover:text-white/70'
-                        : 'text-sm text-white/45 hover:text-white/75'
+                        ? 'text-base sm:text-lg text-white/80'
+                        : 'text-sm text-white/80'
                     }`}
                   >
                     {line.text}

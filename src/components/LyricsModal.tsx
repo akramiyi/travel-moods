@@ -155,18 +155,22 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
             <div className="space-y-2.5 text-center">
               {syncedLines.map((line, i) => {
                 const isActive = i === activeIdx;
+                const dist = activeIdx >= 0 ? Math.abs(i - activeIdx) : 2;
+                const opacityClass = isActive
+                  ? 'opacity-100 scale-[1.04] bg-white/10'
+                  : dist === 1
+                  ? 'opacity-65 hover:opacity-90'
+                  : 'opacity-35 hover:opacity-75';
                 return (
                   <button
                     key={`${line.time}-${i}`}
                     ref={isActive ? activeLineRef : null}
                     type="button"
                     onClick={() => onSeekTo?.(line.time)}
-                    className={`w-full py-1 px-2 rounded-lg transition-all duration-300 cursor-pointer block text-center ${
+                    className={`w-full py-1 px-2 rounded-lg transition-all duration-500 ease-out cursor-pointer block text-center ${opacityClass} ${
                       isActive
-                        ? 'text-white font-bold text-base sm:text-lg scale-[1.02] bg-white/10'
-                        : i < activeIdx
-                        ? 'text-slate-400 text-xs sm:text-sm hover:text-slate-200'
-                        : 'text-slate-300 text-xs sm:text-sm hover:text-white'
+                        ? 'text-white font-bold text-base sm:text-lg'
+                        : 'text-slate-200 text-xs sm:text-sm'
                     }`}
                   >
                     {line.text}

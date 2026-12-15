@@ -720,7 +720,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             }
           }
         }
-      }, 500);
+      }, 250);
     }
 
     return () => {
