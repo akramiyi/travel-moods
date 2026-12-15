@@ -1299,6 +1299,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           if (nativeAudioRef.current) {
             nativeAudioRef.current.volume = isMutedRef.current ? 0 : volumeRef.current;
           }
+          updateMediaSessionMetadata(activeAudioOverride || currentPlaylistRef.current[currentTrackIndexRef.current]);
           setIsPlaying(true);
           setIsBuffering(false);
           pausedWhileHiddenRef.current = false;

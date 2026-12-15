@@ -52,13 +52,18 @@ export function updateMediaSessionMetadata(track: Track | undefined) {
 
   try {
     const artworkList: MediaImage[] = [];
-    if (track.coverUrl) {
-      artworkList.push({ src: track.coverUrl, sizes: '512x512', type: 'image/jpeg' });
+    if (track.coverUrl && !track.coverUrl.includes('pwa-')) {
+      const highResCover = track.coverUrl.replace(/-\d+x\d+\./, '-500x500.');
+      artworkList.push(
+        { src: highResCover, sizes: '512x512' },
+        { src: track.coverUrl, sizes: '192x192' }
+      );
+    } else {
+      artworkList.push(
+        { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+        { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' }
+      );
     }
-    artworkList.push(
-      { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
-      { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' }
-    );
 
     navigator.mediaSession.metadata = new MediaMetadata({
       title: track.title || 'Travel Moods',
