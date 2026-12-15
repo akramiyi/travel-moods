@@ -1813,8 +1813,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       </div>
     </div>
 
-        {/* Right "Now Playing View" Sidebar (280px, #121212, Pic-1 & Pic-3 Spotify Canvas Style) */}
-        {!rightSidebarCollapsed && activeTrack && activeTrack.id !== 'placeholder' && (
+        {/* Right "Now Playing View" Sidebar (280px expanded OR 32px collapsed edge rail with <) */}
+        {activeTrack && activeTrack.id !== 'placeholder' && (
+          rightSidebarCollapsed ? (
+            <button
+              type="button"
+              aria-label="Open Now Playing View"
+              onClick={() => setRightSidebarCollapsed(false)}
+              className="hidden xl:flex w-8 shrink-0 bg-[#121212] hover:bg-[#1f1f1f] rounded-lg items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
+              title="Open Now Playing View"
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+          ) : (
           <aside className="hidden xl:flex w-[280px] shrink-0 bg-[#121212] rounded-lg flex-col overflow-y-auto p-3.5 gap-3.5 text-white">
             <div className="relative w-full h-[300px] shrink-0 rounded-lg overflow-hidden bg-[#1f1f1f] shadow-2xl group">
               <img
@@ -1914,6 +1925,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               </p>
             </div>
           </aside>
+          )
         )}
       </div>
 
