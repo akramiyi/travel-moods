@@ -1193,7 +1193,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               sidebarCollapsed ? 'lg:left-[88px]' : 'lg:left-[296px]'
             } lg:top-16 lg:rounded-lg ${
               activeTrack && activeTrack.id !== 'placeholder'
-                ? 'xl:right-[296px] lg:bottom-[76px]'
+                ? 'xl:right-[296px] lg:bottom-[72px]'
                 : 'lg:right-2 lg:bottom-2'
             } bg-gradient-to-b from-[#1a3338] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 py-5 pb-32 lg:pb-10`}
           >
@@ -1737,7 +1737,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {activeCustomPlaylist && (
         <div
           className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[296px] lg:top-16 lg:rounded-lg ${
-            activeTrack && activeTrack.id !== 'placeholder' ? 'xl:right-[296px] lg:bottom-[76px]' : 'lg:right-2 lg:bottom-2'
+            activeTrack && activeTrack.id !== 'placeholder' ? 'xl:right-[296px] lg:bottom-[72px]' : 'lg:right-2 lg:bottom-2'
           } bg-gradient-to-b from-[#1a2a2c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
         >
           <div className="max-w-3xl mx-auto space-y-5">
