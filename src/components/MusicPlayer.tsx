@@ -591,11 +591,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       // Ignore on browsers without AudioSession API
     }
 
-    na.pause();
     na.volume = isMutedRef.current ? 0 : volumeRef.current;
     na.src = audioUrl;
     na.playbackRate = playbackSpeed;
-    na.load();
+    if (!autoplay) {
+      na.pause();
+      na.load();
+    }
 
     if (resumeAt > 0) {
       const applyResume = () => {
@@ -662,7 +664,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       // 2. Resolve fresh audioUrl via /api/music/resolve?id=<track_id>
       if (targetTrack.track_id) {
-        if (nativeAudioRef.current) nativeAudioRef.current.pause();
+        if (!autoplay && nativeAudioRef.current) nativeAudioRef.current.pause();
         setIsBuffering(true);
         setIsPlaying(autoplay);
 
@@ -1160,22 +1162,31 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   handlePrevRef.current = () => handlePrev();
   handleSeekSecondsRef.current = (sec: number) => handleSeekSeconds(sec);
 
-  // Register Lock Screen / Hardware Media Controls ONCE on mount (never tear down on currentTime ticks)
-  useEffect(() => {
+  const bindMediaSessionHandlers = useCallback(() => {
     return registerMediaSessionHandlers({
       onPlay: () => {
         userPausedRef.current = false;
-        if (nativeAudioRef.current) {
-          equalizerRef.current.attach(nativeAudioRef.current);
-          nativeAudioRef.current.play().catch(() => {});
+        const na = nativeAudioRef.current;
+        if (na && na.src && na.src !== window.location.href) {
+          equalizerRef.current.attach(na);
+          na.play().catch(() => {});
           setIsPlaying(true);
           updateMediaSessionPlaybackState('playing');
+        } else {
+          const active = activeAudioOverride || currentPlaylistRef.current[currentTrackIndexRef.current];
+          if (active) {
+            playTrackItem(active, currentPlaylistNameRef.current, true, () => handleNextRef.current());
+          }
         }
       },
       onPause: () => {
         userPausedRef.current = true;
         if (nativeAudioRef.current) {
           nativeAudioRef.current.pause();
+          savePlaybackPosition(nativeAudioRef.current.currentTime || 0, nativeAudioRef.current.duration || 0);
+        }
+        if (silentAudioRef.current) {
+          silentAudioRef.current.pause();
         }
         setIsPlaying(false);
         updateMediaSessionPlaybackState('paused');
@@ -1188,7 +1199,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         handleSeekSecondsRef.current(cur + delta);
       },
     });
-  }, []);
+  }, [activeAudioOverride, playTrackItem, savePlaybackPosition]);
+
+  // Register Lock Screen / Hardware Media Controls and re-bind on track change so Android never drops handlers
+  useEffect(() => {
+    return bindMediaSessionHandlers();
+  }, [bindMediaSessionHandlers, currentTrack?.id]);
 
   // Keyboard shortcuts
   handleKeyDownRef.current = (e: KeyboardEvent) => {
@@ -1300,6 +1316,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             nativeAudioRef.current.volume = isMutedRef.current ? 0 : volumeRef.current;
           }
           updateMediaSessionMetadata(activeAudioOverride || currentPlaylistRef.current[currentTrackIndexRef.current]);
+          updateMediaSessionPlaybackState('playing');
+          bindMediaSessionHandlers();
           setIsPlaying(true);
           setIsBuffering(false);
           pausedWhileHiddenRef.current = false;
