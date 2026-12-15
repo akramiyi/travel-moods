@@ -387,7 +387,22 @@ export async function getOrCreateUsername(user: User): Promise<string> {
   const existing = getDisplayUsername(user);
   if (existing) {
     registerLocalUsername(user.id, existing);
-    return existing;
+    if (supabase) {
+      try {
+        const check = await checkUsernameAvailable(existing, user.id);
+        if (check.available) {
+          await supabase
+            .from('usernames')
+            .upsert({ user_id: user.id, username: existing }, { onConflict: 'user_id' });
+          return existing;
+        }
+        // Existing handle was already claimed in DB by another account -> generate a unique one
+      } catch {
+        return existing;
+      }
+    } else {
+      return existing;
+    }
   }
 
   const seed = user.user_metadata?.full_name || user.email?.split('@')[0] || 'traveler';
