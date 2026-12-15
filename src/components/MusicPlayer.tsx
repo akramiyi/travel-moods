@@ -342,6 +342,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handlePrevRef = useRef<() => void>(() => {});
   const handleSeekSecondsRef = useRef<(sec: number) => void>(() => {});
   const playHistoryRef = useRef<number[]>([]);
+  const miniSwipeRef = useRef<{ startX: number; startY: number; lastX: number; swiped: boolean } | null>(null);
+  const lastMiniSwipeAtRef = useRef<number>(0);
+  const [miniSwipeOffset, setMiniSwipeOffset] = useState(0);
 
   const PLACEHOLDER_TRACK: Track = {
     id: 'placeholder',
@@ -2182,11 +2185,59 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       {isMusicPage && currentTrack.id !== 'placeholder' && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="lg:hidden fixed inset-x-2 bottom-14 z-40 h-14 rounded-lg bg-[#3f1616] border border-white/10 px-2.5 flex items-center gap-2.5 shadow-xl overflow-hidden text-white"
+          onTouchStart={(e) => {
+            const touch = e.touches[0];
+            if (!touch) return;
+            miniSwipeRef.current = {
+              startX: touch.clientX,
+              startY: touch.clientY,
+              lastX: touch.clientX,
+              swiped: false,
+            };
+          }}
+          onTouchMove={(e) => {
+            const state = miniSwipeRef.current;
+            const touch = e.touches[0];
+            if (!state || !touch) return;
+            state.lastX = touch.clientX;
+            const dx = touch.clientX - state.startX;
+            const dy = touch.clientY - state.startY;
+            if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+              state.swiped = true;
+              setMiniSwipeOffset(Math.max(-72, Math.min(72, dx * 0.45)));
+            }
+          }}
+          onTouchEnd={() => {
+            const state = miniSwipeRef.current;
+            setMiniSwipeOffset(0);
+            if (!state) return;
+            const dx = state.lastX - state.startX;
+            if (state.swiped && Math.abs(dx) >= 45) {
+              lastMiniSwipeAtRef.current = Date.now();
+              if (dx < 0) {
+                handleNext();
+              } else {
+                handlePrev();
+              }
+            }
+            miniSwipeRef.current = null;
+          }}
+          onTouchCancel={() => {
+            setMiniSwipeOffset(0);
+            miniSwipeRef.current = null;
+          }}
+          className="lg:hidden fixed inset-x-2 bottom-14 z-40 h-14 rounded-lg bg-[#3f1616] border border-white/10 px-2.5 flex items-center gap-2.5 shadow-xl overflow-hidden text-white touch-pan-y"
         >
           <button
             type="button"
-            onClick={() => setShowNowPlaying(true)}
+            onClick={() => {
+              if (Date.now() - lastMiniSwipeAtRef.current < 300) return;
+              setShowNowPlaying(true);
+            }}
+            style={{
+              transform: miniSwipeOffset ? `translateX(${miniSwipeOffset}px)` : undefined,
+              transition: miniSwipeOffset ? 'none' : 'transform 200ms ease-out',
+            }}
             className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
           >
             <img
