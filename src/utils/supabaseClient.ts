@@ -11,6 +11,9 @@ export interface CustomPlaylist {
   id: string;
   name: string;
   tracks: Track[];
+  description?: string;
+  coverUrl?: string;
+  isPrivate?: boolean;
 }
 
 export async function signInWithGoogle() {
@@ -131,6 +134,21 @@ export async function createPlaylistInDb(userId: string, name: string): Promise<
 export async function deletePlaylistInDb(userId: string, playlistId: string) {
   if (!supabase) return;
   await supabase.from('playlists').delete().eq('user_id', userId).eq('id', playlistId);
+}
+
+export async function updatePlaylistNameInDb(userId: string, playlistId: string, name: string) {
+  if (!supabase) return;
+  await supabase.from('playlists').update({ name }).eq('user_id', userId).eq('id', playlistId);
+}
+
+export async function removeTrackFromPlaylistInDb(userId: string, playlistId: string, trackId: string) {
+  if (!supabase) return;
+  await supabase
+    .from('playlist_tracks')
+    .delete()
+    .eq('user_id', userId)
+    .eq('playlist_id', playlistId)
+    .eq('track_id', trackId);
 }
 
 export async function addTrackToPlaylistInDb(userId: string, playlistId: string, track: Track) {

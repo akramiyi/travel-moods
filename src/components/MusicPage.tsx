@@ -43,6 +43,10 @@ import {
   PanelLeftOpen,
   Share2,
   Copy,
+  Pencil,
+  Lock,
+  Globe,
+  Check,
 } from 'lucide-react';
 import {
   User as SupabaseUser,
@@ -52,6 +56,8 @@ import {
   createPlaylistInDb,
   deletePlaylistInDb,
   addTrackToPlaylistInDb,
+  updatePlaylistNameInDb,
+  removeTrackFromPlaylistInDb,
   getDisplayUsername,
   getOrCreateUsername,
 } from '../utils/supabaseClient';
@@ -204,6 +210,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [showLikedView, setShowLikedView] = useState(false);
   const [showProfileView, setShowProfileView] = useState(false);
   const [expandedShelf, setExpandedShelf] = useState<'popular' | 'albums' | 'artists' | 'recent' | null>(null);
+  const [showEditPlaylistModal, setShowEditPlaylistModal] = useState(false);
+  const [editPlName, setEditPlName] = useState('');
+  const [editPlDesc, setEditPlDesc] = useState('');
+  const [editPlCover, setEditPlCover] = useState('');
+  const [editPlPrivate, setEditPlPrivate] = useState(false);
+  const [showAddToPlaylist, setShowAddToPlaylist] = useState(false);
+  const [addSearchQuery, setAddSearchQuery] = useState('');
+  const [addSearchResults, setAddSearchResults] = useState<Track[]>([]);
+  const [isAddSearching, setIsAddSearching] = useState(false);
+  const [addRecLimit, setAddRecLimit] = useState(8);
+  const [extraRecSongs, setExtraRecSongs] = useState<Track[]>([]);
+  const [loadingMoreRecs, setLoadingMoreRecs] = useState(false);
   const [rightLyricsLines, setRightLyricsLines] = useState<string[]>([]);
   const [username, setUsername] = useState<string>(() => getDisplayUsername(user));
   const [sharedPlaylistView, setSharedPlaylistView] = useState<{
@@ -413,6 +431,103 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       }
     });
   }, [user]);
+
+  useEffect(() => {
+    const q = addSearchQuery.trim();
+    if (!showAddToPlaylist || !q) {
+      setAddSearchResults([]);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      setIsAddSearching(true);
+      try {
+        const res = await searchMusicTracks(q, 12);
+        setAddSearchResults(res.tracks);
+      } catch {
+        setAddSearchResults([]);
+      } finally {
+        setIsAddSearching(false);
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [addSearchQuery, showAddToPlaylist]);
+
+  const handleRemoveTrackFromPlaylist = async (playlistId: string, trackId: string) => {
+    if (!requireAuth('Please sign up or sign in to edit playlists.')) return;
+    await removeTrackFromPlaylistInDb(user!.id, playlistId, trackId);
+    setCustomPlaylists((prev) => {
+      const next = prev.map((pl) =>
+        pl.id === playlistId ? { ...pl, tracks: pl.tracks.filter((t) => t.id !== trackId) } : pl
+      );
+      try {
+        localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  };
+
+  const openEditDetailsForPlaylist = (pl: CustomPlaylist) => {
+    setEditPlName(pl.name);
+    setEditPlDesc(pl.description || '');
+    setEditPlCover(pl.coverUrl || '');
+    setEditPlPrivate(Boolean(pl.isPrivate));
+    setShowEditPlaylistModal(true);
+  };
+
+  const handleSavePlaylistDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeCustomPlaylist) return;
+    if (!requireAuth('Please sign up or sign in to edit playlists.')) return;
+    const trimmedName = editPlName.trim() || activeCustomPlaylist.name;
+    await updatePlaylistNameInDb(user!.id, activeCustomPlaylist.id, trimmedName);
+    setCustomPlaylists((prev) => {
+      const next = prev.map((pl) =>
+        pl.id === activeCustomPlaylist.id
+          ? {
+              ...pl,
+              name: trimmedName,
+              description: editPlDesc.trim(),
+              coverUrl: editPlCover || undefined,
+              isPrivate: editPlPrivate,
+            }
+          : pl
+      );
+      try {
+        localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+    setShowEditPlaylistModal(false);
+    setPlaylistToast('Playlist details saved!');
+    window.setTimeout(() => setPlaylistToast(null), 1800);
+  };
+
+  const handlePlaylistCoverUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const maxSide = 320;
+        const scale = Math.min(maxSide / img.width, maxSide / img.height, 1);
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          setEditPlCover(canvas.toDataURL('image/jpeg', 0.82));
+        }
+      };
+      if (typeof reader.result === 'string') img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  };
 
   const handleCreatePlaylist = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2426,25 +2541,72 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Pic-4 Style Custom Playlist Detail View */}
       {activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[296px] lg:top-16 lg:rounded-lg ${
-            activeTrack && activeTrack.id !== 'placeholder' ? 'xl:right-[296px] lg:bottom-[72px]' : 'lg:right-2 lg:bottom-2'
-          } bg-gradient-to-b from-[#1a2a2c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 ${
+            sidebarCollapsed ? 'lg:left-[88px]' : 'lg:left-[296px]'
+          } lg:top-16 lg:rounded-lg ${
+            showAddToPlaylist || (activeTrack && activeTrack.id !== 'placeholder')
+              ? 'xl:right-[296px] lg:bottom-[72px]'
+              : 'lg:right-2 lg:bottom-2'
+          } bg-gradient-to-b from-[#2b3036] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
         >
           <div className="max-w-3xl mx-auto space-y-5">
             <button
               type="button"
-              onClick={() => setActivePlaylistId(null)}
-              className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+              onClick={() => {
+                setActivePlaylistId(null);
+                setShowAddToPlaylist(false);
+              }}
+              className="p-2 rounded-full bg-black/40 hover:bg-black/60 text-white cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold"
             >
-              <ArrowLeft className="w-5 h-5" />
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
             </button>
 
-            <div className="flex items-center gap-4">
-              <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
-                <Music className="w-9 h-9 text-slate-400" />
-              </div>
-              <div className="min-w-0 flex-1 space-y-2">
-                <h2 className="text-2xl font-black text-white truncate">{activeCustomPlaylist.name}</h2>
+            <div className="flex items-end gap-4 sm:gap-5">
+              {/* Pic-2 Style Cover with "Choose photo" hover */}
+              <button
+                type="button"
+                onClick={() => openEditDetailsForPlaylist(activeCustomPlaylist)}
+                className="relative w-28 h-28 sm:w-36 sm:h-36 rounded-lg bg-[#282828] border border-white/10 flex items-center justify-center shrink-0 overflow-hidden shadow-2xl group cursor-pointer"
+                title="Choose photo"
+              >
+                {activeCustomPlaylist.coverUrl ? (
+                  <img
+                    src={activeCustomPlaylist.coverUrl}
+                    alt={activeCustomPlaylist.name}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <Music className="w-12 h-12 text-[#7f7f7f]" />
+                )}
+                <div className="absolute inset-0 bg-black/65 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center gap-1.5 transition-opacity">
+                  <Pencil className="w-6 h-6 text-white" />
+                  <span className="text-xs font-bold text-white">Choose photo</span>
+                </div>
+              </button>
+
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <span className="text-[11px] font-bold text-white/85 flex items-center gap-1">
+                  {activeCustomPlaylist.isPrivate ? (
+                    <>
+                      <Lock className="w-3 h-3" />
+                      <span>Private Playlist</span>
+                    </>
+                  ) : (
+                    <span>Public Playlist</span>
+                  )}
+                </span>
+                <h2
+                  onClick={() => openEditDetailsForPlaylist(activeCustomPlaylist)}
+                  className="text-2xl sm:text-4xl font-black text-white truncate cursor-pointer hover:underline"
+                >
+                  {activeCustomPlaylist.name}
+                </h2>
+                {activeCustomPlaylist.description && (
+                  <p className="text-xs text-[#b3b3b3] line-clamp-2">
+                    {activeCustomPlaylist.description}
+                  </p>
+                )}
                 <div className="flex items-center gap-2">
                   {user?.user_metadata?.avatar_url && (
                     <img
@@ -2454,14 +2616,36 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       className="w-5 h-5 rounded-full object-cover"
                     />
                   )}
-                  <span className="text-xs text-slate-300 font-semibold">
+                  <span className="text-xs text-white font-semibold">
                     {user?.user_metadata?.full_name || 'Travel Moods Listener'}
                   </span>
                   {username && (
                     <span className="text-xs font-mono text-[#1ed760]">@{username}</span>
                   )}
                 </div>
-                <div className="flex items-center gap-2 flex-wrap pt-1">
+
+                {/* Pic-1 & Pic-4 Action Pills: + Add | Name and details | Play All | WhatsApp | Copy Link */}
+                <div className="flex items-center gap-2 flex-wrap pt-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddToPlaylist((p) => !p)}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
+                      showAddToPlaylist
+                        ? 'bg-white text-black'
+                        : 'bg-white/15 hover:bg-white/25 text-white'
+                    }`}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openEditDetailsForPlaylist(activeCustomPlaylist)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    <span>Name and details</span>
+                  </button>
                   {activeCustomPlaylist.tracks.length > 0 && (
                     <button
                       type="button"
@@ -2500,23 +2684,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     <Copy className="w-3.5 h-3.5" />
                     <span>Copy Link</span>
                   </button>
-                  {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const url = buildPlaylistShareUrl(activeCustomPlaylist, username || undefined);
-                        await nativeShare(
-                          activeCustomPlaylist.name,
-                          `🎧 Check out "${activeCustomPlaylist.name}" by @${username || 'traveler'}`,
-                          url
-                        );
-                      }}
-                      className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white cursor-pointer"
-                      title="More Share Options"
-                    >
-                      <Share2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
                 </div>
                 {playlistToast && (
                   <p className="text-xs font-mono text-emerald-300">{playlistToast}</p>
@@ -2525,50 +2692,313 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             </div>
 
             {activeCustomPlaylist.tracks.length > 0 && (
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 {activeCustomPlaylist.tracks.map((t, idx) => (
-                  <button
-                    key={`${t.id}-${idx}`}
-                    type="button"
-                    onClick={() => onPlayQueue(activeCustomPlaylist.tracks, idx, activeCustomPlaylist.name)}
-                    className="w-full p-2.5 rounded-xl bg-white/5 hover:bg-white/10 flex items-center gap-3 text-left cursor-pointer"
-                  >
-                    <img src={t.coverUrl || '/pwa-512x512.png'} alt={t.title} className="w-10 h-10 rounded-lg object-cover" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold text-white truncate">{t.title}</p>
-                      <p className="text-[11px] text-slate-400 truncate">{t.artist}</p>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <div className="space-y-2.5 pt-2">
-              <h3 className="text-sm font-bold text-white">Recommended Songs</h3>
-              <div className="space-y-1.5">
-                {popularSongs.slice(0, 8).map((t) => (
                   <div
-                    key={`rec-${t.id}`}
-                    className="p-2 rounded-xl bg-white/5 hover:bg-white/10 flex items-center gap-3"
+                    key={`${t.id}-${idx}`}
+                    className="w-full p-2 rounded-lg hover:bg-white/10 flex items-center gap-3 group transition-colors"
                   >
-                    <img src={t.coverUrl || '/pwa-512x512.png'} alt={t.title} className="w-10 h-10 rounded-lg object-cover shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold text-white truncate">{t.title}</p>
-                      <p className="text-[11px] text-slate-400 truncate">{t.artist}</p>
-                    </div>
                     <button
                       type="button"
-                      onClick={() => handleAddTrackToPlaylist(activeCustomPlaylist.id, t)}
-                      className="p-2 rounded-full border border-white/25 text-white hover:bg-white hover:text-black transition-colors cursor-pointer shrink-0"
-                      title="Add to playlist"
+                      onClick={() => onPlayQueue(activeCustomPlaylist.tracks, idx, activeCustomPlaylist.name)}
+                      className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
                     >
-                      <Plus className="w-4 h-4" />
+                      <span className="w-5 text-xs font-mono text-[#b3b3b3] text-right shrink-0">
+                        {idx + 1}
+                      </span>
+                      <img src={t.coverUrl || '/pwa-512x512.png'} alt={t.title} className="w-10 h-10 rounded object-cover shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-white truncate">{t.title}</p>
+                        <p className="text-xs text-[#b3b3b3] truncate">{t.artist}</p>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${t.title}`}
+                      onClick={() => handleRemoveTrackFromPlaylist(activeCustomPlaylist.id, t.id)}
+                      className="p-1.5 rounded-full text-[#b3b3b3] hover:text-red-400 opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity"
+                      title="Remove from playlist"
+                    >
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 ))}
               </div>
+            )}
+
+            {/* Recommended Songs + Load more */}
+            <div className="space-y-2.5 pt-2 border-t border-white/10">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-bold text-white">Recommended Songs</h3>
+                  <p className="text-xs text-[#b3b3b3]">Based on what&apos;s popular right now</p>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                {[...popularSongs, ...extraRecSongs]
+                  .filter((t, i, arr) => arr.findIndex((x) => x.id === t.id) === i)
+                  .slice(0, addRecLimit)
+                  .map((t) => {
+                    const alreadyAdded = activeCustomPlaylist.tracks.some((x) => x.id === t.id);
+                    return (
+                      <div
+                        key={`rec-${t.id}`}
+                        className="p-2 rounded-lg hover:bg-white/10 flex items-center gap-3 transition-colors"
+                      >
+                        <img
+                          src={t.coverUrl || '/pwa-512x512.png'}
+                          alt={t.title}
+                          className="w-10 h-10 rounded object-cover shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-white truncate">{t.title}</p>
+                          <p className="text-xs text-[#b3b3b3] truncate">{t.artist}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleAddTrackToPlaylist(activeCustomPlaylist.id, t)}
+                          className={`px-3.5 py-1 rounded-full text-xs font-bold transition-colors cursor-pointer shrink-0 flex items-center gap-1 ${
+                            alreadyAdded
+                              ? 'bg-[#1ed760] text-black'
+                              : 'border border-white/30 text-white hover:border-white hover:scale-105'
+                          }`}
+                          title={alreadyAdded ? 'Added' : 'Add to playlist'}
+                        >
+                          {alreadyAdded ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                          <span>{alreadyAdded ? 'Added' : 'Add'}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+              </div>
+              <div className="pt-2 flex justify-center">
+                <button
+                  type="button"
+                  disabled={loadingMoreRecs}
+                  onClick={async () => {
+                    setAddRecLimit((prev) => prev + 8);
+                    if (popularSongs.length + extraRecSongs.length <= addRecLimit + 4) {
+                      setLoadingMoreRecs(true);
+                      try {
+                        const queries = ['bollywood hits', 'arijit singh', 'romantic hindi', 'party hindi'];
+                        const q = queries[Math.floor(Math.random() * queries.length)];
+                        const res = await searchMusicTracks(q, 12);
+                        if (res.tracks.length > 0) {
+                          setExtraRecSongs((prev) => [...prev, ...res.tracks]);
+                        }
+                      } catch {
+                        // Ignore
+                      } finally {
+                        setLoadingMoreRecs(false);
+                      }
+                    }
+                  }}
+                  className="px-5 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                >
+                  {loadingMoreRecs ? 'Loading...' : 'Load more'}
+                </button>
+              </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Pic-4 Style "Add to playlist" Side / Overlay Panel */}
+      {activeCustomPlaylist && showAddToPlaylist && (
+        <aside
+          className={`fixed z-40 bg-[#121212] border border-white/10 text-white flex flex-col overflow-hidden shadow-2xl inset-x-3 top-20 bottom-20 rounded-xl xl:inset-x-auto xl:right-2 xl:top-16 xl:w-[280px] xl:rounded-lg ${
+            activeTrack && activeTrack.id !== 'placeholder' ? 'xl:bottom-[72px]' : 'xl:bottom-2'
+          }`}
+        >
+          <div className="p-4 pb-3 flex items-center justify-between border-b border-white/10">
+            <h3 className="text-sm font-bold text-white">Add to playlist</h3>
+            <button
+              type="button"
+              aria-label="Close Add to playlist"
+              onClick={() => setShowAddToPlaylist(false)}
+              className="p-1 rounded-full text-[#b3b3b3] hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="p-3 space-y-2.5 border-b border-white/10">
+            <div className="relative">
+              <Search className="w-4 h-4 text-[#b3b3b3] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={addSearchQuery}
+                onChange={(e) => setAddSearchQuery(e.target.value)}
+                placeholder="Search songs to add..."
+                className="w-full h-9 rounded-full bg-[#242424] pl-9 pr-8 text-xs text-white placeholder:text-[#b3b3b3] focus:outline-none focus:ring-1 focus:ring-white/40"
+              />
+              {addSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setAddSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#b3b3b3] hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="px-3 py-1 rounded-full bg-white text-black text-xs font-bold">
+                Suggested songs
+              </span>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-2 space-y-1">
+            {isAddSearching ? (
+              <div className="py-8 text-center text-xs text-[#b3b3b3]">Searching...</div>
+            ) : (
+              (addSearchQuery.trim()
+                ? addSearchResults
+                : [...popularSongs, ...extraRecSongs].filter(
+                    (t, i, arr) => arr.findIndex((x) => x.id === t.id) === i
+                  )
+              )
+                .slice(0, addSearchQuery.trim() ? 12 : addRecLimit)
+                .map((t) => {
+                  const alreadyAdded = activeCustomPlaylist.tracks.some((x) => x.id === t.id);
+                  return (
+                    <div
+                      key={`addpanel-${t.id}`}
+                      className="p-2 rounded-md hover:bg-[#1f1f1f] flex items-center gap-2.5"
+                    >
+                      <img
+                        src={t.coverUrl || '/pwa-512x512.png'}
+                        alt={t.title}
+                        className="w-10 h-10 rounded object-cover shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-white truncate">{t.title}</p>
+                        <p className="text-[11px] text-[#b3b3b3] truncate">{t.artist}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleAddTrackToPlaylist(activeCustomPlaylist.id, t)}
+                        className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                          alreadyAdded
+                            ? 'bg-[#1ed760] text-black'
+                            : 'border border-white/30 text-[#b3b3b3] hover:text-white hover:border-white'
+                        }`}
+                        title={alreadyAdded ? 'Added' : 'Add to playlist'}
+                      >
+                        {alreadyAdded ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  );
+                })
+            )}
+
+            {!addSearchQuery.trim() && (
+              <div className="p-2 flex justify-center">
+                <button
+                  type="button"
+                  disabled={loadingMoreRecs}
+                  onClick={async () => {
+                    setAddRecLimit((prev) => prev + 8);
+                    setLoadingMoreRecs(true);
+                    try {
+                      const queries = ['hindi hits', 'lofi bollywood', 'arijit singh', 'new hindi songs'];
+                      const q = queries[Math.floor(Math.random() * queries.length)];
+                      const res = await searchMusicTracks(q, 10);
+                      if (res.tracks.length > 0) setExtraRecSongs((prev) => [...prev, ...res.tracks]);
+                    } catch {
+                      // Ignore
+                    } finally {
+                      setLoadingMoreRecs(false);
+                    }
+                  }}
+                  className="w-full py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                >
+                  {loadingMoreRecs ? 'Loading...' : 'Load more'}
+                </button>
+              </div>
+            )}
+          </div>
+        </aside>
+      )}
+
+      {/* Pic-3 Style "Edit details" Modal */}
+      {showEditPlaylistModal && activeCustomPlaylist && (
+        <div
+          onClick={() => setShowEditPlaylistModal(false)}
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSavePlaylistDetails}
+            className="w-full max-w-md rounded-xl bg-[#282828] border border-white/10 p-5 text-white shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold text-white">Edit details</h3>
+              <button
+                type="button"
+                aria-label="Close edit details"
+                onClick={() => setShowEditPlaylistModal(false)}
+                className="p-1 rounded-full text-[#b3b3b3] hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex gap-4">
+              <label className="relative w-32 h-32 rounded-md bg-[#3e3e3e] flex flex-col items-center justify-center shrink-0 overflow-hidden cursor-pointer group shadow-lg">
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handlePlaylistCoverUpload}
+                  className="hidden"
+                />
+                {editPlCover ? (
+                  <img src={editPlCover} alt="Playlist cover" className="w-full h-full object-cover" />
+                ) : (
+                  <>
+                    <Pencil className="w-7 h-7 text-white mb-1" />
+                    <span className="text-xs font-semibold text-white">Choose photo</span>
+                  </>
+                )}
+              </label>
+
+              <div className="flex-1 space-y-3 min-w-0">
+                <input
+                  type="text"
+                  value={editPlName}
+                  onChange={(e) => setEditPlName(e.target.value)}
+                  placeholder="Playlist name"
+                  className="w-full px-3 py-2 rounded bg-[#3e3e3e] border border-transparent focus:border-white/40 text-sm font-semibold text-white focus:outline-none"
+                />
+                <textarea
+                  value={editPlDesc}
+                  onChange={(e) => setEditPlDesc(e.target.value)}
+                  placeholder="Add an optional description"
+                  rows={3}
+                  className="w-full px-3 py-2 rounded bg-[#3e3e3e] border border-transparent focus:border-white/40 text-xs text-white placeholder:text-[#b3b3b3] focus:outline-none resize-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
+              <button
+                type="button"
+                onClick={() => setEditPlPrivate((p) => !p)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-white/25 hover:border-white text-xs font-bold text-white cursor-pointer"
+              >
+                {editPlPrivate ? <Globe className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                <span>{editPlPrivate ? 'Make public' : 'Make private'}</span>
+              </button>
+
+              <button
+                type="submit"
+                className="px-6 py-2 rounded-full bg-white hover:scale-105 text-black text-sm font-bold cursor-pointer transition-transform"
+              >
+                Save
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
