@@ -378,7 +378,21 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    runSearch(searchInput.trim(), true);
+    const q = searchInput.trim();
+    if (!q) return;
+    if (activeQuery === q && searchResults !== null) {
+      setSearchHistory((prev) => {
+        const next = [q, ...prev.filter((item) => item.toLowerCase() !== q.toLowerCase())].slice(0, 8);
+        try {
+          localStorage.setItem('travel_moods_search_history', JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      return;
+    }
+    runSearch(q, true);
   };
 
   const clearSearch = () => {
@@ -473,6 +487,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   );
 
   return (
+    <>
     <div
       ref={scrollContainerRef}
       className="fixed inset-x-0 top-14 sm:top-16 bottom-0 [@media(max-height:500px)]:top-12 z-20 bg-gradient-to-b from-slate-950 via-[#09090f] to-black overflow-y-auto"
@@ -523,8 +538,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           )}
         </div>
 
-        {/* Search Results Section (when active) */}
-        {activeQuery && (
+        {/* Search Results Section (when active on Home) */}
+        {activeQuery && bottomNav === 'home' && (
           <section className="space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-bold text-white">
@@ -1056,6 +1071,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           )}
         </section>
       </div>
+    </div>
 
       {/* Spotify-Style Dedicated Search Tab Overlay */}
       {bottomNav === 'search' && !activeCustomPlaylist && (
@@ -1558,6 +1574,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           <span>{showCreateSheet ? 'Close' : 'Create'}</span>
         </button>
       </nav>
-    </div>
+    </>
   );
 };

@@ -329,7 +329,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               <ChevronLeft className="w-6 h-6" />
             </button>
 
-            <div className="w-60 h-60 sm:w-72 sm:h-72 rounded-2xl overflow-hidden shadow-2xl border border-white/15 bg-black/30 select-none shrink-0">
+            <div className="w-52 h-52 sm:w-60 sm:h-60 rounded-2xl overflow-hidden shadow-2xl border border-white/15 bg-black/30 select-none shrink-0">
               <img
                 src={track.coverUrl || '/pwa-512x512.png'}
                 alt={track.title}
@@ -451,7 +451,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           <button
             type="button"
             onClick={onTogglePlay}
-            className="w-16 h-16 rounded-full bg-white text-black flex items-center justify-center shadow-xl hover:scale-105 transition-transform cursor-pointer"
+            className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-white text-black flex items-center justify-center shadow-xl hover:scale-105 transition-transform cursor-pointer"
             title={isPlaying ? 'Pause' : 'Play'}
           >
             {isBuffering ? (

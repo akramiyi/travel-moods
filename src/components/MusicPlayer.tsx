@@ -1481,18 +1481,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
         {/* 4. Bottom Dock: Status Banner + Badges + Music Player */}
         <div
-          onClick={(e) => e.stopPropagation()}
-          className="pointer-events-auto shrink-0 w-full max-w-3xl flex flex-col gap-1.5 sm:gap-2"
+          className="pointer-events-none shrink-0 w-full max-w-3xl flex flex-col gap-1.5 sm:gap-2"
         >
           {bgStatusBanner && (
-            <div className="self-center px-3 py-1 rounded-full bg-emerald-950/85 border border-emerald-400/40 text-emerald-200 text-[10px] sm:text-xs font-mono backdrop-blur-md shadow-md">
+            <div className="pointer-events-auto self-center px-3 py-1 rounded-full bg-emerald-950/85 border border-emerald-400/40 text-emerald-200 text-[10px] sm:text-xs font-mono backdrop-blur-md shadow-md">
               {bgStatusBanner}
             </div>
           )}
 
           {/* Top Pills: Brand, Online, Explore, Wake Lock, Fit/Fill, Zen (Hidden on dedicated Music tab) */}
           {!isMusicPage && (
-            <div className="flex justify-center items-center flex-wrap gap-1 sm:gap-1.5">
+            <div onClick={(e) => e.stopPropagation()} className="pointer-events-auto flex justify-center items-center flex-wrap gap-1 sm:gap-1.5">
             <div className="flex items-center gap-1 bg-cyan-950/75 backdrop-blur-md px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full border border-cyan-500/35 shadow-md text-[10px] sm:text-xs font-mono">
               <Sparkles className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-cyan-400 animate-pulse shrink-0" />
               <span className="font-bold text-cyan-200 tracking-wide">@akramiyi</span>
@@ -1594,7 +1593,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
           {/* Responsive Music Dock */}
           <div
-            className={`bg-gradient-to-r from-[#3f3129]/95 to-[#88352e]/95 backdrop-blur-xl border border-white/15 rounded-3xl sm:rounded-full [@media(max-height:500px)]:rounded-full p-2.5 sm:px-3.5 sm:py-2.5 [@media(max-height:500px)]:py-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.65)] text-white w-full flex-col sm:flex-row [@media(max-height:500px)]:flex-row sm:items-center [@media(max-height:500px)]:items-center gap-2 sm:gap-3 ${
+            onClick={(e) => e.stopPropagation()}
+            className={`pointer-events-auto bg-gradient-to-r from-[#3f3129]/95 to-[#88352e]/95 backdrop-blur-xl border border-white/15 rounded-3xl sm:rounded-full [@media(max-height:500px)]:rounded-full p-2.5 sm:px-3.5 sm:py-2.5 [@media(max-height:500px)]:py-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.65)] text-white w-full flex-col sm:flex-row [@media(max-height:500px)]:flex-row sm:items-center [@media(max-height:500px)]:items-center gap-2 sm:gap-3 ${
               isMusicPage ? 'mb-14' : ''
             } ${
               isMusicPage && currentTrack.id === 'placeholder' ? 'hidden' : 'flex'
@@ -1635,15 +1635,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               <div className="flex-1 flex flex-col justify-center min-w-0">
                 <button
                   type="button"
-                  aria-label="Open Now Playing"
+                  aria-label="Open Playlist Queue"
                   className="relative text-left w-full cursor-pointer"
                   onClick={(e) => {
                     e.stopPropagation();
                     setShowExplore(false);
-                    setShowTracklist(false);
-                    setShowNowPlaying(true);
+                    setShowNowPlaying(false);
+                    setShowTracklist((prev) => !prev);
                   }}
-                  title="Open Now Playing"
+                  title="Open Playlist Queue"
                 >
                   <MagicDust isPlaying={isPlaying} />
                   <div className="flex items-center gap-1.5 min-w-0">
