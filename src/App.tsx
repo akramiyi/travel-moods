@@ -66,6 +66,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [openNowPlayingNonce, setOpenNowPlayingNonce] = useState(0);
 
   const openAuthWithNotice = (msg?: string) => {
     setAuthNotice(msg || null);
@@ -254,8 +255,12 @@ export default function App() {
       {activeTab === 'music' && (
         <MusicPage
           currentTrackId={activeTrack?.id}
+          activeTrack={activeTrack}
           isPlaying={isPlaying}
           user={user}
+          onTabChange={setActiveTab}
+          onOpenAuth={() => openAuthWithNotice()}
+          onOpenNowPlaying={() => setOpenNowPlayingNonce((n) => n + 1)}
           onRequireAuth={openAuthWithNotice}
           onPlayQueue={(tracks, index, label) => {
             setExternalPlayRequest({ tracks, index, label, nonce: Date.now() });
@@ -307,6 +312,7 @@ export default function App() {
         isMusicPage={activeTab === 'music'}
         user={user}
         onRequireAuth={openAuthWithNotice}
+        openNowPlayingNonce={openNowPlayingNonce}
         externalPlayRequest={externalPlayRequest}
         onTrackChange={handleTrackChange}
         onActiveTrackChange={setActiveTrack}

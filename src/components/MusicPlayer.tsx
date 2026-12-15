@@ -26,6 +26,8 @@ import {
   Compass,
   Download,
   ListPlus,
+  Plus,
+  Check,
 } from 'lucide-react';
 import { retroAudio } from '../utils/audio';
 import {
@@ -130,6 +132,7 @@ interface MusicPlayerProps {
   onToggleZenMode?: () => void;
   user?: User | null;
   onRequireAuth?: (msg?: string) => void;
+  openNowPlayingNonce?: number;
 }
 
 const SLEEP_OPTIONS = [0, 15, 30, 45, 60];
@@ -148,6 +151,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   onToggleZenMode,
   user,
   onRequireAuth,
+  openNowPlayingNonce,
 }) => {
   const [currentPlaylist, setCurrentPlaylist] = useState<Track[]>(TRACK_LIST);
   const [currentPlaylistName, setCurrentPlaylistName] = useState<string>('default');
@@ -206,6 +210,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       });
     });
   }, [user]);
+
+  useEffect(() => {
+    if (openNowPlayingNonce && openNowPlayingNonce > 0) {
+      setShowNowPlaying(true);
+    }
+  }, [openNowPlayingNonce]);
 
   const toggleLikeTrack = useCallback(
     (track: Track) => {
@@ -1166,7 +1176,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       />
 
       {/* Unified Viewport-Bounded Bottom Flex Stack (ZERO overlap across all screen sizes!) */}
-      <div className="fixed inset-x-0 bottom-0 top-14 sm:top-16 [@media(max-height:500px)]:top-12 z-40 pointer-events-none flex flex-col justify-end items-center px-2 sm:px-6 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:pb-5 [@media(max-height:500px)]:pb-1.5 gap-1.5 sm:gap-2">
+      <div className={`fixed inset-x-0 bottom-0 top-14 sm:top-16 [@media(max-height:500px)]:top-12 z-40 pointer-events-none flex flex-col justify-end items-center px-2 sm:px-6 gap-1.5 sm:gap-2 ${isMusicPage ? 'pb-[124px] lg:pb-[84px]' : 'pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:pb-5 [@media(max-height:500px)]:pb-1.5'}`}>
         {/* 0. Explore View */}
         <ExploreSection
           isOpen={showExplore}
@@ -1595,13 +1605,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             </div>
           )}
 
-          {/* Responsive Music Dock */}
+          {/* Responsive Music Dock (Moods tab capsule) */}
           <div
             onClick={(e) => e.stopPropagation()}
             className={`pointer-events-auto bg-gradient-to-r from-[#3f3129]/95 to-[#88352e]/95 backdrop-blur-xl border border-white/15 rounded-3xl sm:rounded-full [@media(max-height:500px)]:rounded-full p-2.5 sm:px-3.5 sm:py-2.5 [@media(max-height:500px)]:py-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.65)] text-white w-full flex-col sm:flex-row [@media(max-height:500px)]:flex-row sm:items-center [@media(max-height:500px)]:items-center gap-2 sm:gap-3 ${
-              isMusicPage ? 'mb-14' : ''
-            } ${
-              isMusicPage && currentTrack.id === 'placeholder' ? 'hidden' : 'flex'
+              isMusicPage ? 'hidden' : 'flex'
             }`}
           >
             {/* Top Row (Mobile) / Left+Center (Desktop) */}
@@ -1868,6 +1876,264 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Spotify-Style Desktop Bottom Player Bar (72px, #000000) */}
+      {isMusicPage && currentTrack.id !== 'placeholder' && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="hidden lg:flex fixed bottom-0 inset-x-0 z-40 h-[72px] bg-black px-4 items-center justify-between gap-4 border-t border-white/5 text-white"
+        >
+          {/* Left 30%: Square Cover + Title/Artist + Like */}
+          <div className="w-[30%] min-w-0 flex items-center gap-3">
+            <button
+              type="button"
+              aria-label="Open Now Playing"
+              onClick={() => setShowNowPlaying(true)}
+              className="w-14 h-14 rounded overflow-hidden shrink-0 bg-[#1f1f1f] cursor-pointer hover:opacity-90 transition-opacity"
+            >
+              <img
+                src={currentTrack.coverUrl}
+                alt={currentTrack.title}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowNowPlaying(true)}
+              className="min-w-0 text-left cursor-pointer group"
+            >
+              <p className="text-sm font-semibold text-white truncate group-hover:underline">
+                {currentTrack.title}
+              </p>
+              <p className="text-xs text-[#b3b3b3] truncate">{currentTrack.artist}</p>
+            </button>
+            <button
+              type="button"
+              aria-label={likedSongs.some((t) => t.id === currentTrack.id) ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+              onClick={() => toggleLikeTrack(currentTrack)}
+              className={`p-1.5 rounded-full shrink-0 transition-colors cursor-pointer ${
+                likedSongs.some((t) => t.id === currentTrack.id)
+                  ? 'bg-[#1ed760] text-black'
+                  : 'border border-white/30 text-[#b3b3b3] hover:text-white hover:border-white'
+              }`}
+              title={likedSongs.some((t) => t.id === currentTrack.id) ? 'Liked' : 'Save to Liked Songs'}
+            >
+              {likedSongs.some((t) => t.id === currentTrack.id) ? (
+                <Check className="w-3.5 h-3.5 stroke-[3]" />
+              ) : (
+                <Plus className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+
+          {/* Center 40%: Controls + 4px Seekbar */}
+          <div className="w-[40%] max-w-[600px] flex flex-col items-center gap-1.5">
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                aria-label={isShuffle ? 'Shuffle: On' : 'Shuffle: Off'}
+                onClick={() => setIsShuffle(!isShuffle)}
+                className={`p-1.5 rounded-full cursor-pointer transition-colors ${
+                  isShuffle ? 'text-[#1ed760]' : 'text-[#b3b3b3] hover:text-white'
+                }`}
+                title="Shuffle"
+              >
+                <Shuffle className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Previous song"
+                onClick={handlePrev}
+                className="p-1.5 text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
+                title="Previous"
+              >
+                <SkipBack className="w-4 h-4 fill-current" />
+              </button>
+              <button
+                type="button"
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+                onClick={handlePlayPause}
+                className="w-8 h-8 rounded-full bg-white text-black flex items-center justify-center hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+                title={isPlaying ? 'Pause' : 'Play'}
+              >
+                {isBuffering && isPlaying ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : isPlaying ? (
+                  <Pause className="w-4 h-4 fill-current" />
+                ) : (
+                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                aria-label="Next song"
+                onClick={handleNext}
+                className="p-1.5 text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
+                title="Next"
+              >
+                <SkipForward className="w-4 h-4 fill-current" />
+              </button>
+              <button
+                type="button"
+                aria-label={`Repeat: ${repeatMode}`}
+                onClick={handleCycleRepeat}
+                className={`p-1.5 rounded-full cursor-pointer transition-colors ${
+                  repeatMode !== 'off' ? 'text-[#1ed760]' : 'text-[#b3b3b3] hover:text-white'
+                }`}
+                title={`Repeat: ${repeatMode}`}
+              >
+                {repeatMode === 'one' ? <Repeat1 className="w-4 h-4" /> : <Repeat className="w-4 h-4" />}
+              </button>
+            </div>
+            <div className="w-full flex items-center gap-2">
+              <span className="text-[11px] font-mono text-[#b3b3b3] tabular-nums w-9 text-right">
+                {formatTime(currentTime)}
+              </span>
+              <div className="relative flex-1 flex items-center h-3 group cursor-pointer">
+                <input
+                  type="range"
+                  aria-label="Seek track progress"
+                  min={0}
+                  max={100}
+                  step={0.1}
+                  value={progress}
+                  onChange={(e) => handleSeek(parseFloat(e.target.value))}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                />
+                <div className="w-full h-1 bg-[#4d4d4d] rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-white group-hover:bg-[#1ed760] rounded-full transition-colors"
+                    style={{ width: `${progress}%` }}
+                  />
+                </div>
+              </div>
+              <span className="text-[11px] font-mono text-[#b3b3b3] tabular-nums w-9">
+                {displayedDuration}
+              </span>
+            </div>
+          </div>
+
+          {/* Right 30%: Queue, Sleep Timer, Download, Fullscreen */}
+          <div className="w-[30%] flex items-center justify-end gap-2">
+            <button
+              type="button"
+              aria-label="Toggle queue"
+              onClick={() => setShowTracklist((prev) => !prev)}
+              className={`p-2 rounded-full cursor-pointer transition-colors ${
+                showTracklist ? 'text-[#1ed760]' : 'text-[#b3b3b3] hover:text-white'
+              }`}
+              title="Queue"
+            >
+              <ListMusic className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Sleep timer"
+              onClick={() => setShowSleepMenu((prev) => !prev)}
+              className={`p-2 rounded-full cursor-pointer transition-colors ${
+                sleepTimer ? 'text-[#1ed760]' : 'text-[#b3b3b3] hover:text-white'
+              }`}
+              title={sleepTimerDisplay ? `Sleep Timer: ${sleepTimerDisplay}` : 'Sleep Timer'}
+            >
+              <Timer className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Download track"
+              disabled={!currentTrack?.audioUrl}
+              onClick={() => {
+                if (!currentTrack?.audioUrl) return;
+                const a = document.createElement('a');
+                a.href = currentTrack.audioUrl;
+                a.download = `${currentTrack.title || 'track'}.mp4`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+              }}
+              className="p-2 rounded-full text-[#b3b3b3] hover:text-white disabled:opacity-40 cursor-pointer transition-colors"
+              title="Download"
+            >
+              <Download className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Open full-screen player"
+              onClick={() => setShowNowPlaying(true)}
+              className="p-2 rounded-full text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
+              title="Full-Screen Now Playing"
+            >
+              <Maximize2 className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Spotify-Style Mobile Mini-Player Bar (56px, above bottom nav) */}
+      {isMusicPage && currentTrack.id !== 'placeholder' && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="lg:hidden fixed inset-x-2 bottom-[60px] z-40 h-14 rounded-lg bg-[#3f1616]/95 backdrop-blur-xl border border-white/10 px-2.5 flex items-center gap-2.5 shadow-xl overflow-hidden text-white"
+        >
+          <button
+            type="button"
+            onClick={() => setShowNowPlaying(true)}
+            className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
+          >
+            <img
+              src={currentTrack.coverUrl}
+              alt={currentTrack.title}
+              referrerPolicy="no-referrer"
+              className="w-10 h-10 rounded object-cover shrink-0 bg-[#1f1f1f]"
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-[13px] font-bold text-white truncate leading-tight">
+                {currentTrack.title}
+              </p>
+              <p className="text-[11px] text-[#b3b3b3] truncate leading-tight">
+                {currentTrack.artist}
+              </p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            aria-label={likedSongs.some((t) => t.id === currentTrack.id) ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+            onClick={() => toggleLikeTrack(currentTrack)}
+            className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer ${
+              likedSongs.some((t) => t.id === currentTrack.id)
+                ? 'bg-[#1ed760] text-black'
+                : 'border border-white/40 text-white'
+            }`}
+          >
+            {likedSongs.some((t) => t.id === currentTrack.id) ? (
+              <Check className="w-3.5 h-3.5 stroke-[3]" />
+            ) : (
+              <Plus className="w-3.5 h-3.5" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            aria-label={isPlaying ? 'Pause' : 'Play'}
+            onClick={handlePlayPause}
+            className="w-8 h-8 flex items-center justify-center text-white shrink-0 cursor-pointer"
+          >
+            {isBuffering && isPlaying ? (
+              <Loader2 className="w-5 h-5 animate-spin" />
+            ) : isPlaying ? (
+              <Pause className="w-5 h-5 fill-current" />
+            ) : (
+              <Play className="w-5 h-5 fill-current" />
+            )}
+          </button>
+
+          {/* Thin 2px bottom progress bar */}
+          <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-white/20 pointer-events-none">
+            <div className="h-full bg-white transition-all duration-150" style={{ width: `${progress}%` }} />
+          </div>
+        </div>
+      )}
 
       {/* Synced Lyrics Modal */}
       <LyricsModal
