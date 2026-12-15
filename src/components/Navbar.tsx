@@ -90,36 +90,40 @@ export const Navbar: React.FC<NavbarProps> = ({
         </button>
       </nav>
 
-      {/* Top Right: Spotify & YT Music High-Contrast Links */}
-      <div className="flex items-center gap-1 sm:gap-2 text-xs font-medium shrink-0">
-        <a
-          href="https://open.spotify.com/playlist/2AVjI8Z57bqMJVtU3V9X1Q"
-          target="_blank"
-          rel="noopener noreferrer"
-          tabIndex={isHidden ? -1 : 0}
-          className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-full bg-black/60 hover:bg-emerald-950/90 text-white border border-emerald-400/40 backdrop-blur-md transition-all hover:scale-105 shadow-md"
-          title="Open Spotify Playlist"
-        >
-          <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-          <span className="hidden min-[420px]:inline font-semibold text-[11px] sm:text-xs">Spotify</span>
-          <span className="min-[420px]:hidden font-semibold text-[10px]">SP</span>
-          <ExternalLink className="hidden sm:inline w-3 h-3 text-emerald-300" />
-        </a>
+      {/* Top Right: Spotify & YT Music High-Contrast Links (Moods Tab Only) */}
+      {activeTab === 'moods' ? (
+        <div className="flex items-center gap-1 sm:gap-2 text-xs font-medium shrink-0">
+          <a
+            href="https://open.spotify.com/playlist/2AVjI8Z57bqMJVtU3V9X1Q"
+            target="_blank"
+            rel="noopener noreferrer"
+            tabIndex={isHidden ? -1 : 0}
+            className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-full bg-black/60 hover:bg-emerald-950/90 text-white border border-emerald-400/40 backdrop-blur-md transition-all hover:scale-105 shadow-md"
+            title="Open Spotify Playlist"
+          >
+            <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+            <span className="hidden min-[420px]:inline font-semibold text-[11px] sm:text-xs">Spotify</span>
+            <span className="min-[420px]:hidden font-semibold text-[10px]">SP</span>
+            <ExternalLink className="hidden sm:inline w-3 h-3 text-emerald-300" />
+          </a>
 
-        <a
-          href="https://music.youtube.com/playlist?list=PLeatb7hupNV_AWUl_7ttbsKeCQh8tF5N4"
-          target="_blank"
-          rel="noopener noreferrer"
-          tabIndex={isHidden ? -1 : 0}
-          className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-full bg-black/60 hover:bg-red-950/90 text-white border border-red-400/40 backdrop-blur-md transition-all hover:scale-105 shadow-md"
-          title="Open YouTube Music Playlist"
-        >
-          <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" />
-          <span className="hidden min-[420px]:inline font-semibold text-[11px] sm:text-xs">YT Music</span>
-          <span className="min-[420px]:hidden font-semibold text-[10px]">YT</span>
-          <ExternalLink className="hidden sm:inline w-3 h-3 text-red-300" />
-        </a>
-      </div>
+          <a
+            href="https://music.youtube.com/playlist?list=PLeatb7hupNV_AWUl_7ttbsKeCQh8tF5N4"
+            target="_blank"
+            rel="noopener noreferrer"
+            tabIndex={isHidden ? -1 : 0}
+            className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-full bg-black/60 hover:bg-red-950/90 text-white border border-red-400/40 backdrop-blur-md transition-all hover:scale-105 shadow-md"
+            title="Open YouTube Music Playlist"
+          >
+            <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" />
+            <span className="hidden min-[420px]:inline font-semibold text-[11px] sm:text-xs">YT Music</span>
+            <span className="min-[420px]:hidden font-semibold text-[10px]">YT</span>
+            <ExternalLink className="hidden sm:inline w-3 h-3 text-red-300" />
+          </a>
+        </div>
+      ) : (
+        <div className="w-14 sm:w-28 shrink-0" aria-hidden="true" />
+      )}
     </header>
   );
 };
