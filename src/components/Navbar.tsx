@@ -48,16 +48,18 @@ export const Navbar: React.FC<NavbarProps> = ({
         isHidden ? 'opacity-0 pointer-events-none invisible' : 'opacity-100 pointer-events-auto visible'
       }`}
     >
-      {/* Top Left: Live Clock */}
-      <div className="flex items-center gap-1.5 sm:gap-2 bg-black/55 backdrop-blur-md px-2.5 sm:px-3 py-1.5 rounded-full border border-white/15 shadow-md shrink-0">
-        <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-cyan-400 animate-pulse shrink-0" />
-        <span className="sm:hidden font-mono text-[10px] font-semibold text-white tracking-tight whitespace-nowrap">
-          {timeShort || '12:00 pm'}
-        </span>
-        <span className="hidden sm:inline font-mono text-xs sm:text-sm font-semibold text-white tracking-wider whitespace-nowrap">
-          {timeFull || '12:00:00 pm'}
-        </span>
-      </div>
+      {/* Top Left: Live Clock (Moods Tab Only) */}
+      {activeTab === 'moods' && (
+        <div className="flex items-center gap-1.5 sm:gap-2 bg-black/55 backdrop-blur-md px-2.5 sm:px-3 py-1.5 rounded-full border border-white/15 shadow-md shrink-0">
+          <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-cyan-400 animate-pulse shrink-0" />
+          <span className="sm:hidden font-mono text-[10px] font-semibold text-white tracking-tight whitespace-nowrap">
+            {timeShort || '12:00 pm'}
+          </span>
+          <span className="hidden sm:inline font-mono text-xs sm:text-sm font-semibold text-white tracking-wider whitespace-nowrap">
+            {timeFull || '12:00:00 pm'}
+          </span>
+        </div>
+      )}
 
       {/* Top Center: Moods | Music Section Switcher */}
       <nav
@@ -135,7 +137,9 @@ export const Navbar: React.FC<NavbarProps> = ({
               type="button"
               onClick={onOpenAuth}
               tabIndex={isHidden ? -1 : 0}
-              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-black/60 hover:bg-white/15 text-white border border-white/15 backdrop-blur-md transition-all cursor-pointer shadow-md text-[11px] sm:text-xs font-semibold"
+              className={`flex items-center gap-2 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] text-white transition-all cursor-pointer shadow-md text-xs font-bold ${
+                user ? 'p-1 pr-3' : 'px-3 py-1.5'
+              }`}
               title={user ? user.email || 'Account' : 'Sign In'}
             >
               {user?.user_metadata?.avatar_url ? (
@@ -143,16 +147,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                   src={user.user_metadata.avatar_url}
                   alt="Profile"
                   referrerPolicy="no-referrer"
-                  className="w-6 h-6 rounded-full object-cover ring-1 ring-white/30"
+                  className="w-7 h-7 rounded-full object-cover shrink-0"
                 />
               ) : user ? (
-                <span className="w-6 h-6 rounded-full bg-emerald-500 text-black font-black text-xs flex items-center justify-center">
+                <span className="w-7 h-7 rounded-full bg-[#1ed760] text-black font-black text-xs flex items-center justify-center shrink-0">
                   {(user.email || 'U')[0].toUpperCase()}
                 </span>
               ) : (
-                <UserIcon className="w-4 h-4 text-emerald-400 shrink-0" />
+                <UserIcon className="w-4 h-4 text-[#1ed760] shrink-0" />
               )}
-              <span className="hidden min-[400px]:inline truncate max-w-[90px]">
+              <span className="truncate max-w-[96px]">
                 {user ? user.user_metadata?.full_name?.split(' ')[0] || 'Account' : 'Sign In'}
               </span>
             </button>
