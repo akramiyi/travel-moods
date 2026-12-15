@@ -1548,7 +1548,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           )}
 
           {/* Responsive Music Dock */}
-          <div className="bg-gradient-to-r from-[#3f3129]/95 to-[#88352e]/95 backdrop-blur-xl border border-white/15 rounded-3xl sm:rounded-full [@media(max-height:500px)]:rounded-full p-2.5 sm:px-3.5 sm:py-2.5 [@media(max-height:500px)]:py-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.65)] text-white w-full flex flex-col sm:flex-row [@media(max-height:500px)]:flex-row sm:items-center [@media(max-height:500px)]:items-center gap-2 sm:gap-3">
+          <div
+            className={`bg-gradient-to-r from-[#3f3129]/95 to-[#88352e]/95 backdrop-blur-xl border border-white/15 rounded-3xl sm:rounded-full [@media(max-height:500px)]:rounded-full p-2.5 sm:px-3.5 sm:py-2.5 [@media(max-height:500px)]:py-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.65)] text-white w-full flex-col sm:flex-row [@media(max-height:500px)]:flex-row sm:items-center [@media(max-height:500px)]:items-center gap-2 sm:gap-3 ${
+              isMusicPage && currentTrack.id === 'placeholder' ? 'hidden' : 'flex'
+            }`}
+          >
             {/* Top Row (Mobile) / Left+Center (Desktop) */}
             <div className="flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
               {/* Interactive Vinyl Disc Button */}
