@@ -165,6 +165,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [libraryFilter, setLibraryFilter] = useState<'all' | 'playlists' | 'liked'>('all');
+  const [showLikedView, setShowLikedView] = useState(false);
+  const [expandedShelf, setExpandedShelf] = useState<'popular' | 'albums' | 'artists' | 'recent' | null>(null);
   const [rightLyricsLines, setRightLyricsLines] = useState<string[]>([]);
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -577,6 +579,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               clearSearch();
               setBottomNav('home');
               setActivePlaylistId(null);
+              setShowLikedView(false);
+              setExpandedShelf(null);
               setSelectedArtist(null);
               setSelectedCollection(null);
               scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
@@ -744,11 +748,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      if (likedSongs.length > 0) onPlayQueue(likedSongs, 0, 'Liked Songs');
+                      clearSearch();
+                      setSelectedArtist(null);
+                      setSelectedCollection(null);
+                      setActivePlaylistId(null);
+                      setExpandedShelf(null);
+                      setShowLikedView(true);
                     }}
-                    className={`w-full h-16 px-2 rounded-md hover:bg-[#1f1f1f] flex items-center gap-3 text-left cursor-pointer transition-colors ${
+                    className={`w-full h-16 px-2 rounded-md flex items-center gap-3 text-left cursor-pointer transition-colors ${
                       sidebarCollapsed ? 'justify-center' : ''
-                    }`}
+                    } ${showLikedView ? 'bg-[#242424]' : 'hover:bg-[#1f1f1f]'}`}
                     title="Liked Songs"
                   >
                     <div className="w-12 h-12 rounded bg-gradient-to-br from-[#450af5] to-[#c4efd9] flex items-center justify-center shrink-0">
@@ -780,6 +789,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         type="button"
                         onClick={() => {
                           clearSearch();
+                          setShowLikedView(false);
+                          setExpandedShelf(null);
                           setSelectedArtist(null);
                           setSelectedCollection(null);
                           setActivePlaylistId(pl.id);
@@ -988,11 +999,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Popular Songs</h2>
-            {popularLimit < popularSongs.length && (
+            {popularSongs.length > 0 && (
               <button
                 type="button"
-                onClick={() => setPopularLimit((prev) => prev + 8)}
-                className="text-xs font-bold text-[#b3b3b3] hover:text-white cursor-pointer"
+                onClick={() => setExpandedShelf('popular')}
+                className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
               >
                 Show all
               </button>
@@ -1051,6 +1062,15 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
               Albums &amp; Collections
             </h2>
+            {(topAlbums.length > 0 || albumGrid.length > 0) && (
+              <button
+                type="button"
+                onClick={() => setExpandedShelf('albums')}
+                className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
+              >
+                Show all
+              </button>
+            )}
           </div>
 
           {isLoading ? (
@@ -1116,7 +1136,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         {/* 5. Top Artists Horizontal Circular Shelf */}
         {topArtists.length > 0 && (
           <section className="space-y-3">
-            <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Top Artists</h2>
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Top Artists</h2>
+              <button
+                type="button"
+                onClick={() => setExpandedShelf('artists')}
+                className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
+              >
+                Show all
+              </button>
+            </div>
             <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
               {topArtists.map((art) => (
                 <button
@@ -1341,11 +1370,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         <section className="space-y-3 pb-4">
           <div className="flex items-center justify-between">
             <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Recent Songs</h2>
-            {recentLimit < recentSongs.length && (
+            {recentSongs.length > 0 && (
               <button
                 type="button"
-                onClick={() => setRecentLimit((prev) => prev + 8)}
-                className="text-xs font-bold text-[#b3b3b3] hover:text-white cursor-pointer"
+                onClick={() => setExpandedShelf('recent')}
+                className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
               >
                 Show all
               </button>
@@ -1677,15 +1706,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             {likedSongs.length > 0 && (
               <button
                 type="button"
-                onClick={() => onPlayQueue(likedSongs, 0, 'Liked Songs')}
+                onClick={() => {
+                  setShowLikedView(true);
+                  setBottomNav('home');
+                }}
                 className="w-full p-3.5 rounded-2xl bg-gradient-to-r from-indigo-900/70 to-emerald-900/60 border border-white/15 flex items-center justify-between text-left cursor-pointer"
               >
                 <div>
                   <p className="text-sm font-bold text-white">Liked Songs</p>
                   <p className="text-xs text-white/70">{likedSongs.length} songs</p>
                 </div>
-                <span className="w-9 h-9 rounded-full bg-emerald-500 text-black flex items-center justify-center">
-                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                <span className="w-9 h-9 rounded-full bg-[#1ed760] text-black flex items-center justify-center">
+                  <Heart className="w-4 h-4 fill-current" />
                 </span>
               </button>
             )}
@@ -1728,6 +1760,268 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               )}
             </div>
               </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Spotify-Style Liked Songs Inline Center View */}
+      {showLikedView && !activeCustomPlaylist && (
+        <div
+          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 ${
+            sidebarCollapsed ? 'lg:left-[88px]' : 'lg:left-[296px]'
+          } lg:top-16 lg:rounded-lg ${
+            activeTrack && activeTrack.id !== 'placeholder'
+              ? 'xl:right-[296px] lg:bottom-[72px]'
+              : 'lg:right-2 lg:bottom-2'
+          } bg-gradient-to-b from-[#3b208c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+        >
+          <div className="max-w-4xl mx-auto space-y-6">
+            <button
+              type="button"
+              onClick={() => setShowLikedView(false)}
+              className="p-2 rounded-full bg-black/40 hover:bg-black/60 text-white cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+
+            <div className="flex items-end gap-5">
+              <div className="w-28 h-28 sm:w-40 sm:h-40 rounded-lg bg-gradient-to-br from-[#450af5] to-[#c4efd9] flex items-center justify-center shrink-0 shadow-2xl">
+                <Heart className="w-12 h-12 sm:w-16 sm:h-16 text-white fill-current" />
+              </div>
+              <div className="min-w-0 flex-1 space-y-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-white/80">
+                  Playlist
+                </span>
+                <h2 className="text-3xl sm:text-5xl font-black text-white tracking-tight">
+                  Liked Songs
+                </h2>
+                <p className="text-xs sm:text-sm text-[#b3b3b3]">
+                  {user?.user_metadata?.full_name || 'Your Library'} • {likedSongs.length}{' '}
+                  {likedSongs.length === 1 ? 'song' : 'songs'}
+                </p>
+              </div>
+            </div>
+
+            {likedSongs.length > 0 && (
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => onPlayQueue(likedSongs, 0, 'Liked Songs')}
+                  className="w-12 h-12 rounded-full bg-[#1ed760] hover:scale-105 text-black flex items-center justify-center shadow-xl cursor-pointer transition-transform"
+                  title="Play Liked Songs"
+                >
+                  <Play className="w-5 h-5 fill-current ml-0.5" />
+                </button>
+              </div>
+            )}
+
+            {likedSongs.length === 0 ? (
+              <div className="p-8 rounded-xl bg-white/5 border border-white/10 text-center space-y-2">
+                <p className="text-sm font-bold text-white">Songs you like will appear here</p>
+                <p className="text-xs text-[#b3b3b3]">
+                  Save songs by tapping the + icon while listening.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-1">
+                {likedSongs.map((t, idx) => {
+                  const isActive = currentTrackId === t.id;
+                  return (
+                    <button
+                      key={`liked-${t.id}-${idx}`}
+                      type="button"
+                      onClick={() => onPlayQueue(likedSongs, idx, 'Liked Songs')}
+                      className={`w-full flex items-center gap-3 p-2.5 rounded-md hover:bg-white/10 text-left cursor-pointer transition-colors ${
+                        isActive ? 'bg-white/10' : ''
+                      }`}
+                    >
+                      <span className="w-6 text-xs font-mono text-[#b3b3b3] text-right shrink-0">
+                        {idx + 1}
+                      </span>
+                      <img
+                        src={t.coverUrl || '/pwa-512x512.png'}
+                        alt={t.title}
+                        className="w-11 h-11 rounded object-cover shrink-0 bg-[#282828]"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className={`text-sm font-semibold truncate ${isActive ? 'text-[#1ed760]' : 'text-white'}`}>
+                          {t.title}
+                        </p>
+                        <p className="text-xs text-[#b3b3b3] truncate">{t.artist}</p>
+                      </div>
+                      <span className="text-xs font-mono text-[#b3b3b3] shrink-0">
+                        {t.duration || ''}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Spotify-Style "Show all" Expanded Grid View */}
+      {expandedShelf && !activeCustomPlaylist && !showLikedView && (
+        <div
+          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 ${
+            sidebarCollapsed ? 'lg:left-[88px]' : 'lg:left-[296px]'
+          } lg:top-16 lg:rounded-lg ${
+            activeTrack && activeTrack.id !== 'placeholder'
+              ? 'xl:right-[296px] lg:bottom-[72px]'
+              : 'lg:right-2 lg:bottom-2'
+          } bg-gradient-to-b from-[#1a2a2c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 py-5 pb-32 lg:pb-10`}
+        >
+          <div className="max-w-5xl mx-auto space-y-5">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setExpandedShelf(null)}
+                className="p-2 rounded-full bg-black/40 hover:bg-black/60 text-white cursor-pointer"
+                aria-label="Back"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+              <h2 className="text-xl sm:text-2xl font-black text-white">
+                {expandedShelf === 'popular'
+                  ? 'Popular Songs'
+                  : expandedShelf === 'albums'
+                  ? 'Albums & Collections'
+                  : expandedShelf === 'artists'
+                  ? 'Top Artists'
+                  : 'Recent Songs'}
+              </h2>
+            </div>
+
+            {expandedShelf === 'popular' && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
+                {popularSongs.map((t, idx) => {
+                  const isActive = currentTrackId === t.id;
+                  return (
+                    <button
+                      key={`exp-pop-${t.id}-${idx}`}
+                      type="button"
+                      onClick={() =>
+                        onPlayQueue(popularSongs, idx, apiTracks.length > 0 ? 'bgradio' : 'default')
+                      }
+                      className="p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                    >
+                      <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
+                        <img src={t.coverUrl} alt={t.title} loading="lazy" className="w-full h-full object-cover" />
+                        <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 group-hover:opacity-100 transition-opacity">
+                          <Play className="w-4 h-4 fill-current ml-0.5" />
+                        </span>
+                      </div>
+                      <h3 className={`font-semibold text-sm truncate ${isActive ? 'text-[#1ed760]' : 'text-white'}`}>
+                        {t.title}
+                      </h3>
+                      <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {expandedShelf === 'albums' && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
+                {topAlbums.length > 0
+                  ? topAlbums.map((alb) => (
+                      <button
+                        key={`exp-alb-${alb.id}`}
+                        type="button"
+                        onClick={() => {
+                          setExpandedShelf(null);
+                          openAlbumDetails(alb.id);
+                        }}
+                        className="p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                      >
+                        <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
+                          <img
+                            src={alb.coverUrl || '/pwa-512x512.png'}
+                            alt={alb.name}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 group-hover:opacity-100 transition-opacity">
+                            <Play className="w-4 h-4 fill-current ml-0.5" />
+                          </span>
+                        </div>
+                        <h3 className="font-semibold text-sm text-white truncate">{alb.name}</h3>
+                        <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{alb.artist}</p>
+                      </button>
+                    ))
+                  : albumGrid.map((alb) => (
+                      <button
+                        key={`exp-ag-${alb.name}`}
+                        type="button"
+                        onClick={() => onPlayQueue(alb.tracks, 0, alb.name)}
+                        className="p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                      >
+                        <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
+                          <img src={alb.coverUrl} alt={alb.name} loading="lazy" className="w-full h-full object-cover" />
+                        </div>
+                        <h3 className="font-semibold text-sm text-white truncate">{alb.name}</h3>
+                        <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                          {alb.tracks.length} {alb.tracks.length === 1 ? 'track' : 'tracks'}
+                        </p>
+                      </button>
+                    ))}
+              </div>
+            )}
+
+            {expandedShelf === 'artists' && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
+                {topArtists.map((art) => (
+                  <button
+                    key={`exp-art-${art.id}`}
+                    type="button"
+                    onClick={() => {
+                      setExpandedShelf(null);
+                      openArtistProfile(art.id);
+                    }}
+                    className="p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                  >
+                    <div className="relative w-full aspect-square rounded-full overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
+                      <img
+                        src={
+                          art.coverUrl ||
+                          `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`
+                        }
+                        alt={art.name}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <p className="text-sm font-semibold text-white truncate">{art.name}</p>
+                    <p className="text-xs text-[#b3b3b3] truncate mt-0.5">Artist</p>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {expandedShelf === 'recent' && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
+                {recentSongs.map((t, idx) => {
+                  const isActive = currentTrackId === t.id;
+                  return (
+                    <button
+                      key={`exp-rec-${t.id}-${idx}`}
+                      type="button"
+                      onClick={() => onPlayQueue(recentSongs, idx, t.audioUrl ? 'bgradio' : 'xali')}
+                      className="p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                    >
+                      <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
+                        <img src={t.coverUrl} alt={t.title} loading="lazy" className="w-full h-full object-cover" />
+                      </div>
+                      <h3 className={`font-semibold text-sm truncate ${isActive ? 'text-[#1ed760]' : 'text-white'}`}>
+                        {t.title}
+                      </h3>
+                      <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
         </div>
