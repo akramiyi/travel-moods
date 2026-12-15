@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
   Play,
   Pause,
   SkipBack,
@@ -173,6 +176,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const [plainLyrics, setPlainLyrics] = useState<string | null>(null);
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [showFullLyrics, setShowFullLyrics] = useState(false);
+  const [showLyrics, setShowLyrics] = useState(false);
   const [showSleepOptions, setShowSleepOptions] = useState(false);
   const [showEqOptions, setShowEqOptions] = useState(false);
   const [shareToast, setShareToast] = useState<string | null>(null);
@@ -186,11 +190,11 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   }, [isOpen, track.coverUrl, track.title]);
 
   useEffect(() => {
-    if (!track.title || track.id === 'placeholder') return;
-    let active = true;
-    setLyricsLoading(true);
     setSyncedLines([]);
     setPlainLyrics(null);
+    if (!showLyrics || !track.title || track.id === 'placeholder') return;
+    let active = true;
+    setLyricsLoading(true);
 
     fetch(
       `/api/music/lyrics?title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(
@@ -211,7 +215,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     return () => {
       active = false;
     };
-  }, [track.id, track.title, track.artist]);
+  }, [showLyrics, track.id, track.title, track.artist]);
 
   const activeLineIdx = syncedLines.reduce((acc, line, idx) => {
     return line.time <= currentTime ? idx : acc;
@@ -314,16 +318,52 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             else if (deltaX > 50) onPrev();
           }}
         >
-          <div className="w-64 h-64 sm:w-80 sm:h-80 rounded-2xl overflow-hidden shadow-2xl border border-white/15 bg-black/30 select-none">
-            <img
-              src={track.coverUrl || '/pwa-512x512.png'}
-              alt={track.title}
-              className="w-full h-full object-cover"
-            />
+          <div className="relative flex items-center justify-center w-full max-w-sm">
+            <button
+              type="button"
+              onClick={onPrev}
+              aria-label="Previous song"
+              className="p-2 rounded-full bg-black/35 hover:bg-black/60 text-white/80 hover:text-white transition-all cursor-pointer mr-2 shrink-0"
+              title="Previous Song"
+            >
+              <ChevronLeft className="w-6 h-6" />
+            </button>
+
+            <div className="w-60 h-60 sm:w-72 sm:h-72 rounded-2xl overflow-hidden shadow-2xl border border-white/15 bg-black/30 select-none shrink-0">
+              <img
+                src={track.coverUrl || '/pwa-512x512.png'}
+                alt={track.title}
+                className="w-full h-full object-cover"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={onNext}
+              aria-label="Next song"
+              className="p-2 rounded-full bg-black/35 hover:bg-black/60 text-white/80 hover:text-white transition-all cursor-pointer ml-2 shrink-0"
+              title="Next Song"
+            >
+              <ChevronRight className="w-6 h-6" />
+            </button>
           </div>
 
-          {/* Video-Style Smooth Vertical Sliding Lyrics Carousel */}
-          {syncedLines.length > 0 && (
+          {/* On-Demand Lyrics Toggle Button */}
+          <button
+            type="button"
+            onClick={() => setShowLyrics((p) => !p)}
+            className={`mt-3 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-mono border transition-colors cursor-pointer ${
+              showLyrics
+                ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                : 'bg-white/10 hover:bg-white/20 border-white/15 text-white/85'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>{showLyrics ? 'Hide Lyrics' : 'Show Lyrics'}</span>
+          </button>
+
+          {/* Video-Style Smooth Vertical Sliding Lyrics Carousel (Only when Show Lyrics is ON) */}
+          {showLyrics && syncedLines.length > 0 && (
             <div className="mt-3 w-full h-[108px] overflow-hidden relative px-4">
               <div
                 className="transition-transform duration-[750ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
@@ -540,7 +580,8 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           </div>
         )}
 
-        {/* Lyrics Poster Style Card */}
+        {/* Lyrics Poster Style Card (Only when Show Lyrics is ON) */}
+        {showLyrics && (
         <div className="rounded-2xl bg-black/35 border border-white/15 p-4 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -621,6 +662,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             </p>
           )}
         </div>
+        )}
       </div>
     </div>
   );
