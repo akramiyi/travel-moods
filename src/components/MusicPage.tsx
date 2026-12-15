@@ -36,6 +36,11 @@ import {
   Users,
   Heart,
   Maximize2,
+  ChevronLeft,
+  ChevronRight,
+  Pin,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 import {
   User as SupabaseUser,
@@ -158,8 +163,41 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [showCreateSheet, setShowCreateSheet] = useState(false);
   const [showNamePrompt, setShowNamePrompt] = useState(false);
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [libraryFilter, setLibraryFilter] = useState<'all' | 'playlists' | 'liked'>('all');
+  const [rightLyricsLines, setRightLyricsLines] = useState<string[]>([]);
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!activeTrack || activeTrack.id === 'placeholder') {
+      setRightLyricsLines([]);
+      return;
+    }
+    let cancelled = false;
+    const params = new URLSearchParams({
+      title: activeTrack.title || '',
+      artist: activeTrack.artist || '',
+    });
+    fetch(`/api/music/lyrics?${params.toString()}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        const raw = data.syncedLyrics || data.plainLyrics || '';
+        const cleaned = String(raw)
+          .split('\n')
+          .map((l: string) => l.replace(/\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]/g, '').trim())
+          .filter(Boolean)
+          .slice(0, 6);
+        setRightLyricsLines(cleaned);
+      })
+      .catch(() => {
+        if (!cancelled) setRightLyricsLines([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTrack?.id, activeTrack?.title, activeTrack?.artist]);
 
   const activeCustomPlaylist = useMemo(
     () => customPlaylists.find((p) => p.id === activePlaylistId) || null,
@@ -614,100 +652,167 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           currentTrackId && currentTrackId !== 'placeholder' ? 'lg:pb-[76px]' : 'lg:pb-2'
         }`}
       >
-        {/* Left "Your Library" Sidebar (280px, #121212) */}
-        <aside className="hidden lg:flex w-[280px] shrink-0 bg-[#121212] rounded-lg flex-col overflow-hidden text-white">
-          <div className="p-4 pb-3 flex items-center justify-between">
-            <div className="flex items-center gap-2.5 text-[#b3b3b3] hover:text-white transition-colors">
-              <Library className="w-5 h-5" />
-              <span className="text-sm font-bold text-white">Your Library</span>
-            </div>
+        {/* Left "Your Library" Sidebar (280px or 72px collapsed, #121212) */}
+        <aside
+          className={`hidden lg:flex shrink-0 bg-[#121212] rounded-lg flex-col overflow-hidden text-white transition-all duration-200 ${
+            sidebarCollapsed ? 'w-[72px]' : 'w-[280px]'
+          }`}
+        >
+          <div className={`p-4 pb-3 flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between'}`}>
             <button
               type="button"
-              aria-label="Create playlist"
-              onClick={() => {
-                if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
-                setNewPlaylistName(`My playlist #${customPlaylists.length + 1}`);
-                setShowNamePrompt(true);
-              }}
-              className="w-8 h-8 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
-              title="Create playlist"
+              onClick={() => setSidebarCollapsed((p) => !p)}
+              className="flex items-center gap-2.5 text-[#b3b3b3] hover:text-white transition-colors cursor-pointer"
+              title={sidebarCollapsed ? 'Expand Your Library' : 'Collapse Your Library'}
             >
-              <Plus className="w-4 h-4" />
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="w-5 h-5" />
+              ) : (
+                <>
+                  <Library className="w-5 h-5" />
+                  <span className="text-sm font-bold text-white">Your Library</span>
+                </>
+              )}
             </button>
+            {!sidebarCollapsed && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-label="Create playlist"
+                  onClick={() => {
+                    if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
+                    setNewPlaylistName(`My playlist #${customPlaylists.length + 1}`);
+                    setShowNamePrompt(true);
+                  }}
+                  className="w-8 h-8 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
+                  title="Create playlist"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Collapse Your Library"
+                  onClick={() => setSidebarCollapsed(true)}
+                  className="w-8 h-8 rounded-full hover:bg-[#1f1f1f] flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
+                  title="Collapse"
+                >
+                  <PanelLeftClose className="w-4 h-4" />
+                </button>
+              </div>
+            )}
           </div>
+
+          {!sidebarCollapsed && user && (
+            <div className="px-4 pb-2 flex items-center gap-2">
+              {(['all', 'playlists', 'liked'] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setLibraryFilter(f)}
+                  className={`px-3 py-1 rounded-full text-xs font-semibold capitalize cursor-pointer transition-colors ${
+                    libraryFilter === f
+                      ? 'bg-white text-black'
+                      : 'bg-white/10 text-white hover:bg-white/20'
+                  }`}
+                >
+                  {f === 'all' ? 'All' : f === 'playlists' ? 'Playlists' : 'Liked'}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-1">
             {!user ? (
-              <div className="m-2 p-4 rounded-lg bg-[#1f1f1f] space-y-2.5">
-                <p className="text-sm font-bold text-white">Create your first playlist</p>
-                <p className="text-xs text-[#b3b3b3]">
-                  Sign up or sign in to save Liked Songs &amp; build custom playlists.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => onRequireAuth?.('Please sign up or sign in to create playlists.')}
-                  className="px-4 py-1.5 rounded-full bg-white hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
-                >
-                  Sign In
-                </button>
-              </div>
+              !sidebarCollapsed && (
+                <div className="m-2 p-4 rounded-lg bg-[#1f1f1f] space-y-2.5">
+                  <p className="text-sm font-bold text-white">Create your first playlist</p>
+                  <p className="text-xs text-[#b3b3b3]">
+                    Sign up or sign in to save Liked Songs &amp; build custom playlists.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onRequireAuth?.('Please sign up or sign in to create playlists.')}
+                    className="px-4 py-1.5 rounded-full bg-white hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
+                  >
+                    Sign In
+                  </button>
+                </div>
+              )
             ) : (
               <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (likedSongs.length > 0) onPlayQueue(likedSongs, 0, 'Liked Songs');
-                  }}
-                  className="w-full h-16 px-2 rounded-md hover:bg-[#1f1f1f] flex items-center gap-3 text-left cursor-pointer transition-colors"
-                >
-                  <div className="w-12 h-12 rounded bg-gradient-to-br from-[#450af5] to-[#c4efd9] flex items-center justify-center shrink-0">
-                    <Heart className="w-5 h-5 text-white fill-current" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-white truncate">Liked Songs</p>
-                    <p className="text-xs text-[#b3b3b3] truncate">
-                      Playlist • {likedSongs.length} {likedSongs.length === 1 ? 'song' : 'songs'}
-                    </p>
-                  </div>
-                </button>
-
-                {customPlaylists.map((pl) => (
-                  <div
-                    key={pl.id}
-                    className={`w-full h-16 px-2 rounded-md flex items-center gap-3 group transition-colors ${
-                      activePlaylistId === pl.id ? 'bg-[#242424]' : 'hover:bg-[#1f1f1f]'
+                {libraryFilter !== 'playlists' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (likedSongs.length > 0) onPlayQueue(likedSongs, 0, 'Liked Songs');
+                    }}
+                    className={`w-full h-16 px-2 rounded-md hover:bg-[#1f1f1f] flex items-center gap-3 text-left cursor-pointer transition-colors ${
+                      sidebarCollapsed ? 'justify-center' : ''
                     }`}
+                    title="Liked Songs"
                   >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        clearSearch();
-                        setSelectedArtist(null);
-                        setSelectedCollection(null);
-                        setActivePlaylistId(pl.id);
-                      }}
-                      className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
-                    >
-                      <div className="w-12 h-12 rounded bg-[#282828] flex items-center justify-center shrink-0">
-                        <Music className="w-5 h-5 text-[#b3b3b3]" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-white truncate">{pl.name}</p>
-                        <p className="text-xs text-[#b3b3b3] truncate">
-                          Playlist • {pl.tracks.length} {pl.tracks.length === 1 ? 'song' : 'songs'}
+                    <div className="w-12 h-12 rounded bg-gradient-to-br from-[#450af5] to-[#c4efd9] flex items-center justify-center shrink-0">
+                      <Heart className="w-5 h-5 text-white fill-current" />
+                    </div>
+                    {!sidebarCollapsed && (
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-white truncate">Liked Songs</p>
+                        <p className="text-xs text-[#b3b3b3] truncate flex items-center gap-1">
+                          <Pin className="w-3 h-3 text-[#1ed760] fill-current shrink-0" />
+                          <span>
+                            Playlist • {likedSongs.length} {likedSongs.length === 1 ? 'song' : 'songs'}
+                          </span>
                         </p>
                       </div>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Delete ${pl.name}`}
-                      onClick={() => handleDeletePlaylist(pl.id)}
-                      className="p-1.5 rounded-full text-[#b3b3b3] hover:text-red-400 opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity"
+                    )}
+                  </button>
+                )}
+
+                {libraryFilter !== 'liked' &&
+                  customPlaylists.map((pl) => (
+                    <div
+                      key={pl.id}
+                      className={`w-full h-16 px-2 rounded-md flex items-center gap-3 group transition-colors ${
+                        sidebarCollapsed ? 'justify-center' : ''
+                      } ${activePlaylistId === pl.id ? 'bg-[#242424]' : 'hover:bg-[#1f1f1f]'}`}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearSearch();
+                          setSelectedArtist(null);
+                          setSelectedCollection(null);
+                          setActivePlaylistId(pl.id);
+                        }}
+                        className={`flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer ${
+                          sidebarCollapsed ? 'justify-center' : ''
+                        }`}
+                        title={pl.name}
+                      >
+                        <div className="w-12 h-12 rounded bg-[#282828] flex items-center justify-center shrink-0">
+                          <Music className="w-5 h-5 text-[#b3b3b3]" />
+                        </div>
+                        {!sidebarCollapsed && (
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-white truncate">{pl.name}</p>
+                            <p className="text-xs text-[#b3b3b3] truncate">
+                              Playlist • {pl.tracks.length} {pl.tracks.length === 1 ? 'song' : 'songs'}
+                            </p>
+                          </div>
+                        )}
+                      </button>
+                      {!sidebarCollapsed && (
+                        <button
+                          type="button"
+                          aria-label={`Delete ${pl.name}`}
+                          onClick={() => handleDeletePlaylist(pl.id)}
+                          className="p-1.5 rounded-full text-[#b3b3b3] hover:text-red-400 opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
               </>
             )}
           </div>
@@ -721,9 +826,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           <div className="max-w-6xl mx-auto px-3.5 sm:px-5 pt-4 sm:pt-5 pb-40 lg:pb-10 space-y-6">
         {/* Home Header & Moods/Genres Filter Chips */}
         <div className="space-y-4">
-          {/* Moods & Genres Filter Chips */}
+          {/* Moods & Genres Filter Chips (Single horizontal row, Spotify white active pill) */}
           {!activeQuery && (
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap pb-1">
               {[
                 { id: 'all', label: 'All' },
                 { id: 'romance', label: 'Romance' },
@@ -737,9 +842,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   key={chip.id}
                   type="button"
                   onClick={() => setSelectedVibe(chip.id)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 transition-all cursor-pointer ${
                     selectedVibe === chip.id
-                      ? 'bg-[#1ed760] lg:bg-white text-black font-bold shadow-md'
+                      ? 'bg-white text-black font-bold shadow-md'
                       : 'bg-white/10 text-white hover:bg-white/20'
                   }`}
                 >
@@ -940,64 +1045,66 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           )}
         </section>
 
-        {/* 3. Albums Grid */}
+        {/* 3. Albums & Collections Horizontal Shelf */}
         <section className="space-y-3">
-          <div className="flex items-center gap-2">
-            <Album className="w-5 h-5 text-cyan-400" />
-            <h2 className="text-lg sm:text-xl font-bold text-white">Albums &amp; Collections</h2>
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+              Albums &amp; Collections
+            </h2>
           </div>
 
           {isLoading ? (
             renderSkeletonGrid(4)
           ) : topAlbums.length > 0 ? (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+            <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
               {topAlbums.map((alb) => (
                 <button
                   key={alb.id}
                   type="button"
                   onClick={() => openAlbumDetails(alb.id)}
-                  className="p-3 rounded-2xl bg-white/5 border border-white/10 hover:border-white/30 text-left transition-all group cursor-pointer"
+                  className="w-[152px] sm:w-[172px] shrink-0 p-2.5 sm:p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
                 >
-                  <div className="relative aspect-square rounded-xl overflow-hidden mb-2.5 bg-slate-800">
+                  <div className="relative w-full aspect-square rounded-md overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
                     <img
                       src={alb.coverUrl || '/pwa-512x512.png'}
                       alt={alb.name}
                       loading="lazy"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      className="w-full h-full object-cover"
                     />
-                    <span className="absolute bottom-2 right-2 w-9 h-9 rounded-full bg-red-500 text-white flex items-center justify-center shadow-lg opacity-95 group-hover:scale-110 transition-transform">
+                    <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
                       <Play className="w-4 h-4 fill-current ml-0.5" />
                     </span>
                   </div>
-                  <span className="text-[10px] font-mono text-cyan-300 uppercase">{alb.year || 'Album'}</span>
-                  <h3 className="font-bold text-xs sm:text-sm text-white line-clamp-2 whitespace-normal">{alb.name}</h3>
-                  <p className="text-[11px] text-slate-400 truncate">{alb.artist}</p>
+                  <h3 className="font-semibold text-sm text-white truncate">{alb.name}</h3>
+                  <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                    {alb.year ? `${alb.year} • ` : ''}
+                    {alb.artist}
+                  </p>
                 </button>
               ))}
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+            <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
               {albumGrid.map((alb) => (
                 <button
                   key={alb.name}
                   type="button"
                   onClick={() => onPlayQueue(alb.tracks, 0, alb.name)}
-                  className="p-3 rounded-2xl bg-white/5 border border-white/10 hover:border-white/30 text-left transition-all group cursor-pointer"
+                  className="w-[152px] sm:w-[172px] shrink-0 p-2.5 sm:p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
                 >
-                  <div className="relative aspect-square rounded-xl overflow-hidden mb-2.5 bg-slate-800">
+                  <div className="relative w-full aspect-square rounded-md overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
                     <img
                       src={alb.coverUrl}
                       alt={alb.name}
                       loading="lazy"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      className="w-full h-full object-cover"
                     />
-                    <span className="absolute bottom-2 right-2 w-9 h-9 rounded-full bg-red-500 text-white flex items-center justify-center shadow-lg opacity-95 group-hover:scale-110 transition-transform">
+                    <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
                       <Play className="w-4 h-4 fill-current ml-0.5" />
                     </span>
                   </div>
-                  <span className="text-[10px] font-mono text-cyan-300 uppercase">{alb.year}</span>
-                  <h3 className="font-bold text-xs sm:text-sm text-white truncate">{alb.name}</h3>
-                  <p className="text-[11px] text-slate-400 truncate">
+                  <h3 className="font-semibold text-sm text-white truncate">{alb.name}</h3>
+                  <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
                     {alb.tracks.length} {alb.tracks.length === 1 ? 'track' : 'tracks'}
                   </p>
                 </button>
@@ -1006,51 +1113,51 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           )}
         </section>
 
-        {/* 5. Top Artists */}
+        {/* 5. Top Artists Horizontal Circular Shelf */}
         {topArtists.length > 0 && (
           <section className="space-y-3">
-            <div className="flex items-center gap-2">
-              <User className="w-5 h-5 text-emerald-400" />
-              <h2 className="text-lg sm:text-xl font-bold text-white">Top Artists</h2>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+            <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Top Artists</h2>
+            <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
               {topArtists.map((art) => (
                 <button
                   key={art.id}
                   type="button"
                   onClick={() => openArtistProfile(art.id)}
-                  className="p-2.5 rounded-2xl bg-white/5 border border-white/10 hover:border-white/30 text-center transition-all group cursor-pointer"
+                  className="w-[144px] sm:w-[164px] shrink-0 p-2.5 sm:p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
                 >
-                  <img
-                    src={
-                      art.coverUrl ||
-                      `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`
-                    }
-                    alt={art.name}
-                    onError={(e) => {
-                      e.currentTarget.onerror = null;
-                      e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`;
-                    }}
-                    className="w-16 h-16 sm:w-20 sm:h-20 mx-auto rounded-full object-cover mb-2 group-hover:scale-105 transition-transform"
-                  />
-                  <p className="text-xs font-semibold text-white truncate">{art.name}</p>
+                  <div className="relative w-full aspect-square rounded-full overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
+                    <img
+                      src={
+                        art.coverUrl ||
+                        `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`
+                      }
+                      alt={art.name}
+                      onError={(e) => {
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`;
+                      }}
+                      className="w-full h-full object-cover"
+                    />
+                    <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
+                      <Play className="w-4 h-4 fill-current ml-0.5" />
+                    </span>
+                  </div>
+                  <p className="text-sm font-semibold text-white truncate">{art.name}</p>
+                  <p className="text-xs text-[#b3b3b3] truncate mt-0.5">Artist</p>
                 </button>
               ))}
             </div>
           </section>
         )}
 
-        {/* 6. Radio & Charts */}
+        {/* 6. Radio & Charts Horizontal Shelf */}
         <section className="space-y-3">
-          <div className="flex items-center gap-2">
-            <Radio className="w-5 h-5 text-amber-400" />
-            <h2 className="text-lg sm:text-xl font-bold text-white">Radio &amp; Charts</h2>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Radio &amp; Charts</h2>
+          <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
             {[
-              { title: 'Hindi Radio', query: 'hindi radio hits', gradient: 'from-amber-900/80 to-slate-900' },
-              { title: 'Top 50 Bollywood', query: 'top 50 bollywood', gradient: 'from-rose-900/80 to-slate-900' },
-              { title: 'Viral Charts', query: 'viral hindi hits', gradient: 'from-violet-900/80 to-slate-900' },
+              { title: 'Hindi Radio', subtitle: 'Non-stop Bollywood hits', query: 'hindi radio hits', gradient: 'from-amber-700 to-slate-900' },
+              { title: 'Top 50 Bollywood', subtitle: 'Daily chart toppers', query: 'top 50 bollywood', gradient: 'from-rose-700 to-slate-900' },
+              { title: 'Viral Charts', subtitle: 'Trending across India', query: 'viral hindi hits', gradient: 'from-violet-700 to-slate-900' },
             ].map((ch) => (
               <button
                 key={ch.title}
@@ -1059,49 +1166,68 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   const res = await searchMusicTracks(ch.query, 15);
                   if (res.tracks.length > 0) onPlayQueue(res.tracks, 0, ch.title);
                 }}
-                className={`p-4 rounded-2xl bg-gradient-to-r ${ch.gradient} border border-white/15 hover:border-white/35 flex items-center justify-between text-left cursor-pointer transition-all`}
+                className="w-[152px] sm:w-[172px] shrink-0 p-2.5 sm:p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
               >
-                <div>
-                  <span className="text-[10px] font-mono text-white/70 uppercase">LIVE STATION</span>
-                  <h3 className="font-bold text-sm sm:text-base text-white">{ch.title}</h3>
+                <div
+                  className={`relative w-full aspect-square rounded-md bg-gradient-to-br ${ch.gradient} mb-2.5 shadow-lg flex flex-col items-center justify-center p-3`}
+                >
+                  <Radio className="w-9 h-9 text-white/90 mb-1" />
+                  <span className="text-[10px] font-bold tracking-widest uppercase text-white/80">
+                    LIVE RADIO
+                  </span>
+                  <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
+                    <Play className="w-4 h-4 fill-current ml-0.5" />
+                  </span>
                 </div>
-                <span className="w-9 h-9 rounded-full bg-white text-black flex items-center justify-center">
-                  <Play className="w-4 h-4 fill-current ml-0.5" />
-                </span>
+                <h3 className="font-semibold text-sm text-white truncate">{ch.title}</h3>
+                <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{ch.subtitle}</p>
               </button>
             ))}
           </div>
         </section>
 
-        {/* Artist Profile / Album Details Modal */}
+        {/* Inline Artist Profile / Album Details View inside Center Panel */}
         {(detailLoading || selectedArtist || selectedCollection) && (
-          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-            <div className="w-full max-w-2xl max-h-[80vh] overflow-y-auto rounded-2xl bg-slate-900 border border-white/15 p-5 space-y-4">
+          <div
+            className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 ${
+              sidebarCollapsed ? 'lg:left-[88px]' : 'lg:left-[296px]'
+            } lg:top-16 lg:rounded-lg ${
+              activeTrack && activeTrack.id !== 'placeholder'
+                ? 'xl:right-[296px] lg:bottom-[76px]'
+                : 'lg:right-2 lg:bottom-2'
+            } bg-gradient-to-b from-[#1a3338] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 py-5 pb-32 lg:pb-10`}
+          >
+            <div className="max-w-3xl mx-auto space-y-5">
               <button
                 type="button"
                 onClick={() => {
                   setSelectedArtist(null);
                   setSelectedCollection(null);
                 }}
-                className="inline-flex items-center gap-1.5 text-xs font-mono text-slate-300 hover:text-white cursor-pointer"
+                className="p-2 rounded-full bg-black/40 hover:bg-black/60 text-white cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold"
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span>Back</span>
               </button>
 
               {detailLoading ? (
-                <div className="py-10 text-center text-sm text-slate-400">Loading details...</div>
+                <div className="py-16 text-center text-sm text-[#b3b3b3]">Loading details...</div>
               ) : selectedCollection ? (
                 <>
-                  <div className="flex items-center gap-4">
+                  <div className="flex items-end gap-4">
                     <img
                       src={selectedCollection.coverUrl || '/pwa-512x512.png'}
                       alt={selectedCollection.name}
-                      className="w-20 h-20 rounded-xl object-cover"
+                      className="w-28 h-28 sm:w-36 sm:h-36 rounded-lg object-cover shadow-2xl"
                     />
-                    <div className="min-w-0 flex-1">
-                      <h3 className="text-lg font-bold text-white truncate">{selectedCollection.name}</h3>
-                      <p className="text-xs text-slate-400">{selectedCollection.tracks.length} tracks</p>
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-white/80">
+                        Album
+                      </span>
+                      <h3 className="text-2xl sm:text-3xl font-black text-white truncate">
+                        {selectedCollection.name}
+                      </h3>
+                      <p className="text-xs text-[#b3b3b3]">{selectedCollection.tracks.length} tracks</p>
                       {selectedCollection.tracks.length > 0 && (
                         <button
                           type="button"
@@ -1109,14 +1235,15 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                             onPlayQueue(selectedCollection.tracks, 0, selectedCollection.name);
                             setSelectedCollection(null);
                           }}
-                          className="mt-2 px-4 py-1.5 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer"
+                          className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#1ed760] hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
                         >
-                          Play All
+                          <Play className="w-4 h-4 fill-current" />
+                          <span>Play All</span>
                         </button>
                       )}
                     </div>
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="space-y-1">
                     {selectedCollection.tracks.map((t, idx) => (
                       <button
                         key={`${t.id}-${idx}`}
@@ -1125,21 +1252,26 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           onPlayQueue(selectedCollection.tracks, idx, selectedCollection.name);
                           setSelectedCollection(null);
                         }}
-                        className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-white/10 text-left cursor-pointer"
+                        className="w-full flex items-center gap-3 p-2.5 rounded-md hover:bg-white/10 text-left cursor-pointer"
                       >
-                        <img src={t.coverUrl || '/pwa-512x512.png'} alt={t.title} className="w-10 h-10 rounded-lg object-cover" />
+                        <span className="w-5 text-xs font-mono text-[#b3b3b3] text-right">{idx + 1}</span>
+                        <img
+                          src={t.coverUrl || '/pwa-512x512.png'}
+                          alt={t.title}
+                          className="w-10 h-10 rounded object-cover"
+                        />
                         <div className="min-w-0 flex-1">
-                          <p className="text-xs font-semibold text-white truncate">{t.title}</p>
-                          <p className="text-[11px] text-slate-400 truncate">{t.artist}</p>
+                          <p className="text-sm font-semibold text-white truncate">{t.title}</p>
+                          <p className="text-xs text-[#b3b3b3] truncate">{t.artist}</p>
                         </div>
-                        <span className="text-[11px] font-mono text-slate-400">{t.duration}</span>
+                        <span className="text-xs font-mono text-[#b3b3b3]">{t.duration}</span>
                       </button>
                     ))}
                   </div>
                 </>
               ) : selectedArtist ? (
                 <>
-                  <div className="flex items-center gap-4">
+                  <div className="flex items-end gap-4">
                     <img
                       src={
                         selectedArtist.coverUrl ||
@@ -1150,10 +1282,15 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         e.currentTarget.onerror = null;
                         e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(selectedArtist.name)}&background=random&size=256`;
                       }}
-                      className="w-20 h-20 rounded-full object-cover"
+                      className="w-28 h-28 sm:w-36 sm:h-36 rounded-full object-cover shadow-2xl"
                     />
-                    <div className="min-w-0 flex-1">
-                      <h3 className="text-lg font-bold text-white truncate">{selectedArtist.name}</h3>
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-white/80">
+                        Verified Artist
+                      </span>
+                      <h3 className="text-2xl sm:text-3xl font-black text-white truncate">
+                        {selectedArtist.name}
+                      </h3>
                       {selectedArtist.topSongs.length > 0 && (
                         <button
                           type="button"
@@ -1161,14 +1298,15 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                             onPlayQueue(selectedArtist.topSongs, 0, selectedArtist.name);
                             setSelectedArtist(null);
                           }}
-                          className="mt-2 px-4 py-1.5 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer"
+                          className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#1ed760] hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
                         >
-                          Play Top Songs
+                          <Play className="w-4 h-4 fill-current" />
+                          <span>Play Top Songs</span>
                         </button>
                       )}
                     </div>
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="space-y-1">
                     {selectedArtist.topSongs.map((t, idx) => (
                       <button
                         key={`${t.id}-${idx}`}
@@ -1177,14 +1315,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           onPlayQueue(selectedArtist.topSongs, idx, selectedArtist.name);
                           setSelectedArtist(null);
                         }}
-                        className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-white/10 text-left cursor-pointer"
+                        className="w-full flex items-center gap-3 p-2.5 rounded-md hover:bg-white/10 text-left cursor-pointer"
                       >
-                        <img src={t.coverUrl || '/pwa-512x512.png'} alt={t.title} className="w-10 h-10 rounded-lg object-cover" />
+                        <span className="w-5 text-xs font-mono text-[#b3b3b3] text-right">{idx + 1}</span>
+                        <img
+                          src={t.coverUrl || '/pwa-512x512.png'}
+                          alt={t.title}
+                          className="w-10 h-10 rounded object-cover"
+                        />
                         <div className="min-w-0 flex-1">
-                          <p className="text-xs font-semibold text-white truncate">{t.title}</p>
-                          <p className="text-[11px] text-slate-400 truncate">{t.album}</p>
+                          <p className="text-sm font-semibold text-white truncate">{t.title}</p>
+                          <p className="text-xs text-[#b3b3b3] truncate">{t.album}</p>
                         </div>
-                        <span className="text-[11px] font-mono text-slate-400">{t.duration}</span>
+                        <span className="text-xs font-mono text-[#b3b3b3]">{t.duration}</span>
                       </button>
                     ))}
                   </div>
@@ -1194,72 +1337,57 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           </div>
         )}
 
-        {/* 4. Recent Songs Grid */}
+        {/* 4. Recent Songs Horizontal Shelf */}
         <section className="space-y-3 pb-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Clock className="w-5 h-5 text-emerald-400" />
-              <h2 className="text-lg sm:text-xl font-bold text-white">Recent Songs</h2>
-            </div>
-            <span className="text-xs font-mono text-slate-400">
-              Showing {Math.min(recentLimit, recentSongs.length)} of {recentSongs.length}
-            </span>
+            <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Recent Songs</h2>
+            {recentLimit < recentSongs.length && (
+              <button
+                type="button"
+                onClick={() => setRecentLimit((prev) => prev + 8)}
+                className="text-xs font-bold text-[#b3b3b3] hover:text-white cursor-pointer"
+              >
+                Show all
+              </button>
+            )}
           </div>
 
           {isLoading ? (
             renderSkeletonGrid(8)
           ) : (
-            <>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                {recentSongs.slice(0, recentLimit).map((t, idx) => {
-                  const isActive = currentTrackId === t.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() =>
-                        onPlayQueue(
-                          recentSongs,
-                          idx,
-                          t.audioUrl ? 'bgradio' : 'xali'
-                        )
-                      }
-                      className={`p-3 rounded-2xl border flex items-center gap-3 text-left transition-all group cursor-pointer ${
-                        isActive
-                          ? 'bg-emerald-950/75 border-emerald-400 text-white'
-                          : 'bg-white/5 border-white/10 hover:bg-white/10 text-slate-200'
-                      }`}
-                    >
-                      <div className="relative w-11 h-11 rounded-xl overflow-hidden shrink-0 bg-slate-800">
-                        <img
-                          src={t.coverUrl}
-                          alt={t.title}
-                          loading="lazy"
-                          className="w-full h-full object-cover"
-                        />
-                        <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                          <Play className="w-4 h-4 text-white fill-current" />
-                        </div>
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <h3 className="font-semibold text-xs sm:text-sm line-clamp-2 whitespace-normal">{t.title}</h3>
-                        <p className="text-[11px] text-slate-400 truncate">{t.artist}</p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {recentLimit < recentSongs.length && (
-                <button
-                  type="button"
-                  onClick={() => setRecentLimit((prev) => prev + 8)}
-                  className="px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-mono text-white transition-colors cursor-pointer"
-                >
-                  Load More Recent Songs
-                </button>
-              )}
-            </>
+            <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
+              {recentSongs.slice(0, recentLimit).map((t, idx) => {
+                const isActive = currentTrackId === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() =>
+                      onPlayQueue(recentSongs, idx, t.audioUrl ? 'bgradio' : 'xali')
+                    }
+                    className={`w-[152px] sm:w-[172px] shrink-0 p-2.5 sm:p-3 rounded-lg text-left transition-colors group cursor-pointer ${
+                      isActive ? 'bg-[#242424]' : 'hover:bg-[#1f1f1f]'
+                    }`}
+                  >
+                    <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
+                      <img
+                        src={t.coverUrl}
+                        alt={t.title}
+                        loading="lazy"
+                        className="w-full h-full object-cover"
+                      />
+                      <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
+                        <Play className="w-4 h-4 fill-current ml-0.5" />
+                      </span>
+                    </div>
+                    <h3 className={`font-semibold text-sm truncate ${isActive ? 'text-[#1ed760]' : 'text-white'}`}>
+                      {t.title}
+                    </h3>
+                    <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
+                  </button>
+                );
+              })}
+            </div>
           )}
         </section>
       </div>
@@ -1314,8 +1442,31 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   Show lyrics
                 </button>
               </div>
-              <p className="text-sm font-bold text-white/90 leading-relaxed line-clamp-4">
-                {activeTrack.lyricsSnippet || 'Tap "Show lyrics" to view live synced lyrics in full screen.'}
+              {rightLyricsLines.length > 0 ? (
+                <div className="space-y-1">
+                  {rightLyricsLines.slice(0, 4).map((line, i) => (
+                    <p
+                      key={i}
+                      className={`text-sm font-bold leading-snug ${
+                        i === 0 ? 'text-white' : 'text-white/75'
+                      }`}
+                    >
+                      {line}
+                    </p>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm font-bold text-white/90 leading-relaxed line-clamp-4">
+                  {activeTrack.lyricsSnippet || 'Tap "Show lyrics" to view live synced lyrics in full screen.'}
+                </p>
+              )}
+            </div>
+
+            <div className="rounded-lg bg-[#1f1f1f] p-3.5 space-y-2">
+              <p className="text-xs font-bold text-white">About the artist</p>
+              <p className="text-sm font-bold text-white truncate">{activeTrack.artist}</p>
+              <p className="text-xs text-[#b3b3b3]">
+                {activeTrack.album ? `Featured on ${activeTrack.album}` : 'Travel Moods Music'}
               </p>
             </div>
           </aside>

@@ -28,6 +28,8 @@ import {
   ListPlus,
   Plus,
   Check,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { retroAudio } from '../utils/audio';
 import {
@@ -245,6 +247,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [keepScreenAwake, setKeepScreenAwake] = useState<boolean>(true);
   const [wakeLockActive, setWakeLockActive] = useState<boolean>(false);
   const [showBgInfo, setShowBgInfo] = useState<boolean>(false);
+  const [volume, setVolume] = useState<number>(1);
+  const [isMuted, setIsMuted] = useState<boolean>(false);
+
+  const applyVolume = useCallback((nextVol: number, muted: boolean) => {
+    setVolume(nextVol);
+    setIsMuted(muted);
+    if (nativeAudioRef.current) {
+      nativeAudioRef.current.volume = muted ? 0 : nextVol;
+    }
+  }, []);
 
   const nativeAudioRef = useRef<HTMLAudioElement | null>(null);
   const silentAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -2014,7 +2026,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             </div>
           </div>
 
-          {/* Right 30%: Queue, Sleep Timer, Download, Fullscreen */}
+          {/* Right 30%: Queue, Sleep Timer, Download, Volume, Fullscreen */}
           <div className="w-[30%] flex items-center justify-end gap-2">
             <button
               type="button"
@@ -2056,6 +2068,45 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             >
               <Download className="w-4 h-4" />
             </button>
+
+            {/* Spotify-Style Mute + Volume Slider */}
+            <div className="flex items-center gap-1.5 group">
+              <button
+                type="button"
+                aria-label={isMuted || volume === 0 ? 'Unmute' : 'Mute'}
+                onClick={() => applyVolume(volume || 0.7, !isMuted)}
+                className="p-1.5 text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
+                title={isMuted || volume === 0 ? 'Unmute' : 'Mute'}
+              >
+                {isMuted || volume === 0 ? (
+                  <VolumeX className="w-4 h-4" />
+                ) : (
+                  <Volume2 className="w-4 h-4" />
+                )}
+              </button>
+              <div className="relative w-[93px] h-3 flex items-center cursor-pointer">
+                <input
+                  type="range"
+                  aria-label="Volume"
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  value={isMuted ? 0 : volume}
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value);
+                    applyVolume(v, v === 0);
+                  }}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                />
+                <div className="w-full h-1 bg-[#4d4d4d] rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-white group-hover:bg-[#1ed760] rounded-full transition-colors"
+                    style={{ width: `${(isMuted ? 0 : volume) * 100}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
             <button
               type="button"
               aria-label="Open full-screen player"
