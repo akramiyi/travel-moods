@@ -322,25 +322,37 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             />
           </div>
 
-          {/* Pic-2 Style 3-Line Centered Synced Lyrics Highlight below Album Art */}
+          {/* Video-Style Smooth Vertical Sliding Lyrics Carousel */}
           {syncedLines.length > 0 && (
-            <div className="mt-3 px-4 w-full text-center space-y-1 min-h-[4.5rem] flex flex-col justify-center">
-              {activeLineIdx > 0 && syncedLines[activeLineIdx - 1] && (
-                <p className="text-xs sm:text-sm text-white/45 line-clamp-1 transition-all duration-500">
-                  {syncedLines[activeLineIdx - 1].text}
-                </p>
-              )}
-              <p
-                key={activeLineIdx}
-                className="text-base sm:text-lg font-extrabold text-white drop-shadow-md line-clamp-2 transition-all duration-500 ease-out"
+            <div className="mt-3 w-full h-[108px] overflow-hidden relative px-4">
+              <div
+                className="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                style={{
+                  transform: `translateY(${(1 - Math.max(0, activeLineIdx)) * 36}px)`,
+                }}
               >
-                {(activeLineIdx >= 0 ? syncedLines[activeLineIdx] : syncedLines[0]).text}
-              </p>
-              {syncedLines[activeLineIdx + 1] && (
-                <p className="text-xs sm:text-sm text-white/45 line-clamp-1 transition-all duration-500">
-                  {syncedLines[activeLineIdx + 1].text}
-                </p>
-              )}
+                {syncedLines.map((line, idx) => {
+                  const active = Math.max(0, activeLineIdx);
+                  const isActive = idx === active;
+                  const isNear = Math.abs(idx - active) === 1;
+                  return (
+                    <button
+                      key={`${line.time}-${idx}`}
+                      type="button"
+                      onClick={() => onSeekSeconds(line.time)}
+                      className={`h-[36px] w-full flex items-center justify-center text-center transition-all duration-500 cursor-pointer ${
+                        isActive
+                          ? 'opacity-100 scale-[1.04] text-sm sm:text-base font-extrabold text-white drop-shadow-md'
+                          : isNear
+                          ? 'opacity-45 scale-95 text-xs sm:text-sm font-medium text-white/90'
+                          : 'opacity-0 scale-90 text-xs text-white/70 pointer-events-none'
+                      }`}
+                    >
+                      <span className="truncate max-w-full px-2">{line.text}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -432,7 +444,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           </button>
         </div>
 
-        {/* Utility Row: Speed, Crossfade, Sleep Timer, EQ, Download, Share */}
+        {/* Utility Row: Speed, Sleep Timer, Download, Share */}
         <div className="flex items-center justify-between flex-wrap gap-2 pt-1">
           <button
             type="button"
@@ -446,36 +458,11 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={onToggleCrossfade}
-            className={`px-2.5 py-1 rounded-full text-xs font-mono border cursor-pointer ${
-              crossfadeEnabled
-                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                : 'bg-white/10 border-transparent text-white/80'
-            }`}
-          >
-            Crossfade {crossfadeEnabled ? 'ON' : 'OFF'}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setShowSleepOptions((p) => !p);
-              setShowEqOptions(false);
-            }}
+            onClick={() => setShowSleepOptions((p) => !p)}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-mono cursor-pointer"
           >
             <Timer className="w-3.5 h-3.5" />
             <span>{sleepTimerDisplay || 'Timer'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setShowEqOptions((p) => !p);
-              setShowSleepOptions(false);
-            }}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-mono cursor-pointer"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            <span>{EQ_PRESETS[eqPreset].label}</span>
           </button>
           <button
             type="button"
