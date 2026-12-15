@@ -321,12 +321,84 @@ export function getDisplayUsername(user: User | null | undefined): string {
   return '';
 }
 
+export function sanitizeUsername(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '')
+    .slice(0, 20);
+}
+
+function getLocalUsernameRegistry(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem('travel_moods_username_registry');
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function registerLocalUsername(userId: string, username: string) {
+  try {
+    const reg = getLocalUsernameRegistry();
+    for (const [uname, uid] of Object.entries(reg)) {
+      if (uid === userId && uname !== username) delete reg[uname];
+    }
+    reg[username] = userId;
+    localStorage.setItem('travel_moods_username_registry', JSON.stringify(reg));
+  } catch {
+    // Ignore
+  }
+}
+
+export async function checkUsernameAvailable(
+  rawUsername: string,
+  currentUserId?: string
+): Promise<{ available: boolean; normalized: string; reason?: string }> {
+  const normalized = sanitizeUsername(rawUsername);
+  if (normalized.length < 3) {
+    return { available: false, normalized, reason: 'Minimum 3 characters required' };
+  }
+
+  const localReg = getLocalUsernameRegistry();
+  const localOwner = localReg[normalized];
+  if (localOwner && localOwner !== currentUserId) {
+    return { available: false, normalized, reason: `@${normalized} is unavailable` };
+  }
+
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('usernames')
+        .select('user_id')
+        .eq('username', normalized)
+        .maybeSingle();
+      if (!error && data && data.user_id !== currentUserId) {
+        return { available: false, normalized, reason: `@${normalized} is unavailable` };
+      }
+    } catch {
+      // Ignore if table not yet created
+    }
+  }
+
+  return { available: true, normalized };
+}
+
 export async function getOrCreateUsername(user: User): Promise<string> {
   const existing = getDisplayUsername(user);
-  if (existing) return existing;
+  if (existing) {
+    registerLocalUsername(user.id, existing);
+    return existing;
+  }
 
   const seed = user.user_metadata?.full_name || user.email?.split('@')[0] || 'traveler';
-  const generated = generateRandomUsername(seed);
+  let generated = generateRandomUsername(seed);
+  for (let i = 0; i < 5; i++) {
+    const check = await checkUsernameAvailable(generated, user.id);
+    if (check.available) break;
+    generated = generateRandomUsername(seed);
+  }
+
+  registerLocalUsername(user.id, generated);
   try {
     localStorage.setItem(`travel_moods_username_${user.id}`, generated);
   } catch {
@@ -334,28 +406,40 @@ export async function getOrCreateUsername(user: User): Promise<string> {
   }
   if (supabase) {
     try {
+      await supabase
+        .from('usernames')
+        .upsert({ user_id: user.id, username: generated }, { onConflict: 'user_id' });
       await supabase.auth.updateUser({ data: { username: generated } });
     } catch {
-      // Non-fatal if metadata update fails
+      // Non-fatal if metadata/table update fails
     }
   }
   return generated;
 }
 
 export async function updateUsername(user: User, rawUsername: string): Promise<string> {
-  const sanitized = rawUsername
-    .toLowerCase()
-    .replace(/[^a-z0-9_]/g, '')
-    .slice(0, 20);
-  const finalName = sanitized.length >= 3 ? sanitized : generateRandomUsername(sanitized);
+  const check = await checkUsernameAvailable(rawUsername, user.id);
+  if (!check.available) {
+    throw new Error(check.reason || 'Username is unavailable');
+  }
+  const finalName = check.normalized;
+
+  if (supabase) {
+    const { error: tblErr } = await supabase
+      .from('usernames')
+      .upsert({ user_id: user.id, username: finalName }, { onConflict: 'user_id' });
+    if (tblErr && (tblErr.code === '23505' || tblErr.message?.toLowerCase().includes('duplicate'))) {
+      throw new Error(`@${finalName} is unavailable (already taken)`);
+    }
+    const { error } = await supabase.auth.updateUser({ data: { username: finalName } });
+    if (error) throw error;
+  }
+
+  registerLocalUsername(user.id, finalName);
   try {
     localStorage.setItem(`travel_moods_username_${user.id}`, finalName);
   } catch {
     // Ignore
-  }
-  if (supabase) {
-    const { error } = await supabase.auth.updateUser({ data: { username: finalName } });
-    if (error) throw error;
   }
   return finalName;
 }

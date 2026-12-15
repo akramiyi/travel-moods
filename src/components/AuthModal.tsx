@@ -10,6 +10,7 @@ import {
   getOrCreateUsername,
   updateUsername,
   generateRandomUsername,
+  checkUsernameAvailable,
 } from '../utils/supabaseClient';
 
 interface AuthModalProps {
@@ -32,6 +33,35 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
   const [usernameDraft, setUsernameDraft] = useState('');
   const [showSettingsInfo, setShowSettingsInfo] = useState(false);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [handleStatus, setHandleStatus] = useState<{
+    checking: boolean;
+    available: boolean;
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!editingUsername || !user) {
+      setHandleStatus(null);
+      return;
+    }
+    const trimmed = usernameDraft.trim();
+    if (!trimmed) {
+      setHandleStatus(null);
+      return;
+    }
+    setHandleStatus({ checking: true, available: true, message: 'Checking...' });
+    const timer = window.setTimeout(async () => {
+      const res = await checkUsernameAvailable(trimmed, user.id);
+      setHandleStatus({
+        checking: false,
+        available: res.available,
+        message: res.available
+          ? `@${res.normalized} is available`
+          : res.reason || `@${res.normalized} is unavailable`,
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [usernameDraft, editingUsername, user]);
 
   useEffect(() => {
     if (!user) {
@@ -166,10 +196,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
                   <RefreshCw className="w-3.5 h-3.5" />
                 </button>
               </div>
+              {handleStatus && (
+                <p
+                  className={`text-[11px] font-mono ${
+                    handleStatus.checking
+                      ? 'text-[#b3b3b3]'
+                      : handleStatus.available
+                      ? 'text-[#1ed760]'
+                      : 'text-red-400'
+                  }`}
+                >
+                  {handleStatus.message}
+                </p>
+              )}
+              {errorMsg && <p className="text-[11px] text-red-400">{errorMsg}</p>}
               <div className="flex items-center justify-end gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setEditingUsername(false)}
+                  onClick={() => {
+                    setEditingUsername(false);
+                    setErrorMsg(null);
+                  }}
                   className="px-2.5 py-1 rounded text-xs text-[#b3b3b3] hover:text-white cursor-pointer"
                 >
                   Cancel
@@ -177,8 +224,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
                 <button
                   type="button"
                   onClick={handleSaveUsername}
-                  disabled={loading}
-                  className="px-3 py-1 rounded bg-[#1ed760] text-black text-xs font-bold cursor-pointer flex items-center gap-1"
+                  disabled={loading || Boolean(handleStatus && !handleStatus.available)}
+                  className="px-3 py-1 rounded bg-[#1ed760] text-black text-xs font-bold cursor-pointer flex items-center gap-1 disabled:opacity-40"
                 >
                   <Check className="w-3 h-3" />
                   <span>Save</span>
