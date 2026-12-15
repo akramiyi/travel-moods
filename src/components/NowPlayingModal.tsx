@@ -326,21 +326,31 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           {syncedLines.length > 0 && (
             <div className="mt-3 w-full h-[108px] overflow-hidden relative px-4">
               <div
-                className="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                className="transition-transform duration-[750ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
                 style={{
-                  transform: `translateY(${(1 - Math.max(0, activeLineIdx)) * 36}px)`,
+                  transform: `translateY(${(1 - (activeLineIdx < 0 ? 0 : activeLineIdx + 1)) * 36}px)`,
                 }}
               >
+                <div
+                  className={`h-[36px] w-full flex items-center justify-center text-center transition-all duration-[750ms] ${
+                    activeLineIdx < 0
+                      ? 'opacity-100 scale-[1.04] text-sm sm:text-base font-bold text-white/90 tracking-widest'
+                      : 'opacity-40 scale-95 text-xs text-white/70'
+                  }`}
+                >
+                  <span>♪ • • • ♪</span>
+                </div>
                 {syncedLines.map((line, idx) => {
-                  const active = Math.max(0, activeLineIdx);
-                  const isActive = idx === active;
-                  const isNear = Math.abs(idx - active) === 1;
+                  const visualIndex = idx + 1;
+                  const activeVisual = activeLineIdx < 0 ? 0 : activeLineIdx + 1;
+                  const isActive = visualIndex === activeVisual;
+                  const isNear = Math.abs(visualIndex - activeVisual) === 1;
                   return (
                     <button
                       key={`${line.time}-${idx}`}
                       type="button"
                       onClick={() => onSeekSeconds(line.time)}
-                      className={`h-[36px] w-full flex items-center justify-center text-center transition-all duration-500 cursor-pointer ${
+                      className={`h-[36px] w-full flex items-center justify-center text-center transition-all duration-[750ms] cursor-pointer ${
                         isActive
                           ? 'opacity-100 scale-[1.04] text-sm sm:text-base font-extrabold text-white drop-shadow-md'
                           : isNear
