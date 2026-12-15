@@ -315,8 +315,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [showBgInfo, setShowBgInfo] = useState<boolean>(false);
   const [volume, setVolume] = useState<number>(1);
   const [isMuted, setIsMuted] = useState<boolean>(false);
+  const volumeRef = useRef<number>(1);
+  const isMutedRef = useRef<boolean>(false);
 
   const applyVolume = useCallback((nextVol: number, muted: boolean) => {
+    volumeRef.current = nextVol;
+    isMutedRef.current = muted;
     setVolume(nextVol);
     setIsMuted(muted);
     if (nativeAudioRef.current) {
@@ -588,7 +592,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
 
     na.pause();
-    na.volume = 0;
+    na.volume = isMutedRef.current ? 0 : volumeRef.current;
     na.src = audioUrl;
     na.playbackRate = playbackSpeed;
     na.load();
@@ -907,6 +911,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     if (progressIntervalRef.current) window.clearInterval(progressIntervalRef.current);
 
     if (isPlaying && isNativeAudioTrack) {
+      const pollMs = showNowPlaying || showLyrics ? 250 : 500;
       progressIntervalRef.current = window.setInterval(() => {
         if (nativeAudioRef.current) {
           const na = nativeAudioRef.current;
@@ -931,13 +936,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             }
           }
         }
-      }, 250);
+      }, pollMs);
     }
 
     return () => {
       if (progressIntervalRef.current) window.clearInterval(progressIntervalRef.current);
     };
-  }, [isPlaying, isNativeAudioTrack, savePlaybackPosition]);
+  }, [isPlaying, isNativeAudioTrack, savePlaybackPosition, showNowPlaying, showLyrics]);
 
   // Sleep Timer Logic
   const startSleepTimer = (minutes: number) => {
@@ -1292,13 +1297,18 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         }}
         onPlaying={() => {
           if (nativeAudioRef.current) {
-            nativeAudioRef.current.volume = 1;
+            nativeAudioRef.current.volume = isMutedRef.current ? 0 : volumeRef.current;
           }
           setIsPlaying(true);
           setIsBuffering(false);
           pausedWhileHiddenRef.current = false;
         }}
         onWaiting={() => setIsBuffering(true)}
+        onStalled={() => {
+          if (isPlayingRef.current && !userPausedRef.current && nativeAudioRef.current) {
+            nativeAudioRef.current.play().catch(() => {});
+          }
+        }}
         onPause={() => {
           if (!userPausedRef.current && Date.now() - trackSwitchTimeRef.current < 1000) return;
           setIsPlaying(false);

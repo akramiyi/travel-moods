@@ -179,6 +179,16 @@ export class AudioEqualizer {
       return;
     }
 
+    // iOS Safari/WebKit suspends AudioContext on lock/background or routes HTMLAudioElement to silence
+    // when createMediaElementSource is attached. Keep native iOS audio pipeline unattached.
+    if (typeof navigator !== 'undefined') {
+      const ua = navigator.userAgent || '';
+      const isIOS =
+        /iPad|iPhone|iPod/.test(ua) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      if (isIOS) return;
+    }
+
     try {
       const AudioCtx =
         window.AudioContext ||

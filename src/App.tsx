@@ -92,22 +92,52 @@ export default function App() {
     };
   }, []);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [showExitToast, setShowExitToast] = useState(false);
   const isInitialMount = useRef(true);
   const lastChangeTime = useRef<number>(0);
+  const lastBackPressAtRef = useRef<number>(0);
+  const exitToastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    if (typeof window !== 'undefined' && !window.history.state?.tmGuard) {
+      window.history.pushState(
+        { ...(window.history.state || {}), tmGuard: true },
+        '',
+        window.location.pathname + window.location.search
+      );
+    }
+
     const handlePopState = () => {
       setActiveTab(getTabFromPath());
+      const now = Date.now();
+      if (now - lastBackPressAtRef.current < 2000) {
+        setShowExitToast(false);
+        return;
+      }
+      lastBackPressAtRef.current = now;
+      setShowExitToast(true);
+      if (exitToastTimerRef.current) window.clearTimeout(exitToastTimerRef.current);
+      exitToastTimerRef.current = window.setTimeout(() => {
+        setShowExitToast(false);
+      }, 2000);
+      window.history.pushState(
+        { tmGuard: true },
+        '',
+        window.location.pathname + window.location.search
+      );
     };
     window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      if (exitToastTimerRef.current) window.clearTimeout(exitToastTimerRef.current);
+    };
   }, []);
 
   const handleTabChange = useCallback((tab: 'moods' | 'music') => {
     setActiveTab(tab);
     const targetPath = tab === 'music' ? '/music' : '/moods';
     if (typeof window !== 'undefined' && window.location.pathname !== targetPath) {
-      window.history.pushState({}, '', targetPath);
+      window.history.pushState({ tmGuard: true }, '', targetPath);
     }
   }, []);
 
@@ -340,6 +370,11 @@ export default function App() {
 
       {/* PWA Install Prompt */}
       <InstallPrompt />
+      {showExitToast && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[120] px-4 py-2 rounded-full bg-black/90 text-white text-xs font-semibold border border-white/15 shadow-2xl pointer-events-none">
+          Press back again to exit
+        </div>
+      )}
     </div>
   );
 }
