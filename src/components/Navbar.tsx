@@ -140,10 +140,15 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <img
                   src={user.user_metadata.avatar_url}
                   alt="Profile"
-                  className="w-4 h-4 rounded-full object-cover"
+                  referrerPolicy="no-referrer"
+                  className="w-6 h-6 rounded-full object-cover ring-1 ring-white/30"
                 />
+              ) : user ? (
+                <span className="w-6 h-6 rounded-full bg-emerald-500 text-black font-black text-xs flex items-center justify-center">
+                  {(user.email || 'U')[0].toUpperCase()}
+                </span>
               ) : (
-                <UserIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <UserIcon className="w-4 h-4 text-emerald-400 shrink-0" />
               )}
               <span className="hidden min-[400px]:inline truncate max-w-[90px]">
                 {user ? user.user_metadata?.full_name?.split(' ')[0] || 'Account' : 'Sign In'}

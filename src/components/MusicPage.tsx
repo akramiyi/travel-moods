@@ -29,6 +29,11 @@ import {
   ArrowLeft,
   ListPlus,
   Trash2,
+  Home,
+  Library,
+  Plus,
+  Music,
+  Users,
 } from 'lucide-react';
 import {
   User as SupabaseUser,
@@ -137,6 +142,36 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   });
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [playlistToast, setPlaylistToast] = useState<string | null>(null);
+  const [bottomNav, setBottomNav] = useState<'home' | 'search' | 'library'>('home');
+  const [showCreateSheet, setShowCreateSheet] = useState(false);
+  const [showNamePrompt, setShowNamePrompt] = useState(false);
+  const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
+  const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
+  const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  const activeCustomPlaylist = useMemo(
+    () => customPlaylists.find((p) => p.id === activePlaylistId) || null,
+    [customPlaylists, activePlaylistId]
+  );
+
+  const handleAddTrackToPlaylist = async (playlistId: string, track: Track) => {
+    if (user) await addTrackToPlaylistInDb(user.id, playlistId, track);
+    setCustomPlaylists((prev) => {
+      const next = prev.map((pl) =>
+        pl.id === playlistId && !pl.tracks.some((t) => t.id === track.id)
+          ? { ...pl, tracks: [...pl.tracks, track] }
+          : pl
+      );
+      try {
+        localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+    setPlaylistToast(`Added "${track.title}"`);
+    window.setTimeout(() => setPlaylistToast(null), 1800);
+  };
 
   useEffect(() => {
     if (!user) return;
@@ -438,8 +473,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   );
 
   return (
-    <div className="fixed inset-x-0 top-14 sm:top-16 bottom-0 [@media(max-height:500px)]:top-12 z-20 bg-gradient-to-b from-slate-950 via-[#09090f] to-black overflow-y-auto">
-      <div className="max-w-6xl mx-auto px-4 sm:px-8 pt-5 sm:pt-7 pb-36 sm:pb-28 space-y-8">
+    <div
+      ref={scrollContainerRef}
+      className="fixed inset-x-0 top-14 sm:top-16 bottom-0 [@media(max-height:500px)]:top-12 z-20 bg-gradient-to-b from-slate-950 via-[#09090f] to-black overflow-y-auto"
+    >
+      <div className="max-w-6xl mx-auto px-4 sm:px-8 pt-5 sm:pt-7 pb-44 sm:pb-36 space-y-8">
         {/* Hero & Global Search Bar */}
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
@@ -465,6 +503,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               </label>
               <Search className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
+                ref={searchInputRef}
                 id="music-page-search"
                 name="musicSearch"
                 type="text"
@@ -1169,6 +1208,344 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           )}
         </section>
       </div>
+
+      {/* Your Library View Overlay */}
+      {bottomNav === 'library' && !activeCustomPlaylist && (
+        <div className="fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 bg-slate-950/95 backdrop-blur-xl overflow-y-auto px-4 sm:px-8 py-5 space-y-5">
+          <div className="max-w-4xl mx-auto space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl font-black text-white">Your Library</h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setNewPlaylistName(`My playlist #${customPlaylists.length + 1}`);
+                  setShowNamePrompt(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white text-black text-xs font-bold cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New Playlist</span>
+              </button>
+            </div>
+
+            {likedSongs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onPlayQueue(likedSongs, 0, 'Liked Songs')}
+                className="w-full p-3.5 rounded-2xl bg-gradient-to-r from-indigo-900/70 to-emerald-900/60 border border-white/15 flex items-center justify-between text-left cursor-pointer"
+              >
+                <div>
+                  <p className="text-sm font-bold text-white">Liked Songs</p>
+                  <p className="text-xs text-white/70">{likedSongs.length} songs</p>
+                </div>
+                <span className="w-9 h-9 rounded-full bg-emerald-500 text-black flex items-center justify-center">
+                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                </span>
+              </button>
+            )}
+
+            <div className="space-y-2">
+              {customPlaylists.length === 0 ? (
+                <p className="text-xs text-slate-400 py-6 text-center">
+                  No playlists yet. Tap Create below to make your first playlist!
+                </p>
+              ) : (
+                customPlaylists.map((pl) => (
+                  <div
+                    key={pl.id}
+                    className="p-3 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-between gap-3"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setActivePlaylistId(pl.id)}
+                      className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <div className="w-12 h-12 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
+                        <Music className="w-5 h-5 text-slate-300" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-white truncate">{pl.name}</p>
+                        <p className="text-xs text-slate-400">
+                          Playlist • {pl.tracks.length} {pl.tracks.length === 1 ? 'song' : 'songs'}
+                        </p>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeletePlaylist(pl.id)}
+                      className="p-2 rounded-full text-slate-400 hover:text-red-400 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pic-4 Style Custom Playlist Detail View */}
+      {activeCustomPlaylist && (
+        <div className="fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 bg-gradient-to-b from-slate-900 via-slate-950 to-black overflow-y-auto px-4 sm:px-8 py-5 pb-32">
+          <div className="max-w-3xl mx-auto space-y-5">
+            <button
+              type="button"
+              onClick={() => setActivePlaylistId(null)}
+              className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-4">
+              <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
+                <Music className="w-9 h-9 text-slate-400" />
+              </div>
+              <div className="min-w-0 flex-1 space-y-2">
+                <h2 className="text-2xl font-black text-white truncate">{activeCustomPlaylist.name}</h2>
+                <div className="flex items-center gap-2">
+                  {user?.user_metadata?.avatar_url && (
+                    <img
+                      src={user.user_metadata.avatar_url}
+                      alt="Owner"
+                      referrerPolicy="no-referrer"
+                      className="w-5 h-5 rounded-full object-cover"
+                    />
+                  )}
+                  <span className="text-xs text-slate-300 font-semibold">
+                    {user?.user_metadata?.full_name || user?.email || 'Travel Moods Listener'}
+                  </span>
+                </div>
+                {activeCustomPlaylist.tracks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onPlayQueue(activeCustomPlaylist.tracks, 0, activeCustomPlaylist.name)}
+                    className="px-4 py-1.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-bold cursor-pointer"
+                  >
+                    Play All ({activeCustomPlaylist.tracks.length})
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {activeCustomPlaylist.tracks.length > 0 && (
+              <div className="space-y-1.5">
+                {activeCustomPlaylist.tracks.map((t, idx) => (
+                  <button
+                    key={`${t.id}-${idx}`}
+                    type="button"
+                    onClick={() => onPlayQueue(activeCustomPlaylist.tracks, idx, activeCustomPlaylist.name)}
+                    className="w-full p-2.5 rounded-xl bg-white/5 hover:bg-white/10 flex items-center gap-3 text-left cursor-pointer"
+                  >
+                    <img src={t.coverUrl || '/pwa-512x512.png'} alt={t.title} className="w-10 h-10 rounded-lg object-cover" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-white truncate">{t.title}</p>
+                      <p className="text-[11px] text-slate-400 truncate">{t.artist}</p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="space-y-2.5 pt-2">
+              <h3 className="text-sm font-bold text-white">Recommended Songs</h3>
+              <div className="space-y-1.5">
+                {popularSongs.slice(0, 8).map((t) => (
+                  <div
+                    key={`rec-${t.id}`}
+                    className="p-2 rounded-xl bg-white/5 hover:bg-white/10 flex items-center gap-3"
+                  >
+                    <img src={t.coverUrl || '/pwa-512x512.png'} alt={t.title} className="w-10 h-10 rounded-lg object-cover shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-white truncate">{t.title}</p>
+                      <p className="text-[11px] text-slate-400 truncate">{t.artist}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleAddTrackToPlaylist(activeCustomPlaylist.id, t)}
+                      className="p-2 rounded-full border border-white/25 text-white hover:bg-white hover:text-black transition-colors cursor-pointer shrink-0"
+                      title="Add to playlist"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pic-2 Style Create Bottom Sheet */}
+      {showCreateSheet && (
+        <div
+          onClick={() => setShowCreateSheet(false)}
+          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm flex items-end justify-center pb-16 px-3"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-[#242424] border border-white/10 p-4 space-y-3 shadow-2xl"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setShowCreateSheet(false);
+                setNewPlaylistName(`My playlist #${customPlaylists.length + 1}`);
+                setShowNamePrompt(true);
+              }}
+              className="w-full flex items-center gap-3.5 p-2 rounded-xl hover:bg-white/10 text-left cursor-pointer"
+            >
+              <span className="w-11 h-11 rounded-full bg-white/10 flex items-center justify-center shrink-0">
+                <Music className="w-5 h-5 text-white" />
+              </span>
+              <div>
+                <p className="text-sm font-bold text-white">Playlist</p>
+                <p className="text-xs text-slate-400">Create a playlist with songs</p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowCreateSheet(false);
+                setNewPlaylistName(`Collab Mix #${customPlaylists.length + 1}`);
+                setShowNamePrompt(true);
+              }}
+              className="w-full flex items-center gap-3.5 p-2 rounded-xl hover:bg-white/10 text-left cursor-pointer"
+            >
+              <span className="w-11 h-11 rounded-full bg-white/10 flex items-center justify-center shrink-0">
+                <Users className="w-5 h-5 text-white" />
+              </span>
+              <div>
+                <p className="text-sm font-bold text-white">Collaborative playlist</p>
+                <p className="text-xs text-slate-400">Create a playlist together with friends</p>
+              </div>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Pic-3 Style "Give your playlist a name" Modal */}
+      {showNamePrompt && (
+        <div
+          onClick={() => setShowNamePrompt(false)}
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-6"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const name = newPlaylistName.trim();
+              if (!name) return;
+              setShowNamePrompt(false);
+              setNewPlaylistName('');
+              let created: CustomPlaylist | null = null;
+              if (user) created = await createPlaylistInDb(user.id, name);
+              if (!created) created = { id: `pl-${Date.now()}`, name, tracks: [] };
+              setCustomPlaylists((prev) => {
+                const next = [created!, ...prev];
+                try {
+                  localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(next));
+                } catch {
+                  // Ignore
+                }
+                return next;
+              });
+              setActivePlaylistId(created.id);
+            }}
+            className="w-full max-w-sm text-center space-y-6"
+          >
+            <h3 className="text-xl font-bold text-white">Give your playlist a name</h3>
+            <input
+              type="text"
+              autoFocus
+              value={newPlaylistName}
+              onChange={(e) => setNewPlaylistName(e.target.value)}
+              className="w-full bg-transparent border-b-2 border-white/40 focus:border-white text-center text-2xl font-bold text-white py-2 focus:outline-none"
+            />
+            <div className="flex items-center justify-center gap-4">
+              <button
+                type="button"
+                onClick={() => setShowNamePrompt(false)}
+                className="px-6 py-2.5 rounded-full border border-white/30 text-sm font-bold text-white hover:bg-white/10 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-7 py-2.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black text-sm font-bold cursor-pointer"
+              >
+                Create
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Spotify-Style Fixed Bottom Navigation Bar (Home | Search | Your Library | Create) */}
+      <nav
+        aria-label="Music navigation"
+        className="fixed bottom-0 inset-x-0 z-40 h-14 bg-black/95 backdrop-blur-xl border-t border-white/10 flex items-center justify-around text-[11px] font-medium"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setBottomNav('home');
+            setActivePlaylistId(null);
+            setShowCreateSheet(false);
+            scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          className={`flex flex-col items-center gap-0.5 cursor-pointer ${
+            bottomNav === 'home' && !activeCustomPlaylist ? 'text-white' : 'text-slate-400'
+          }`}
+        >
+          <Home className="w-5 h-5" />
+          <span>Home</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setBottomNav('search');
+            setActivePlaylistId(null);
+            setShowCreateSheet(false);
+            scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+            window.setTimeout(() => searchInputRef.current?.focus(), 120);
+          }}
+          className={`flex flex-col items-center gap-0.5 cursor-pointer ${
+            bottomNav === 'search' ? 'text-white' : 'text-slate-400'
+          }`}
+        >
+          <Search className="w-5 h-5" />
+          <span>Search</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setBottomNav('library');
+            setActivePlaylistId(null);
+            setShowCreateSheet(false);
+          }}
+          className={`flex flex-col items-center gap-0.5 cursor-pointer ${
+            bottomNav === 'library' || activeCustomPlaylist ? 'text-white' : 'text-slate-400'
+          }`}
+        >
+          <Library className="w-5 h-5" />
+          <span>Your Library</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setShowCreateSheet((p) => !p)}
+          className={`flex flex-col items-center gap-0.5 cursor-pointer ${
+            showCreateSheet ? 'text-white' : 'text-slate-400'
+          }`}
+        >
+          {showCreateSheet ? <X className="w-5 h-5" /> : <Plus className="w-5 h-5" />}
+          <span>{showCreateSheet ? 'Close' : 'Create'}</span>
+        </button>
+      </nav>
     </div>
   );
 };
