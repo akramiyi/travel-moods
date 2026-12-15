@@ -91,14 +91,74 @@ export async function removeLikedSongFromDb(userId: string, trackId: string) {
   await supabase.from('liked_songs').delete().eq('user_id', userId).eq('track_id', trackId);
 }
 
+interface LocalPlaylistMeta {
+  description?: string;
+  coverUrl?: string;
+  isPrivate?: boolean;
+}
+
+function getLocalPlaylistMetaMap(): Record<string, LocalPlaylistMeta> {
+  try {
+    const raw = localStorage.getItem('travel_moods_playlist_meta');
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function setLocalPlaylistMeta(playlistId: string, meta: LocalPlaylistMeta) {
+  try {
+    const map = getLocalPlaylistMetaMap();
+    map[playlistId] = { ...map[playlistId], ...meta };
+    localStorage.setItem('travel_moods_playlist_meta', JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function uploadPlaylistCoverToSupabase(
+  userId: string,
+  playlistId: string,
+  dataUrl: string
+): Promise<string> {
+  if (!supabase || !dataUrl.startsWith('data:')) return dataUrl;
+  try {
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    const path = `${userId}/${playlistId}-${Date.now()}.jpg`;
+    const { error } = await supabase.storage
+      .from('playlist-covers')
+      .upload(path, blob, { upsert: true, contentType: 'image/jpeg' });
+    if (!error) {
+      const { data: pub } = supabase.storage.from('playlist-covers').getPublicUrl(path);
+      if (pub?.publicUrl) return pub.publicUrl;
+    }
+  } catch {
+    // Fallback to compressed dataUrl if Storage bucket is not configured
+  }
+  return dataUrl;
+}
+
 export async function fetchUserPlaylistsFromDb(userId: string): Promise<CustomPlaylist[]> {
   if (!supabase) return [];
-  const { data: pls, error } = await supabase
+  let pls: any[] | null = null;
+  const fullRes = await supabase
     .from('playlists')
-    .select('id, name, created_at')
+    .select('id, name, description, cover_url, is_private, created_at')
     .eq('user_id', userId)
     .order('created_at', { ascending: false });
-  if (error || !pls) return [];
+
+  if (!fullRes.error && fullRes.data) {
+    pls = fullRes.data;
+  } else {
+    const basicRes = await supabase
+      .from('playlists')
+      .select('id, name, created_at')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
+    if (basicRes.error || !basicRes.data) return [];
+    pls = basicRes.data;
+  }
 
   const { data: items } = await supabase
     .from('playlist_tracks')
@@ -113,11 +173,20 @@ export async function fetchUserPlaylistsFromDb(userId: string): Promise<CustomPl
     tracksByPlaylist.set(row.playlist_id, list);
   }
 
-  return pls.map((p: any) => ({
-    id: String(p.id),
-    name: String(p.name),
-    tracks: tracksByPlaylist.get(p.id) || [],
-  }));
+  const localMeta = getLocalPlaylistMetaMap();
+
+  return pls.map((p: any) => {
+    const id = String(p.id);
+    const meta = localMeta[id] || {};
+    return {
+      id,
+      name: String(p.name),
+      tracks: tracksByPlaylist.get(p.id) || [],
+      description: typeof p.description === 'string' ? p.description : meta.description,
+      coverUrl: typeof p.cover_url === 'string' && p.cover_url ? p.cover_url : meta.coverUrl,
+      isPrivate: typeof p.is_private === 'boolean' ? p.is_private : meta.isPrivate,
+    };
+  });
 }
 
 export async function createPlaylistInDb(userId: string, name: string): Promise<CustomPlaylist | null> {
@@ -136,9 +205,44 @@ export async function deletePlaylistInDb(userId: string, playlistId: string) {
   await supabase.from('playlists').delete().eq('user_id', userId).eq('id', playlistId);
 }
 
-export async function updatePlaylistNameInDb(userId: string, playlistId: string, name: string) {
-  if (!supabase) return;
-  await supabase.from('playlists').update({ name }).eq('user_id', userId).eq('id', playlistId);
+export async function updatePlaylistDetailsInDb(
+  userId: string,
+  playlistId: string,
+  details: { name: string; description?: string; coverUrl?: string; isPrivate?: boolean }
+): Promise<string | undefined> {
+  let finalCover = details.coverUrl;
+  if (finalCover && finalCover.startsWith('data:')) {
+    finalCover = await uploadPlaylistCoverToSupabase(userId, playlistId, finalCover);
+  }
+
+  setLocalPlaylistMeta(playlistId, {
+    description: details.description,
+    coverUrl: finalCover,
+    isPrivate: details.isPrivate,
+  });
+
+  if (!supabase) return finalCover;
+
+  const fullUpdate = await supabase
+    .from('playlists')
+    .update({
+      name: details.name,
+      description: details.description ?? null,
+      cover_url: finalCover ?? null,
+      is_private: Boolean(details.isPrivate),
+    })
+    .eq('user_id', userId)
+    .eq('id', playlistId);
+
+  if (fullUpdate.error) {
+    await supabase
+      .from('playlists')
+      .update({ name: details.name })
+      .eq('user_id', userId)
+      .eq('id', playlistId);
+  }
+
+  return finalCover;
 }
 
 export async function removeTrackFromPlaylistInDb(userId: string, playlistId: string, trackId: string) {

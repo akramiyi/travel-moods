@@ -56,7 +56,7 @@ import {
   createPlaylistInDb,
   deletePlaylistInDb,
   addTrackToPlaylistInDb,
-  updatePlaylistNameInDb,
+  updatePlaylistDetailsInDb,
   removeTrackFromPlaylistInDb,
   getDisplayUsername,
   getOrCreateUsername,
@@ -481,7 +481,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     if (!activeCustomPlaylist) return;
     if (!requireAuth('Please sign up or sign in to edit playlists.')) return;
     const trimmedName = editPlName.trim() || activeCustomPlaylist.name;
-    await updatePlaylistNameInDb(user!.id, activeCustomPlaylist.id, trimmedName);
+    const savedCover = await updatePlaylistDetailsInDb(user!.id, activeCustomPlaylist.id, {
+      name: trimmedName,
+      description: editPlDesc.trim(),
+      coverUrl: editPlCover || undefined,
+      isPrivate: editPlPrivate,
+    });
     setCustomPlaylists((prev) => {
       const next = prev.map((pl) =>
         pl.id === activeCustomPlaylist.id
@@ -489,7 +494,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               ...pl,
               name: trimmedName,
               description: editPlDesc.trim(),
-              coverUrl: editPlCover || undefined,
+              coverUrl: savedCover || editPlCover || undefined,
               isPrivate: editPlPrivate,
             }
           : pl
@@ -1095,8 +1100,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         }`}
                         title={pl.name}
                       >
-                        <div className="w-12 h-12 rounded bg-[#282828] flex items-center justify-center shrink-0">
-                          <Music className="w-5 h-5 text-[#b3b3b3]" />
+                        <div className="w-12 h-12 rounded bg-[#282828] flex items-center justify-center shrink-0 overflow-hidden">
+                          {pl.coverUrl ? (
+                            <img src={pl.coverUrl} alt={pl.name} className="w-full h-full object-cover" />
+                          ) : (
+                            <Music className="w-5 h-5 text-[#b3b3b3]" />
+                          )}
                         </div>
                         {!sidebarCollapsed && (
                           <div className="min-w-0">
@@ -2058,8 +2067,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       onClick={() => setActivePlaylistId(pl.id)}
                       className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
                     >
-                      <div className="w-12 h-12 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
-                        <Music className="w-5 h-5 text-slate-300" />
+                      <div className="w-12 h-12 rounded-xl bg-white/10 flex items-center justify-center shrink-0 overflow-hidden">
+                        {pl.coverUrl ? (
+                          <img src={pl.coverUrl} alt={pl.name} className="w-full h-full object-cover" />
+                        ) : (
+                          <Music className="w-5 h-5 text-slate-300" />
+                        )}
                       </div>
                       <div className="min-w-0">
                         <p className="text-sm font-bold text-white truncate">{pl.name}</p>
@@ -2150,8 +2163,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       }}
                       className="p-3 rounded-lg bg-[#181818] hover:bg-[#242424] text-left transition-colors cursor-pointer"
                     >
-                      <div className="w-full aspect-square rounded-md bg-[#282828] flex items-center justify-center mb-2.5">
-                        <Music className="w-10 h-10 text-[#b3b3b3]" />
+                      <div className="w-full aspect-square rounded-md bg-[#282828] flex items-center justify-center mb-2.5 overflow-hidden">
+                        {pl.coverUrl ? (
+                          <img src={pl.coverUrl} alt={pl.name} className="w-full h-full object-cover" />
+                        ) : (
+                          <Music className="w-10 h-10 text-[#b3b3b3]" />
+                        )}
                       </div>
                       <p className="text-sm font-semibold text-white truncate">{pl.name}</p>
                       <p className="text-xs text-[#b3b3b3] truncate">
