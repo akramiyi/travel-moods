@@ -267,7 +267,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 overflow-y-auto text-white transition-colors duration-700"
+      className="fixed inset-0 z-50 overflow-y-auto overscroll-none text-white transition-colors duration-700"
       style={{
         background: `linear-gradient(180deg, ${bgColor} 0%, #090d16 65%, #05070c 100%)`,
       }}
