@@ -49,6 +49,7 @@ import {
   Check,
   PanelRightClose,
   PanelRightOpen,
+  MoreHorizontal,
 } from 'lucide-react';
 import {
   User as SupabaseUser,
@@ -60,11 +61,14 @@ import {
   addTrackToPlaylistInDb,
   updatePlaylistDetailsInDb,
   removeTrackFromPlaylistInDb,
+  upsertLikedSongInDb,
+  removeLikedSongFromDb,
   getDisplayUsername,
   getOrCreateUsername,
 } from '../utils/supabaseClient';
 import {
   buildPlaylistShareUrl,
+  buildSongShareUrl,
   openWhatsAppShare,
   copyShareLink,
   nativeShare,
@@ -226,6 +230,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [loadingMoreRecs, setLoadingMoreRecs] = useState(false);
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false);
   const [savingPlaylistDetails, setSavingPlaylistDetails] = useState(false);
+  const [openTrackMenuId, setOpenTrackMenuId] = useState<string | null>(null);
   const [rightLyricsLines, setRightLyricsLines] = useState<string[]>([]);
   const [username, setUsername] = useState<string>(() => getDisplayUsername(user));
   const [sharedPlaylistView, setSharedPlaylistView] = useState<{
@@ -455,6 +460,43 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     }, 300);
     return () => window.clearTimeout(timer);
   }, [addSearchQuery, showAddToPlaylist]);
+
+  const parseDurationToSeconds = (dur?: string): number => {
+    if (!dur) return 0;
+    const parts = dur.split(':').map((n) => parseInt(n, 10));
+    if (parts.some((n) => Number.isNaN(n))) return 0;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return 0;
+  };
+
+  const formatPlaylistStats = (tracks: Track[]): string => {
+    const totalSec = tracks.reduce((sum, t) => sum + parseDurationToSeconds(t.duration), 0);
+    const countLabel = `${tracks.length} ${tracks.length === 1 ? 'song' : 'songs'}`;
+    if (totalSec <= 0) return countLabel;
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    if (hrs > 0) return `${countLabel}, ${hrs} hr ${mins} min`;
+    return `${countLabel}, ${mins} min ${secs} sec`;
+  };
+
+  const toggleLikeFromRow = (track: Track) => {
+    if (!requireAuth('Please sign up or sign in to like songs.')) return;
+    setLikedSongs((prev) => {
+      const exists = prev.some((t) => t.id === track.id);
+      const next = exists ? prev.filter((t) => t.id !== track.id) : [track, ...prev];
+      if (exists) removeLikedSongFromDb(user!.id, track.id);
+      else upsertLikedSongInDb(user!.id, track);
+      try {
+        localStorage.setItem('travel_moods_liked_songs', JSON.stringify(next));
+        window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  };
 
   const handleRemoveTrackFromPlaylist = async (playlistId: string, trackId: string) => {
     if (!requireAuth('Please sign up or sign in to edit playlists.')) return;
@@ -1123,6 +1165,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         <div className="w-12 h-12 rounded bg-[#282828] flex items-center justify-center shrink-0 overflow-hidden">
                           {pl.coverUrl ? (
                             <img src={pl.coverUrl} alt={pl.name} className="w-full h-full object-cover" />
+                          ) : pl.tracks.length >= 4 ? (
+                            <div className="w-full h-full grid grid-cols-2 grid-rows-2">
+                              {pl.tracks.slice(0, 4).map((tr, i) => (
+                                <img
+                                  key={`sidecol-${pl.id}-${i}`}
+                                  src={tr.coverUrl || '/pwa-512x512.png'}
+                                  alt=""
+                                  className="w-full h-full object-cover"
+                                />
+                              ))}
+                            </div>
+                          ) : pl.tracks[0]?.coverUrl ? (
+                            <img src={pl.tracks[0].coverUrl} alt={pl.name} className="w-full h-full object-cover" />
                           ) : (
                             <Music className="w-5 h-5 text-[#b3b3b3]" />
                           )}
@@ -2611,16 +2666,33 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             </button>
 
             <div className="flex items-end gap-4 sm:gap-5">
-              {/* Pic-2 Style Cover with "Choose photo" hover */}
+              {/* Pic-1 & Pic-2 Style Cover: Custom photo, or auto 2x2 collage of 4 songs, or 1st song */}
               <button
                 type="button"
                 onClick={() => openEditDetailsForPlaylist(activeCustomPlaylist)}
-                className="relative w-28 h-28 sm:w-36 sm:h-36 rounded-lg bg-[#282828] border border-white/10 flex items-center justify-center shrink-0 overflow-hidden shadow-2xl group cursor-pointer"
+                className="relative w-28 h-28 sm:w-40 sm:h-40 rounded-lg bg-[#282828] border border-white/10 flex items-center justify-center shrink-0 overflow-hidden shadow-2xl group cursor-pointer"
                 title="Choose photo"
               >
                 {activeCustomPlaylist.coverUrl ? (
                   <img
                     src={activeCustomPlaylist.coverUrl}
+                    alt={activeCustomPlaylist.name}
+                    className="w-full h-full object-cover"
+                  />
+                ) : activeCustomPlaylist.tracks.length >= 4 ? (
+                  <div className="w-full h-full grid grid-cols-2 grid-rows-2">
+                    {activeCustomPlaylist.tracks.slice(0, 4).map((tr, i) => (
+                      <img
+                        key={`collage-${i}`}
+                        src={tr.coverUrl || '/pwa-512x512.png'}
+                        alt=""
+                        className="w-full h-full object-cover"
+                      />
+                    ))}
+                  </div>
+                ) : activeCustomPlaylist.tracks[0]?.coverUrl ? (
+                  <img
+                    src={activeCustomPlaylist.tracks[0].coverUrl}
                     alt={activeCustomPlaylist.name}
                     className="w-full h-full object-cover"
                   />
@@ -2655,7 +2727,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     {activeCustomPlaylist.description}
                   </p>
                 )}
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   {user?.user_metadata?.avatar_url && (
                     <img
                       src={user.user_metadata.avatar_url}
@@ -2670,6 +2742,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   {username && (
                     <span className="text-xs font-mono text-[#1ed760]">@{username}</span>
                   )}
+                  <span className="text-xs text-[#b3b3b3]">
+                    • {formatPlaylistStats(activeCustomPlaylist.tracks)}
+                  </span>
                 </div>
 
                 {/* Pic-1 & Pic-4 Action Pills: + Add | Name and details | Play All | WhatsApp | Copy Link */}
@@ -2741,36 +2816,165 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
             {activeCustomPlaylist.tracks.length > 0 && (
               <div className="space-y-1">
-                {activeCustomPlaylist.tracks.map((t, idx) => (
-                  <div
-                    key={`${t.id}-${idx}`}
-                    className="w-full p-2 rounded-lg hover:bg-white/10 flex items-center gap-3 group transition-colors"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onPlayQueue(activeCustomPlaylist.tracks, idx, activeCustomPlaylist.name)}
-                      className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                {/* Pic-2 Spotify Table Header (# | Title | Album | Date added | Clock) */}
+                <div className="grid grid-cols-[24px_1fr_auto] sm:grid-cols-[28px_2fr_1.2fr_1fr_auto] items-center gap-3 px-3 py-2 border-b border-white/10 text-xs font-medium text-[#b3b3b3]">
+                  <span className="text-center">#</span>
+                  <span>Title</span>
+                  <span className="hidden sm:block truncate">Album</span>
+                  <span className="hidden sm:block truncate">Date added</span>
+                  <span className="flex items-center justify-end pr-6">
+                    <Clock className="w-4 h-4" />
+                  </span>
+                </div>
+
+                {activeCustomPlaylist.tracks.map((t, idx) => {
+                  const isLiked = likedSongs.some((x) => x.id === t.id);
+                  const isMenuOpen = openTrackMenuId === `${t.id}-${idx}`;
+                  return (
+                    <div
+                      key={`${t.id}-${idx}`}
+                      className="relative grid grid-cols-[24px_1fr_auto] sm:grid-cols-[28px_2fr_1.2fr_1fr_auto] items-center gap-3 px-3 py-2 rounded-md hover:bg-white/10 group transition-colors"
                     >
-                      <span className="w-5 text-xs font-mono text-[#b3b3b3] text-right shrink-0">
-                        {idx + 1}
+                      <button
+                        type="button"
+                        onClick={() => onPlayQueue(activeCustomPlaylist.tracks, idx, activeCustomPlaylist.name)}
+                        className="flex items-center justify-center text-xs font-mono text-[#b3b3b3] group-hover:text-white cursor-pointer"
+                        title="Play"
+                      >
+                        <span className="group-hover:hidden">{idx + 1}</span>
+                        <Play className="w-3.5 h-3.5 fill-current hidden group-hover:block text-white" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onPlayQueue(activeCustomPlaylist.tracks, idx, activeCustomPlaylist.name)}
+                        className="flex items-center gap-3 min-w-0 text-left cursor-pointer"
+                      >
+                        <img
+                          src={t.coverUrl || '/pwa-512x512.png'}
+                          alt={t.title}
+                          className="w-10 h-10 rounded object-cover shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-white truncate">{t.title}</p>
+                          <p className="text-xs text-[#b3b3b3] truncate">{t.artist}</p>
+                        </div>
+                      </button>
+
+                      <span className="hidden sm:block text-xs text-[#b3b3b3] truncate">
+                        {t.album || 'Single'}
                       </span>
-                      <img src={t.coverUrl || '/pwa-512x512.png'} alt={t.title} className="w-10 h-10 rounded object-cover shrink-0" />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-white truncate">{t.title}</p>
-                        <p className="text-xs text-[#b3b3b3] truncate">{t.artist}</p>
+
+                      <span className="hidden sm:block text-xs text-[#b3b3b3] truncate">
+                        {(t as any).addedAt || 'Recently'}
+                      </span>
+
+                      <div className="flex items-center justify-end gap-2.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => toggleLikeFromRow(t)}
+                          aria-label={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+                          className={`w-5 h-5 rounded-full flex items-center justify-center cursor-pointer transition-opacity ${
+                            isLiked
+                              ? 'bg-[#1ed760] text-black opacity-100'
+                              : 'border border-white/30 text-white opacity-0 group-hover:opacity-100'
+                          }`}
+                          title={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+                        >
+                          {isLiked ? <Check className="w-3 h-3 stroke-[3]" /> : <Plus className="w-3 h-3" />}
+                        </button>
+                        <span className="text-xs font-mono text-[#b3b3b3] w-9 text-right tabular-nums">
+                          {t.duration && t.duration !== '0:00' ? t.duration : '3:30'}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="More options"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenTrackMenuId(isMenuOpen ? null : `${t.id}-${idx}`);
+                          }}
+                          className="p-1 rounded-full text-[#b3b3b3] hover:text-white hover:bg-white/10 opacity-70 sm:opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity"
+                          title="More options"
+                        >
+                          <MoreHorizontal className="w-4 h-4" />
+                        </button>
                       </div>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Remove ${t.title}`}
-                      onClick={() => handleRemoveTrackFromPlaylist(activeCustomPlaylist.id, t.id)}
-                      className="p-1.5 rounded-full text-[#b3b3b3] hover:text-red-400 opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity"
-                      title="Remove from playlist"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
+
+                      {/* Pic-4 Style Track Context Menu (...) */}
+                      {isMenuOpen && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute right-3 top-11 z-50 w-56 rounded-lg bg-[#282828] border border-white/10 shadow-2xl p-1 text-white text-xs"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenTrackMenuId(null);
+                              handleRemoveTrackFromPlaylist(activeCustomPlaylist.id, t.id);
+                            }}
+                            className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer text-red-300"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove from this playlist</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenTrackMenuId(null);
+                              toggleLikeFromRow(t);
+                            }}
+                            className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                          >
+                            <Heart className={`w-3.5 h-3.5 ${isLiked ? 'text-[#1ed760] fill-current' : ''}`} />
+                            <span>{isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setOpenTrackMenuId(null);
+                              const res = await searchMusicTracks(t.artist || t.title, 12);
+                              if (res.tracks.length > 0) {
+                                onPlayQueue(res.tracks, 0, `${t.title} Radio`);
+                              }
+                            }}
+                            className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                          >
+                            <Radio className="w-3.5 h-3.5" />
+                            <span>Go to song radio</span>
+                          </button>
+                          <div className="my-1 border-t border-white/10" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenTrackMenuId(null);
+                              openWhatsAppShare(
+                                `🎵 Listen to "${t.title}" by ${t.artist} on Travel Moods!`,
+                                buildSongShareUrl(t, username || undefined)
+                              );
+                            }}
+                            className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer text-[#25D366]"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                            <span>Share on WhatsApp</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setOpenTrackMenuId(null);
+                              const ok = await copyShareLink(buildSongShareUrl(t, username || undefined));
+                              setPlaylistToast(ok ? 'Song link copied!' : 'Copy failed');
+                              window.setTimeout(() => setPlaylistToast(null), 1800);
+                            }}
+                            className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copy song link</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
 
