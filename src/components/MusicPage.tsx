@@ -2898,10 +2898,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           type="button"
                           onClick={() => toggleLikeFromRow(t)}
                           aria-label={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
-                          className={`w-5 h-5 rounded-full flex items-center justify-center cursor-pointer transition-opacity ${
+                          className={`w-5 h-5 rounded-full flex items-center justify-center cursor-pointer transition-opacity opacity-0 group-hover:opacity-100 ${
                             isLiked
-                              ? 'bg-[#1ed760] text-black opacity-100'
-                              : 'border border-white/30 text-white opacity-0 group-hover:opacity-100'
+                              ? 'bg-[#1ed760] text-black'
+                              : 'border border-white/30 text-white'
                           }`}
                           title={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
                         >
