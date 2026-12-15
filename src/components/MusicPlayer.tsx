@@ -1603,11 +1603,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                     <h3 className="font-bold text-sm sm:text-base truncate text-white tracking-wide leading-tight">
                       {currentTrack.title}
                     </h3>
-                    {isNativeAudioTrack && (
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-[9px] font-mono shrink-0">
-                        {currentTrack.isPreview ? '30s BG' : 'BG MP3'}
-                      </span>
-                    )}
                   </div>
                   <p className="text-[11px] sm:text-xs text-white/75 truncate leading-snug">
                     {currentTrack.artist}
