@@ -497,11 +497,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   };
 
+  const isSameTrack = (a: Track, b: Track) =>
+    a.id === b.id || Boolean(a.track_id && b.track_id && a.track_id === b.track_id);
+
   const toggleLikeFromRow = (track: Track) => {
     if (!requireAuth('Please sign up or sign in to like songs.')) return;
     setLikedSongs((prev) => {
-      const exists = prev.some((t) => t.id === track.id);
-      const next = exists ? prev.filter((t) => t.id !== track.id) : [track, ...prev];
+      const exists = prev.some((t) => isSameTrack(t, track));
+      const next = exists ? prev.filter((t) => !isSameTrack(t, track)) : [track, ...prev];
       if (exists) removeLikedSongFromDb(user!.id, track.id);
       else upsertLikedSongInDb(user!.id, track);
       try {
@@ -2868,7 +2871,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 </div>
 
                 {activeCustomPlaylist.tracks.map((t, idx) => {
-                  const isLiked = likedSongs.some((x) => x.id === t.id);
+                  const isLiked = likedSongs.some((x) => isSameTrack(x, t));
                   const isMenuOpen = openTrackMenuId === `${t.id}-${idx}`;
                   return (
                     <div
