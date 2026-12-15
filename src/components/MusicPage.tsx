@@ -829,6 +829,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
     setIsSearching(true);
     setErrorMsg(null);
+    setActivePlaylistId(null);
+    setShowLikedView(false);
+    setShowProfileView(false);
+    setExpandedShelf(null);
+    setSelectedArtist(null);
+    setSelectedCollection(null);
+    setSharedPlaylistView(null);
     try {
       const res = await searchMusicTracks(q, 20);
       const localMatches = [...TRACK_LIST, ...xaliSeedTracks].filter((t) =>
@@ -872,6 +879,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     const q = searchInput.trim();
     if (!q) return;
     if (activeQuery === q && searchResults !== null) {
+      setActivePlaylistId(null);
+      setShowLikedView(false);
+      setShowProfileView(false);
+      setExpandedShelf(null);
+      setSelectedArtist(null);
+      setSelectedCollection(null);
+      setSharedPlaylistView(null);
       setSearchHistory((prev) => {
         const next = [q, ...prev.filter((item) => item.toLowerCase() !== q.toLowerCase())].slice(0, 8);
         try {
@@ -1734,157 +1748,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           </div>
         </section>
 
-        {/* Inline Artist Profile / Album Details View inside Center Panel */}
-        {(detailLoading || selectedArtist || selectedCollection) && (
-          <div
-            className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 ${
-              sidebarCollapsed ? 'lg:left-[88px]' : 'lg:left-[296px]'
-            } lg:top-16 lg:rounded-lg ${
-              activeTrack && activeTrack.id !== 'placeholder'
-                ? 'xl:right-[296px] lg:bottom-[72px]'
-                : 'lg:right-2 lg:bottom-2'
-            } bg-gradient-to-b from-[#1a3338] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 py-5 pb-32 lg:pb-10`}
-          >
-            <div className="max-w-3xl mx-auto space-y-5">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedArtist(null);
-                  setSelectedCollection(null);
-                }}
-                className="p-2 rounded-full bg-black/40 hover:bg-black/60 text-white cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Back</span>
-              </button>
-
-              {detailLoading ? (
-                <div className="py-16 text-center text-sm text-[#b3b3b3]">Loading details...</div>
-              ) : selectedCollection ? (
-                <>
-                  <div className="flex items-end gap-4">
-                    <img
-                      src={selectedCollection.coverUrl || '/pwa-512x512.png'}
-                      alt={selectedCollection.name}
-                      className="w-28 h-28 sm:w-36 sm:h-36 rounded-lg object-cover shadow-2xl"
-                    />
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-white/80">
-                        Album
-                      </span>
-                      <h3 className="text-2xl sm:text-3xl font-black text-white truncate">
-                        {selectedCollection.name}
-                      </h3>
-                      <p className="text-xs text-[#b3b3b3]">{selectedCollection.tracks.length} tracks</p>
-                      {selectedCollection.tracks.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onPlayQueue(selectedCollection.tracks, 0, selectedCollection.name);
-                            setSelectedCollection(null);
-                          }}
-                          className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#1ed760] hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
-                        >
-                          <Play className="w-4 h-4 fill-current" />
-                          <span>Play All</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    {selectedCollection.tracks.map((t, idx) => (
-                      <button
-                        key={`${t.id}-${idx}`}
-                        type="button"
-                        onClick={() => {
-                          onPlayQueue(selectedCollection.tracks, idx, selectedCollection.name);
-                          setSelectedCollection(null);
-                        }}
-                        className="w-full flex items-center gap-3 p-2.5 rounded-md hover:bg-white/10 text-left cursor-pointer"
-                      >
-                        <span className="w-5 text-xs font-mono text-[#b3b3b3] text-right">{idx + 1}</span>
-                        <img
-                          src={t.coverUrl || '/pwa-512x512.png'}
-                          alt={t.title}
-                          className="w-10 h-10 rounded object-cover"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm font-semibold text-white truncate">{t.title}</p>
-                          <p className="text-xs text-[#b3b3b3] truncate">{t.artist}</p>
-                        </div>
-                        <span className="text-xs font-mono text-[#b3b3b3]">{t.duration}</span>
-                      </button>
-                    ))}
-                  </div>
-                </>
-              ) : selectedArtist ? (
-                <>
-                  <div className="flex items-end gap-4">
-                    <img
-                      src={
-                        selectedArtist.coverUrl ||
-                        `https://ui-avatars.com/api/?name=${encodeURIComponent(selectedArtist.name)}&background=random&size=256`
-                      }
-                      alt={selectedArtist.name}
-                      onError={(e) => {
-                        e.currentTarget.onerror = null;
-                        e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(selectedArtist.name)}&background=random&size=256`;
-                      }}
-                      className="w-28 h-28 sm:w-36 sm:h-36 rounded-full object-cover shadow-2xl"
-                    />
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-white/80">
-                        Verified Artist
-                      </span>
-                      <h3 className="text-2xl sm:text-3xl font-black text-white truncate">
-                        {selectedArtist.name}
-                      </h3>
-                      {selectedArtist.topSongs.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onPlayQueue(selectedArtist.topSongs, 0, selectedArtist.name);
-                            setSelectedArtist(null);
-                          }}
-                          className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#1ed760] hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
-                        >
-                          <Play className="w-4 h-4 fill-current" />
-                          <span>Play Top Songs</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    {selectedArtist.topSongs.map((t, idx) => (
-                      <button
-                        key={`${t.id}-${idx}`}
-                        type="button"
-                        onClick={() => {
-                          onPlayQueue(selectedArtist.topSongs, idx, selectedArtist.name);
-                          setSelectedArtist(null);
-                        }}
-                        className="w-full flex items-center gap-3 p-2.5 rounded-md hover:bg-white/10 text-left cursor-pointer"
-                      >
-                        <span className="w-5 text-xs font-mono text-[#b3b3b3] text-right">{idx + 1}</span>
-                        <img
-                          src={t.coverUrl || '/pwa-512x512.png'}
-                          alt={t.title}
-                          className="w-10 h-10 rounded object-cover"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm font-semibold text-white truncate">{t.title}</p>
-                          <p className="text-xs text-[#b3b3b3] truncate">{t.album}</p>
-                        </div>
-                        <span className="text-xs font-mono text-[#b3b3b3]">{t.duration}</span>
-                      </button>
-                    ))}
-                  </div>
-                </>
-              ) : null}
-            </div>
-          </div>
-        )}
-
         {/* 4. Recent Songs Horizontal Shelf */}
         <section className="space-y-3 pb-4">
           <div className="flex items-center justify-between">
@@ -2347,14 +2210,161 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         </div>
       )}
 
+      {/* Inline Artist Profile / Album Details View inside Center Panel */}
+      {(detailLoading || selectedArtist || selectedCollection) && (
+        <div
+          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
+            activeTrack && activeTrack.id !== 'placeholder'
+              ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
+              : 'lg:right-2 lg:bottom-2'
+          } bg-gradient-to-b from-[#1a3338] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 py-5 pb-32 lg:pb-10`}
+        >
+          <div className="max-w-3xl mx-auto space-y-5">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedArtist(null);
+                setSelectedCollection(null);
+              }}
+              className="p-2 rounded-full bg-black/40 hover:bg-black/60 text-white cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+
+            {detailLoading ? (
+              <div className="py-16 text-center text-sm text-[#b3b3b3]">Loading details...</div>
+            ) : selectedCollection ? (
+              <>
+                <div className="flex items-end gap-4">
+                  <img
+                    src={selectedCollection.coverUrl || '/pwa-512x512.png'}
+                    alt={selectedCollection.name}
+                    className="w-28 h-28 sm:w-36 sm:h-36 rounded-lg object-cover shadow-2xl"
+                  />
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-white/80">
+                      Album
+                    </span>
+                    <h3 className="text-2xl sm:text-3xl font-black text-white truncate">
+                      {selectedCollection.name}
+                    </h3>
+                    <p className="text-xs text-[#b3b3b3]">{selectedCollection.tracks.length} tracks</p>
+                    {selectedCollection.tracks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onPlayQueue(selectedCollection.tracks, 0, selectedCollection.name);
+                          setSelectedCollection(null);
+                        }}
+                        className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#1ed760] hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
+                      >
+                        <Play className="w-4 h-4 fill-current" />
+                        <span>Play All</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  {selectedCollection.tracks.map((t, idx) => (
+                    <button
+                      key={`${t.id}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        onPlayQueue(selectedCollection.tracks, idx, selectedCollection.name);
+                        setSelectedCollection(null);
+                      }}
+                      className="w-full flex items-center gap-3 p-2.5 rounded-md hover:bg-white/10 text-left cursor-pointer"
+                    >
+                      <span className="w-5 text-xs font-mono text-[#b3b3b3] text-right">{idx + 1}</span>
+                      <img
+                        src={t.coverUrl || '/pwa-512x512.png'}
+                        alt={t.title}
+                        className="w-10 h-10 rounded object-cover"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-white truncate">{t.title}</p>
+                        <p className="text-xs text-[#b3b3b3] truncate">{t.artist}</p>
+                      </div>
+                      <span className="text-xs font-mono text-[#b3b3b3]">{t.duration}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : selectedArtist ? (
+              <>
+                <div className="flex items-end gap-4">
+                  <img
+                    src={
+                      selectedArtist.coverUrl ||
+                      `https://ui-avatars.com/api/?name=${encodeURIComponent(selectedArtist.name)}&background=random&size=256`
+                    }
+                    alt={selectedArtist.name}
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(selectedArtist.name)}&background=random&size=256`;
+                    }}
+                    className="w-28 h-28 sm:w-36 sm:h-36 rounded-full object-cover shadow-2xl"
+                  />
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-white/80">
+                      Verified Artist
+                    </span>
+                    <h3 className="text-2xl sm:text-3xl font-black text-white truncate">
+                      {selectedArtist.name}
+                    </h3>
+                    {selectedArtist.topSongs.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onPlayQueue(selectedArtist.topSongs, 0, selectedArtist.name);
+                          setSelectedArtist(null);
+                        }}
+                        className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#1ed760] hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
+                      >
+                        <Play className="w-4 h-4 fill-current" />
+                        <span>Play Top Songs</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  {selectedArtist.topSongs.map((t, idx) => (
+                    <button
+                      key={`${t.id}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        onPlayQueue(selectedArtist.topSongs, idx, selectedArtist.name);
+                        setSelectedArtist(null);
+                      }}
+                      className="w-full flex items-center gap-3 p-2.5 rounded-md hover:bg-white/10 text-left cursor-pointer"
+                    >
+                      <span className="w-5 text-xs font-mono text-[#b3b3b3] text-right">{idx + 1}</span>
+                      <img
+                        src={t.coverUrl || '/pwa-512x512.png'}
+                        alt={t.title}
+                        className="w-10 h-10 rounded object-cover"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-white truncate">{t.title}</p>
+                        <p className="text-xs text-[#b3b3b3] truncate">{t.album}</p>
+                      </div>
+                      <span className="text-xs font-mono text-[#b3b3b3]">{t.duration}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : null}
+          </div>
+        </div>
+      )}
+
       {/* Spotify-Style User Profile Inline View */}
       {showProfileView && user && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 ${
-            sidebarCollapsed ? 'lg:left-[88px]' : 'lg:left-[296px]'
-          } lg:top-16 lg:rounded-lg ${
+          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
             activeTrack && activeTrack.id !== 'placeholder'
-              ? 'xl:right-[296px] lg:bottom-[72px]'
+              ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
           } bg-gradient-to-b from-[#2b3a42] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
         >
@@ -2435,11 +2445,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Spotify-Style Liked Songs Inline Center View */}
       {showLikedView && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 ${
-            sidebarCollapsed ? 'lg:left-[88px]' : 'lg:left-[296px]'
-          } lg:top-16 lg:rounded-lg ${
+          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
             activeTrack && activeTrack.id !== 'placeholder'
-              ? 'xl:right-[296px] lg:bottom-[72px]'
+              ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
           } bg-gradient-to-b from-[#3b208c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
         >
@@ -2533,11 +2541,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Spotify-Style "Show all" Expanded Grid View */}
       {expandedShelf && !activeCustomPlaylist && !showLikedView && (
         <div
-          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 ${
-            sidebarCollapsed ? 'lg:left-[88px]' : 'lg:left-[296px]'
-          } lg:top-16 lg:rounded-lg ${
+          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
             activeTrack && activeTrack.id !== 'placeholder'
-              ? 'xl:right-[296px] lg:bottom-[72px]'
+              ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
           } bg-gradient-to-b from-[#1a2a2c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 py-5 pb-32 lg:pb-10`}
         >
@@ -2697,11 +2703,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Shared Playlist Deep-Link View */}
       {sharedPlaylistView && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 ${
-            sidebarCollapsed ? 'lg:left-[88px]' : 'lg:left-[296px]'
-          } lg:top-16 lg:rounded-lg ${
+          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
             activeTrack && activeTrack.id !== 'placeholder'
-              ? 'xl:right-[296px] lg:bottom-[72px]'
+              ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
           } bg-gradient-to-b from-[#1e3a4a] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
         >
