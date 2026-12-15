@@ -370,13 +370,20 @@ export async function checkUsernameAvailable(
       const { data, error } = await supabase
         .from('usernames')
         .select('user_id')
-        .eq('username', normalized)
-        .maybeSingle();
-      if (!error && data && data.user_id !== currentUserId) {
+        .ilike('username', normalized)
+        .limit(5);
+      if (error) {
+        return {
+          available: false,
+          normalized,
+          reason: `Check failed (${error.message})`,
+        };
+      }
+      if (data && data.some((row: any) => row.user_id !== currentUserId)) {
         return { available: false, normalized, reason: `@${normalized} is unavailable` };
       }
     } catch {
-      // Ignore if table not yet created
+      return { available: false, normalized, reason: 'Could not verify username' };
     }
   }
 
@@ -443,8 +450,11 @@ export async function updateUsername(user: User, rawUsername: string): Promise<s
     const { error: tblErr } = await supabase
       .from('usernames')
       .upsert({ user_id: user.id, username: finalName }, { onConflict: 'user_id' });
-    if (tblErr && (tblErr.code === '23505' || tblErr.message?.toLowerCase().includes('duplicate'))) {
-      throw new Error(`@${finalName} is unavailable (already taken)`);
+    if (tblErr) {
+      if (tblErr.code === '23505' || tblErr.message?.toLowerCase().includes('duplicate')) {
+        throw new Error(`@${finalName} is unavailable (already taken)`);
+      }
+      throw new Error(tblErr.message || 'Could not save username');
     }
     const { error } = await supabase.auth.updateUser({ data: { username: finalName } });
     if (error) throw error;
