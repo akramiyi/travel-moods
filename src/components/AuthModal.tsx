@@ -12,9 +12,10 @@ interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   user: User | null;
+  notice?: string | null;
 }
 
-export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user }) => {
+export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, notice }) => {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -91,6 +92,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user }) =
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {!user && notice && (
+          <div className="px-3.5 py-2.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-xs font-medium text-amber-200">
+            {notice}
+          </div>
+        )}
 
         {user ? (
           <div className="space-y-4">

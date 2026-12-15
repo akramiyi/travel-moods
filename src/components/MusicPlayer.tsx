@@ -129,6 +129,7 @@ interface MusicPlayerProps {
   isZenMode?: boolean;
   onToggleZenMode?: () => void;
   user?: User | null;
+  onRequireAuth?: (msg?: string) => void;
 }
 
 const SLEEP_OPTIONS = [0, 15, 30, 45, 60];
@@ -146,6 +147,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   isZenMode,
   onToggleZenMode,
   user,
+  onRequireAuth,
 }) => {
   const [currentPlaylist, setCurrentPlaylist] = useState<Track[]>(TRACK_LIST);
   const [currentPlaylistName, setCurrentPlaylistName] = useState<string>('default');
@@ -208,13 +210,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const toggleLikeTrack = useCallback(
     (track: Track) => {
       if (!track || track.id === 'placeholder') return;
+      if (!user) {
+        onRequireAuth?.('Please sign up or sign in to like songs.');
+        return;
+      }
       setLikedSongs((prev) => {
         const exists = prev.some((t) => t.id === track.id);
         const next = exists ? prev.filter((t) => t.id !== track.id) : [track, ...prev];
-        if (user) {
-          if (exists) removeLikedSongFromDb(user.id, track.id);
-          else upsertLikedSongInDb(user.id, track);
-        }
+        if (exists) removeLikedSongFromDb(user.id, track.id);
+        else upsertLikedSongInDb(user.id, track);
         try {
           localStorage.setItem('travel_moods_liked_songs', JSON.stringify(next));
           window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
@@ -224,7 +228,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         return next;
       });
     },
-    [user]
+    [user, onRequireAuth]
   );
 
   // Background & Screen Wake Lock States

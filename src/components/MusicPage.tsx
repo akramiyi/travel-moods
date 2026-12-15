@@ -73,6 +73,7 @@ interface MusicPageProps {
   currentTrackId?: string;
   isPlaying: boolean;
   user?: SupabaseUser | null;
+  onRequireAuth?: (msg?: string) => void;
   onPlayQueue: (tracks: Track[], index: number, label: string) => void;
 }
 
@@ -80,6 +81,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   currentTrackId,
   isPlaying,
   user,
+  onRequireAuth,
   onPlayQueue,
 }) => {
   const [searchInput, setSearchInput] = useState('');
@@ -154,8 +156,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     [customPlaylists, activePlaylistId]
   );
 
+  const requireAuth = useCallback(
+    (msg = 'Please sign up or sign in first.') => {
+      if (user) return true;
+      onRequireAuth?.(msg);
+      return false;
+    },
+    [user, onRequireAuth]
+  );
+
   const handleAddTrackToPlaylist = async (playlistId: string, track: Track) => {
-    if (user) await addTrackToPlaylistInDb(user.id, playlistId, track);
+    if (!requireAuth('Please sign up or sign in to add songs to a playlist.')) return;
+    await addTrackToPlaylistInDb(user!.id, playlistId, track);
     setCustomPlaylists((prev) => {
       const next = prev.map((pl) =>
         pl.id === playlistId && !pl.tracks.some((t) => t.id === track.id)
@@ -190,14 +202,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
   const handleCreatePlaylist = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
     const name = newPlaylistName.trim();
     if (!name) return;
     setNewPlaylistName('');
 
-    let created: CustomPlaylist | null = null;
-    if (user) {
-      created = await createPlaylistInDb(user.id, name);
-    }
+    let created: CustomPlaylist | null = await createPlaylistInDb(user!.id, name);
     if (!created) {
       created = { id: `pl-${Date.now()}`, name, tracks: [] };
     }
@@ -213,7 +223,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   };
 
   const handleDeletePlaylist = async (plId: string) => {
-    if (user) await deletePlaylistInDb(user.id, plId);
+    if (!requireAuth('Please sign up or sign in to manage playlists.')) return;
+    await deletePlaylistInDb(user!.id, plId);
     setCustomPlaylists((prev) => {
       const next = prev.filter((p) => p.id !== plId);
       try {
@@ -226,18 +237,17 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   };
 
   const handleSaveTrackToFirstPlaylist = async (track: Track) => {
+    if (!requireAuth('Please sign up or sign in to save songs to a playlist.')) return;
     let target = customPlaylists[0];
     if (!target) {
-      target = user
-        ? (await createPlaylistInDb(user.id, 'My Favorites')) || {
-            id: `pl-${Date.now()}`,
-            name: 'My Favorites',
-            tracks: [],
-          }
-        : { id: `pl-${Date.now()}`, name: 'My Favorites', tracks: [] };
+      target = (await createPlaylistInDb(user!.id, 'My Favorites')) || {
+        id: `pl-${Date.now()}`,
+        name: 'My Favorites',
+        tracks: [],
+      };
       setCustomPlaylists((prev) => [target!, ...prev]);
     }
-    if (user) await addTrackToPlaylistInDb(user.id, target.id, track);
+    await addTrackToPlaylistInDb(user!.id, target.id, track);
     setCustomPlaylists((prev) => {
       const next = prev.map((pl) =>
         pl.id === target!.id && !pl.tracks.some((t) => t.id === track.id)
@@ -1246,6 +1256,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
                   setNewPlaylistName(`My playlist #${customPlaylists.length + 1}`);
                   setShowNamePrompt(true);
                 }}
@@ -1255,6 +1266,23 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 <span>New Playlist</span>
               </button>
             </div>
+
+            {!user ? (
+              <div className="p-6 rounded-2xl bg-white/5 border border-white/10 text-center space-y-3">
+                <p className="text-sm font-bold text-white">Sign up or Sign in to view your Library</p>
+                <p className="text-xs text-slate-400">
+                  Apne Liked Songs save karne aur custom Playlists banane ke liye account login karein.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onRequireAuth?.('Please sign up or sign in to access Your Library.')}
+                  className="px-5 py-2 rounded-full bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-bold cursor-pointer"
+                >
+                  Sign Up / Sign In
+                </button>
+              </div>
+            ) : (
+              <>
 
             {likedSongs.length > 0 && (
               <button
@@ -1309,6 +1337,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 ))
               )}
             </div>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -1463,12 +1493,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             onClick={(e) => e.stopPropagation()}
             onSubmit={async (e) => {
               e.preventDefault();
+              if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
               const name = newPlaylistName.trim();
               if (!name) return;
               setShowNamePrompt(false);
               setNewPlaylistName('');
-              let created: CustomPlaylist | null = null;
-              if (user) created = await createPlaylistInDb(user.id, name);
+              let created: CustomPlaylist | null = await createPlaylistInDb(user!.id, name);
               if (!created) created = { id: `pl-${Date.now()}`, name, tracks: [] };
               setCustomPlaylists((prev) => {
                 const next = [created!, ...prev];
@@ -1565,7 +1595,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
         <button
           type="button"
-          onClick={() => setShowCreateSheet((p) => !p)}
+          onClick={() => {
+            if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
+            setShowCreateSheet((p) => !p);
+          }}
           className={`flex flex-col items-center gap-0.5 cursor-pointer ${
             showCreateSheet ? 'text-white' : 'text-slate-400'
           }`}

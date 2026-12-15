@@ -65,6 +65,12 @@ export default function App() {
   const [isZenMode, setIsZenMode] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
+  const openAuthWithNotice = (msg?: string) => {
+    setAuthNotice(msg || null);
+    setShowAuthModal(true);
+  };
 
   useEffect(() => {
     if (!supabase) return;
@@ -231,13 +237,17 @@ export default function App() {
         activeTab={activeTab}
         onTabChange={handleTabChange}
         user={user}
-        onOpenAuth={() => setShowAuthModal(true)}
+        onOpenAuth={() => openAuthWithNotice()}
       />
 
       <AuthModal
         isOpen={showAuthModal}
-        onClose={() => setShowAuthModal(false)}
+        onClose={() => {
+          setShowAuthModal(false);
+          setAuthNotice(null);
+        }}
         user={user}
+        notice={authNotice}
       />
 
       {/* Dedicated Full-Screen Music Page (Travel Moods Music) */}
@@ -246,6 +256,7 @@ export default function App() {
           currentTrackId={activeTrack?.id}
           isPlaying={isPlaying}
           user={user}
+          onRequireAuth={openAuthWithNotice}
           onPlayQueue={(tracks, index, label) => {
             setExternalPlayRequest({ tracks, index, label, nonce: Date.now() });
           }}
@@ -295,6 +306,7 @@ export default function App() {
       <MusicPlayer
         isMusicPage={activeTab === 'music'}
         user={user}
+        onRequireAuth={openAuthWithNotice}
         externalPlayRequest={externalPlayRequest}
         onTrackChange={handleTrackChange}
         onActiveTrackChange={setActiveTrack}
