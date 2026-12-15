@@ -212,6 +212,70 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [showNamePrompt, setShowNamePrompt] = useState(false);
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [leftSidebarWidth, setLeftSidebarWidth] = useState<number>(() => {
+    try {
+      const v = Number(localStorage.getItem('travel_moods_left_width'));
+      return Number.isFinite(v) && v >= 180 && v <= 420 ? v : 280;
+    } catch {
+      return 280;
+    }
+  });
+  const [rightSidebarWidth, setRightSidebarWidth] = useState<number>(() => {
+    try {
+      const v = Number(localStorage.getItem('travel_moods_right_width'));
+      return Number.isFinite(v) && v >= 240 && v <= 420 ? v : 280;
+    } catch {
+      return 280;
+    }
+  });
+  const [resizingSide, setResizingSide] = useState<'left' | 'right' | null>(null);
+
+  const startPanelResize = useCallback((side: 'left' | 'right', e: React.MouseEvent) => {
+    e.preventDefault();
+    setResizingSide(side);
+    const prevUserSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+
+    const onMove = (ev: MouseEvent) => {
+      if (side === 'left') {
+        const raw = ev.clientX - 8;
+        if (raw < 130) {
+          setSidebarCollapsed(true);
+        } else {
+          setSidebarCollapsed(false);
+          const clamped = Math.max(180, Math.min(420, raw));
+          setLeftSidebarWidth(clamped);
+          try {
+            localStorage.setItem('travel_moods_left_width', String(clamped));
+          } catch {
+            // Ignore
+          }
+        }
+      } else {
+        const raw = window.innerWidth - ev.clientX - 8;
+        const clamped = Math.max(240, Math.min(420, raw));
+        setRightSidebarWidth(clamped);
+        try {
+          localStorage.setItem('travel_moods_right_width', String(clamped));
+        } catch {
+          // Ignore
+        }
+      }
+    };
+
+    const onUp = () => {
+      setResizingSide(null);
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }, []);
   const [libraryFilter, setLibraryFilter] = useState<'all' | 'playlists' | 'liked'>('all');
   const [showLikedView, setShowLikedView] = useState(false);
   const [showProfileView, setShowProfileView] = useState(false);
@@ -229,6 +293,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [extraRecSongs, setExtraRecSongs] = useState<Track[]>([]);
   const [loadingMoreRecs, setLoadingMoreRecs] = useState(false);
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false);
+
+  useEffect(() => {
+    const leftPx = (sidebarCollapsed ? 72 : leftSidebarWidth) + 16;
+    const rightPx = showAddToPlaylist
+      ? 296
+      : !rightSidebarCollapsed && activeTrack && activeTrack.id !== 'placeholder'
+      ? rightSidebarWidth + 16
+      : rightSidebarCollapsed && activeTrack && activeTrack.id !== 'placeholder'
+      ? 48
+      : 8;
+    document.documentElement.style.setProperty('--tm-left', `${leftPx}px`);
+    document.documentElement.style.setProperty('--tm-right', `${rightPx}px`);
+  }, [sidebarCollapsed, leftSidebarWidth, rightSidebarCollapsed, rightSidebarWidth, showAddToPlaylist, activeTrack?.id]);
   const [savingPlaylistDetails, setSavingPlaylistDetails] = useState(false);
   const [openTrackMenuId, setOpenTrackMenuId] = useState<string | null>(null);
   const [rightLyricsLines, setRightLyricsLines] = useState<string[]>([]);
@@ -1031,16 +1108,28 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         </div>
       </header>
 
-      {/* Desktop 3-Column Shell (#000000 outer frame, 8px panel gaps) */}
+      {/* Desktop 3-Column Shell (#000000 outer frame, 8px panel gaps, resizable sidebars) */}
       <div
+        style={
+          {
+            '--tm-left': `${(sidebarCollapsed ? 72 : leftSidebarWidth) + 16}px`,
+            '--tm-right':
+              !rightSidebarCollapsed && activeTrack && activeTrack.id !== 'placeholder'
+                ? `${rightSidebarWidth + 16}px`
+                : rightSidebarCollapsed && activeTrack && activeTrack.id !== 'placeholder'
+                ? '48px'
+                : '8px',
+          } as React.CSSProperties
+        }
         className={`lg:fixed lg:inset-x-0 lg:top-16 lg:bottom-0 lg:bg-black lg:px-2 lg:flex lg:gap-2 ${
           currentTrackId && currentTrackId !== 'placeholder' ? 'lg:pb-[76px]' : 'lg:pb-2'
         }`}
       >
-        {/* Left "Your Library" Sidebar (280px or 72px collapsed, #121212) */}
+        {/* Left "Your Library" Sidebar (Resizable 180-420px or 72px collapsed, #121212) */}
         <aside
-          className={`hidden lg:flex shrink-0 bg-[#121212] rounded-lg flex-col overflow-hidden text-white transition-all duration-200 ${
-            sidebarCollapsed ? 'w-[72px]' : 'w-[280px]'
+          style={{ width: sidebarCollapsed ? 72 : leftSidebarWidth }}
+          className={`hidden lg:flex shrink-0 bg-[#121212] rounded-lg flex-col overflow-hidden text-white ${
+            resizingSide === 'left' ? '' : 'transition-[width] duration-150'
           }`}
         >
           <div className={`p-4 pb-3 flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between'}`}>
@@ -1226,6 +1315,26 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             )}
           </div>
         </aside>
+
+        {/* Spotify-Style Left Resizable Divider */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize Your Library sidebar"
+          onMouseDown={(e) => startPanelResize('left', e)}
+          onDoubleClick={() => {
+            setSidebarCollapsed(false);
+            setLeftSidebarWidth(280);
+          }}
+          className="hidden lg:flex w-2 -mx-1 z-20 cursor-col-resize items-center justify-center group select-none shrink-0"
+          title="Drag to resize (double-click to reset)"
+        >
+          <div
+            className={`w-[1px] h-full rounded-full transition-colors ${
+              resizingSide === 'left' ? 'bg-white' : 'bg-transparent group-hover:bg-white/45'
+            }`}
+          />
+        </div>
 
         {/* Center Main Feed Panel (#121212) */}
         <div
@@ -1832,7 +1941,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       </div>
     </div>
 
-        {/* Right "Now Playing View" Sidebar (280px expanded OR 32px collapsed edge rail with <) */}
+        {/* Right "Now Playing View" Sidebar (Resizable 240-420px OR 32px collapsed edge rail with <) */}
         {activeTrack && activeTrack.id !== 'placeholder' && (
           rightSidebarCollapsed ? (
             <button
@@ -1845,7 +1954,29 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               <ChevronLeft className="w-5 h-5" />
             </button>
           ) : (
-          <aside className="hidden xl:flex w-[280px] shrink-0 bg-[#121212] rounded-lg flex-col overflow-y-auto p-3.5 gap-3.5 text-white">
+          <>
+          {/* Spotify-Style Right Resizable Divider */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize Now Playing sidebar"
+            onMouseDown={(e) => startPanelResize('right', e)}
+            onDoubleClick={() => setRightSidebarWidth(280)}
+            className="hidden xl:flex w-2 -mx-1 z-20 cursor-col-resize items-center justify-center group select-none shrink-0"
+            title="Drag to resize (double-click to reset)"
+          >
+            <div
+              className={`w-[1px] h-full rounded-full transition-colors ${
+                resizingSide === 'right' ? 'bg-white' : 'bg-transparent group-hover:bg-white/45'
+              }`}
+            />
+          </div>
+          <aside
+            style={{ width: rightSidebarWidth }}
+            className={`hidden xl:flex shrink-0 bg-[#121212] rounded-lg flex-col overflow-y-auto p-3.5 gap-3.5 text-white ${
+              resizingSide === 'right' ? '' : 'transition-[width] duration-150'
+            }`}
+          >
             <div className="relative w-full h-[300px] shrink-0 rounded-lg overflow-hidden bg-[#1f1f1f] shadow-2xl group">
               <img
                 src={activeTrack.coverUrl}
@@ -1944,6 +2075,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               </p>
             </div>
           </aside>
+          </>
           )
         )}
       </div>
@@ -2675,14 +2807,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Pic-1 Spotify Playlist Detail View (Full-width Center Panel Proportions) */}
       {activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 ${
-            sidebarCollapsed ? 'lg:left-[88px]' : 'lg:left-[296px]'
-          } lg:top-16 lg:rounded-lg ${
-            showAddToPlaylist || (!rightSidebarCollapsed && activeTrack && activeTrack.id !== 'placeholder')
-              ? 'xl:right-[296px] lg:bottom-[72px]'
-              : rightSidebarCollapsed && activeTrack && activeTrack.id !== 'placeholder'
-              ? 'xl:right-[48px] lg:bottom-[72px]'
-              : 'lg:right-2 lg:bottom-2'
+          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg xl:right-[var(--tm-right,8px)] ${
+            activeTrack && activeTrack.id !== 'placeholder'
+              ? 'lg:bottom-[72px]'
+              : 'lg:bottom-2'
           } bg-gradient-to-b from-[#175c67] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-6 py-5 pb-32 lg:pb-10`}
         >
           <div className="w-full space-y-5">
