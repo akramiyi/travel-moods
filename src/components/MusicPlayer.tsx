@@ -356,6 +356,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handleKeyDownRef = useRef<any>(null);
   const handleNextRef = useRef<() => void>(() => {});
   const handlePrevRef = useRef<() => void>(() => {});
+  const handleMediaPlayRef = useRef<() => void>(() => {});
+  const handleMediaPauseRef = useRef<() => void>(() => {});
   const handleSeekSecondsRef = useRef<(sec: number) => void>(() => {});
   const playHistoryRef = useRef<number[]>([]);
   const currentTimeRef = useRef<number>(restoredState?.savedTime ?? 0);
@@ -1161,36 +1163,39 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   handleNextRef.current = () => handleNext();
   handlePrevRef.current = () => handlePrev();
   handleSeekSecondsRef.current = (sec: number) => handleSeekSeconds(sec);
+  handleMediaPlayRef.current = () => {
+    userPausedRef.current = false;
+    const na = nativeAudioRef.current;
+    if (na && na.src && na.src !== window.location.href) {
+      equalizerRef.current.attach(na);
+      na.play().catch(() => {});
+      setIsPlaying(true);
+      updateMediaSessionPlaybackState('playing');
+    } else {
+      const active = activeAudioOverride || currentPlaylistRef.current[currentTrackIndexRef.current];
+      if (active) {
+        playTrackItem(active, currentPlaylistNameRef.current, true, () => handleNextRef.current());
+      }
+    }
+  };
+  handleMediaPauseRef.current = () => {
+    userPausedRef.current = true;
+    if (nativeAudioRef.current) {
+      nativeAudioRef.current.pause();
+      savePlaybackPosition(nativeAudioRef.current.currentTime || 0, nativeAudioRef.current.duration || 0);
+    }
+    if (silentAudioRef.current) {
+      silentAudioRef.current.pause();
+    }
+    setIsPlaying(false);
+    updateMediaSessionPlaybackState('paused');
+  };
 
-  const bindMediaSessionHandlers = useCallback(() => {
+  // Register Lock Screen / Hardware Media Controls ONCE on mount using stable refs (never tear down mid-playback!)
+  useEffect(() => {
     return registerMediaSessionHandlers({
-      onPlay: () => {
-        userPausedRef.current = false;
-        const na = nativeAudioRef.current;
-        if (na && na.src && na.src !== window.location.href) {
-          equalizerRef.current.attach(na);
-          na.play().catch(() => {});
-          setIsPlaying(true);
-          updateMediaSessionPlaybackState('playing');
-        } else {
-          const active = activeAudioOverride || currentPlaylistRef.current[currentTrackIndexRef.current];
-          if (active) {
-            playTrackItem(active, currentPlaylistNameRef.current, true, () => handleNextRef.current());
-          }
-        }
-      },
-      onPause: () => {
-        userPausedRef.current = true;
-        if (nativeAudioRef.current) {
-          nativeAudioRef.current.pause();
-          savePlaybackPosition(nativeAudioRef.current.currentTime || 0, nativeAudioRef.current.duration || 0);
-        }
-        if (silentAudioRef.current) {
-          silentAudioRef.current.pause();
-        }
-        setIsPlaying(false);
-        updateMediaSessionPlaybackState('paused');
-      },
+      onPlay: () => handleMediaPlayRef.current(),
+      onPause: () => handleMediaPauseRef.current(),
       onNext: () => handleNextRef.current(),
       onPrev: () => handlePrevRef.current(),
       onSeekTo: (sec) => handleSeekSecondsRef.current(sec),
@@ -1199,12 +1204,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         handleSeekSecondsRef.current(cur + delta);
       },
     });
-  }, [activeAudioOverride, playTrackItem, savePlaybackPosition]);
-
-  // Register Lock Screen / Hardware Media Controls and re-bind on track change so Android never drops handlers
-  useEffect(() => {
-    return bindMediaSessionHandlers();
-  }, [bindMediaSessionHandlers, currentTrack?.id]);
+  }, []);
 
   // Keyboard shortcuts
   handleKeyDownRef.current = (e: KeyboardEvent) => {
@@ -1317,7 +1317,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           }
           updateMediaSessionMetadata(activeAudioOverride || currentPlaylistRef.current[currentTrackIndexRef.current]);
           updateMediaSessionPlaybackState('playing');
-          bindMediaSessionHandlers();
           setIsPlaying(true);
           setIsBuffering(false);
           pausedWhileHiddenRef.current = false;

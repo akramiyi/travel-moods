@@ -120,8 +120,8 @@ export function registerMediaSessionHandlers(handlers: MediaSessionHandlers) {
   if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return () => {};
 
   const ms = navigator.mediaSession;
-  // Clear seekbackward/seekforward so Android lock-screen shows clean Spotify-style |<  ||  >| buttons
-  for (const unusedAction of ['seekbackward', 'seekforward'] as MediaSessionAction[]) {
+  // Clear seekbackward/seekforward/seekto so Android lock-screen shows clean |<  ||  >| buttons
+  for (const unusedAction of ['seekbackward', 'seekforward', 'seekto'] as MediaSessionAction[]) {
     try {
       ms.setActionHandler(unusedAction, null);
     } catch {
@@ -133,14 +133,6 @@ export function registerMediaSessionHandlers(handlers: MediaSessionHandlers) {
     ['pause', () => handlers.onPause()],
     ['previoustrack', () => handlers.onPrev()],
     ['nexttrack', () => handlers.onNext()],
-    [
-      'seekto',
-      (details) => {
-        if (typeof details.seekTime === 'number') {
-          handlers.onSeekTo(details.seekTime);
-        }
-      },
-    ],
   ];
 
   for (const [action, fn] of actions) {
