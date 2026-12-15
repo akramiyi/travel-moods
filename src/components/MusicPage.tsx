@@ -2196,6 +2196,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     <button
                       type="button"
                       onClick={() => handleDeletePlaylist(pl.id)}
+                      aria-label={`Delete ${pl.name}`}
                       className="p-2 rounded-full text-slate-400 hover:text-red-400 cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />

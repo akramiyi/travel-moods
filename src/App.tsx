@@ -75,17 +75,24 @@ export default function App() {
     setShowAuthModal(true);
   };
 
+  const syncedUsernameForIdRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (!supabase) return;
-    supabase.auth.getSession().then(({ data }) => {
-      const u = data.session?.user ?? null;
+    const syncUser = (u: User | null) => {
       setUser(u);
-      if (u) getOrCreateUsername(u);
+      if (u && syncedUsernameForIdRef.current !== u.id) {
+        syncedUsernameForIdRef.current = u.id;
+        getOrCreateUsername(u);
+      } else if (!u) {
+        syncedUsernameForIdRef.current = null;
+      }
+    };
+    supabase.auth.getSession().then(({ data }) => {
+      syncUser(data.session?.user ?? null);
     });
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      const u = session?.user ?? null;
-      setUser(u);
-      if (u) getOrCreateUsername(u);
+      syncUser(session?.user ?? null);
     });
     return () => {
       sub.subscription.unsubscribe();
