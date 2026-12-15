@@ -332,8 +332,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   );
 
   return (
-    <div className="fixed inset-x-0 top-14 sm:top-16 bottom-[148px] sm:bottom-[92px] [@media(max-height:500px)]:top-12 [@media(max-height:500px)]:bottom-[74px] z-20 bg-gradient-to-b from-slate-950 via-[#09090f] to-black overflow-y-auto">
-      <div className="max-w-6xl mx-auto px-4 sm:px-8 py-5 sm:py-7 space-y-8">
+    <div className="fixed inset-x-0 top-14 sm:top-16 bottom-0 [@media(max-height:500px)]:top-12 z-20 bg-gradient-to-b from-slate-950 via-[#09090f] to-black overflow-y-auto">
+      <div className="max-w-6xl mx-auto px-4 sm:px-8 pt-5 sm:pt-7 pb-36 sm:pb-28 space-y-8">
         {/* Hero & Global Search Bar */}
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
