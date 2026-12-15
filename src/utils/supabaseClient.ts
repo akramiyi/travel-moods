@@ -174,10 +174,20 @@ export async function fetchUserPlaylistsFromDb(userId: string): Promise<CustomPl
   }
 
   const localMeta = getLocalPlaylistMetaMap();
+  let authMeta: Record<string, LocalPlaylistMeta> = {};
+  try {
+    const { data: authData } = await supabase.auth.getUser();
+    const rawMeta = authData?.user?.user_metadata?.playlist_meta;
+    if (rawMeta && typeof rawMeta === 'object') {
+      authMeta = rawMeta as Record<string, LocalPlaylistMeta>;
+    }
+  } catch {
+    // Ignore
+  }
 
   return pls.map((p: any) => {
     const id = String(p.id);
-    const meta = localMeta[id] || {};
+    const meta = { ...(authMeta[id] || {}), ...(localMeta[id] || {}) };
     return {
       id,
       name: String(p.name),
@@ -240,6 +250,23 @@ export async function updatePlaylistDetailsInDb(
       .update({ name: details.name })
       .eq('user_id', userId)
       .eq('id', playlistId);
+  }
+
+  // Also persist metadata inside Supabase Auth user_metadata as a reliable cross-refresh fallback
+  try {
+    const { data: authData } = await supabase.auth.getUser();
+    const existingMeta = (authData?.user?.user_metadata?.playlist_meta || {}) as Record<string, LocalPlaylistMeta>;
+    const updatedMeta = {
+      ...existingMeta,
+      [playlistId]: {
+        description: details.description,
+        coverUrl: finalCover,
+        isPrivate: details.isPrivate,
+      },
+    };
+    await supabase.auth.updateUser({ data: { playlist_meta: updatedMeta } });
+  } catch {
+    // Ignore
   }
 
   return finalCover;

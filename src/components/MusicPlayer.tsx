@@ -155,15 +155,47 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   onRequireAuth,
   openNowPlayingNonce,
 }) => {
-  const [currentPlaylist, setCurrentPlaylist] = useState<Track[]>(TRACK_LIST);
-  const [currentPlaylistName, setCurrentPlaylistName] = useState<string>('default');
+  const [restoredState] = useState<{
+    playlist: Track[];
+    index: number;
+    playlistName: string;
+  } | null>(() => {
+    try {
+      const raw = localStorage.getItem('travel_moods_last_played_state');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.playlist) && parsed.playlist.length > 0) {
+        const idx = typeof parsed.index === 'number' && parsed.index >= 0 && parsed.index < parsed.playlist.length ? parsed.index : 0;
+        const t = parsed.playlist[idx];
+        if (t && t.id !== 'placeholder') {
+          return {
+            playlist: parsed.playlist,
+            index: idx,
+            playlistName: parsed.playlistName || 'bgradio',
+          };
+        }
+      }
+    } catch {
+      // Ignore
+    }
+    return null;
+  });
+
+  const [currentPlaylist, setCurrentPlaylist] = useState<Track[]>(
+    () => restoredState?.playlist || TRACK_LIST
+  );
+  const [currentPlaylistName, setCurrentPlaylistName] = useState<string>(
+    () => restoredState?.playlistName || 'default'
+  );
   const [drawerTab, setDrawerTab] = useState<'default' | 'xali' | 'bgradio' | 'aimix'>('default');
   const [xaliBgMode, setXaliBgMode] = useState<boolean>(false);
   const [customMixTracks, setCustomMixTracks] = useState<Track[]>([]);
   const [customMixLabel, setCustomMixLabel] = useState<string>('');
   const [customQueue, setCustomQueue] = useState<Track[]>([]);
   const [showMyQueue, setShowMyQueue] = useState<boolean>(false);
-  const [currentTrackIndex, setCurrentTrackIndex] = useState<number>(0);
+  const [currentTrackIndex, setCurrentTrackIndex] = useState<number>(
+    () => restoredState?.index ?? 0
+  );
   const [activeAudioOverride, setActiveAudioOverride] = useState<Track | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [isBuffering, setIsBuffering] = useState<boolean>(false);
@@ -218,6 +250,28 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       setShowNowPlaying(true);
     }
   }, [openNowPlayingNonce]);
+
+  // Persist last played track & queue so closing/refreshing keeps the player bar & Right Sidebar ready
+  useEffect(() => {
+    const t = activeAudioOverride || currentPlaylist[currentTrackIndex];
+    if (!t || t.id === 'placeholder') return;
+    onActiveTrackChange?.(t);
+    try {
+      const idx = currentPlaylist.findIndex((x) => x.id === t.id);
+      const playlistToSave = idx >= 0 ? currentPlaylist.slice(0, 20) : [t, ...currentPlaylist.slice(0, 19)];
+      const savedIdx = idx >= 0 && idx < 20 ? idx : 0;
+      localStorage.setItem(
+        'travel_moods_last_played_state',
+        JSON.stringify({
+          playlist: playlistToSave,
+          index: savedIdx,
+          playlistName: currentPlaylistName,
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [activeAudioOverride, currentPlaylist, currentTrackIndex, currentPlaylistName, onActiveTrackChange]);
 
   const toggleLikeTrack = useCallback(
     (track: Track) => {
@@ -894,6 +948,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       if (isNativeAudioTrack && nativeAudioRef.current) {
         const na = nativeAudioRef.current;
+        if (!na.src || na.src === window.location.href) {
+          userPausedRef.current = false;
+          if (currentTrack) {
+            playTrackItem(currentTrack, currentPlaylistNameRef.current, true);
+          }
+          return;
+        }
         if (na.paused) {
           userPausedRef.current = false;
           equalizerRef.current.attach(na);

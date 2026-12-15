@@ -47,6 +47,8 @@ import {
   Lock,
   Globe,
   Check,
+  PanelRightClose,
+  PanelRightOpen,
 } from 'lucide-react';
 import {
   User as SupabaseUser,
@@ -222,6 +224,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [addRecLimit, setAddRecLimit] = useState(8);
   const [extraRecSongs, setExtraRecSongs] = useState<Track[]>([]);
   const [loadingMoreRecs, setLoadingMoreRecs] = useState(false);
+  const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false);
+  const [savingPlaylistDetails, setSavingPlaylistDetails] = useState(false);
   const [rightLyricsLines, setRightLyricsLines] = useState<string[]>([]);
   const [username, setUsername] = useState<string>(() => getDisplayUsername(user));
   const [sharedPlaylistView, setSharedPlaylistView] = useState<{
@@ -481,34 +485,39 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     if (!activeCustomPlaylist) return;
     if (!requireAuth('Please sign up or sign in to edit playlists.')) return;
     const trimmedName = editPlName.trim() || activeCustomPlaylist.name;
-    const savedCover = await updatePlaylistDetailsInDb(user!.id, activeCustomPlaylist.id, {
-      name: trimmedName,
-      description: editPlDesc.trim(),
-      coverUrl: editPlCover || undefined,
-      isPrivate: editPlPrivate,
-    });
-    setCustomPlaylists((prev) => {
-      const next = prev.map((pl) =>
-        pl.id === activeCustomPlaylist.id
-          ? {
-              ...pl,
-              name: trimmedName,
-              description: editPlDesc.trim(),
-              coverUrl: savedCover || editPlCover || undefined,
-              isPrivate: editPlPrivate,
-            }
-          : pl
-      );
-      try {
-        localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(next));
-      } catch {
-        // Ignore
-      }
-      return next;
-    });
-    setShowEditPlaylistModal(false);
-    setPlaylistToast('Playlist details saved!');
-    window.setTimeout(() => setPlaylistToast(null), 1800);
+    setSavingPlaylistDetails(true);
+    try {
+      const savedCover = await updatePlaylistDetailsInDb(user!.id, activeCustomPlaylist.id, {
+        name: trimmedName,
+        description: editPlDesc.trim(),
+        coverUrl: editPlCover || undefined,
+        isPrivate: editPlPrivate,
+      });
+      setCustomPlaylists((prev) => {
+        const next = prev.map((pl) =>
+          pl.id === activeCustomPlaylist.id
+            ? {
+                ...pl,
+                name: trimmedName,
+                description: editPlDesc.trim(),
+                coverUrl: savedCover || editPlCover || undefined,
+                isPrivate: editPlPrivate,
+              }
+            : pl
+        );
+        try {
+          localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(next));
+        } catch {
+          // Ignore
+        }
+        return next;
+      });
+      setShowEditPlaylistModal(false);
+      setPlaylistToast('Playlist details saved!');
+      window.setTimeout(() => setPlaylistToast(null), 1800);
+    } finally {
+      setSavingPlaylistDetails(false);
+    }
   };
 
   const handlePlaylistCoverUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -519,14 +528,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       const img = new Image();
       img.onload = () => {
         const canvas = document.createElement('canvas');
-        const maxSide = 320;
+        const maxSide = 200;
         const scale = Math.min(maxSide / img.width, maxSide / img.height, 1);
         canvas.width = Math.max(1, Math.round(img.width * scale));
         canvas.height = Math.max(1, Math.round(img.height * scale));
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          setEditPlCover(canvas.toDataURL('image/jpeg', 0.82));
+          setEditPlCover(canvas.toDataURL('image/jpeg', 0.72));
         }
       };
       if (typeof reader.result === 'string') img.src = reader.result;
@@ -913,8 +922,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           </form>
         </div>
 
-        {/* Right: User Avatar / Sign In */}
+        {/* Right: Now Playing Toggle + User Avatar / Sign In */}
         <div className="flex items-center gap-2 shrink-0">
+          {rightSidebarCollapsed && activeTrack && activeTrack.id !== 'placeholder' && (
+            <button
+              type="button"
+              aria-label="Open Now Playing panel"
+              onClick={() => setRightSidebarCollapsed(false)}
+              className="hidden xl:flex w-8 h-8 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer"
+              title="Show Now Playing View"
+            >
+              <PanelRightOpen className="w-4 h-4" />
+            </button>
+          )}
           {user ? (
             <button
               type="button"
@@ -1738,8 +1758,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       </div>
     </div>
 
-        {/* Right "Now Playing View" Sidebar (280px, #121212, Pic-1 Spotify Canvas Style) */}
-        {activeTrack && activeTrack.id !== 'placeholder' && (
+        {/* Right "Now Playing View" Sidebar (280px, #121212, Pic-1 & Pic-3 Spotify Canvas Style) */}
+        {!rightSidebarCollapsed && activeTrack && activeTrack.id !== 'placeholder' && (
           <aside className="hidden xl:flex w-[280px] shrink-0 bg-[#121212] rounded-lg flex-col overflow-y-auto p-3.5 gap-3.5 text-white">
             <div className="relative w-full h-[300px] shrink-0 rounded-lg overflow-hidden bg-[#1f1f1f] shadow-2xl group">
               <img
@@ -1750,11 +1770,22 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 className="w-full h-full object-cover cursor-pointer group-hover:scale-105 transition-transform duration-500"
               />
 
-              {/* Top Overlay Header */}
-              <div className="absolute top-0 inset-x-0 p-3 bg-gradient-to-b from-black/70 via-black/30 to-transparent flex items-center justify-between gap-2">
-                <p className="text-xs font-bold text-white truncate drop-shadow">
-                  {activeTrack.album || 'Now Playing'}
-                </p>
+              {/* Top Overlay Header (Pic-3 Collapse + Title + Expand) */}
+              <div className="absolute top-0 inset-x-0 p-3 bg-gradient-to-b from-black/75 via-black/35 to-transparent flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    aria-label="Hide Now Playing panel"
+                    onClick={() => setRightSidebarCollapsed(true)}
+                    className="p-1 rounded bg-black/35 hover:bg-black/60 text-white cursor-pointer shrink-0"
+                    title="Hide Now Playing View"
+                  >
+                    <PanelRightClose className="w-4 h-4" />
+                  </button>
+                  <p className="text-xs font-bold text-white truncate drop-shadow">
+                    {activeTrack.album || 'Now Playing'}
+                  </p>
+                </div>
                 <button
                   type="button"
                   aria-label="Expand Now Playing"
@@ -3010,9 +3041,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
               <button
                 type="submit"
-                className="px-6 py-2 rounded-full bg-white hover:scale-105 text-black text-sm font-bold cursor-pointer transition-transform"
+                disabled={savingPlaylistDetails}
+                className="px-6 py-2 rounded-full bg-white hover:scale-105 text-black text-sm font-bold cursor-pointer transition-transform disabled:opacity-60"
               >
-                Save
+                {savingPlaylistDetails ? 'Saving...' : 'Save'}
               </button>
             </div>
           </form>
