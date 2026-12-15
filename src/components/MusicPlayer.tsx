@@ -2234,10 +2234,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               if (Date.now() - lastMiniSwipeAtRef.current < 300) return;
               setShowNowPlaying(true);
             }}
-            style={{
-              transform: miniSwipeOffset ? `translateX(${miniSwipeOffset}px)` : undefined,
-              transition: miniSwipeOffset ? 'none' : 'transform 200ms ease-out',
-            }}
             className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
           >
             <img
@@ -2246,16 +2242,24 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               referrerPolicy="no-referrer"
               className="w-10 h-10 rounded object-cover shrink-0 bg-[#1f1f1f]"
             />
-            <div className="min-w-0 flex-1">
-              <p className="text-[13px] font-bold text-white truncate leading-tight">
-                {currentTrack.title}
-              </p>
-              <div className="spotify-ticker-wrap w-full">
-                <div className="spotify-ticker-track text-[11px] text-[#b3b3b3] leading-tight">
-                  <span className="pr-10">{currentTrack.artist}</span>
-                  <span className="pr-10" aria-hidden="true">
-                    {currentTrack.artist}
-                  </span>
+            <div className="min-w-0 flex-1 overflow-hidden">
+              <div
+                style={{
+                  transform: miniSwipeOffset ? `translateX(${miniSwipeOffset}px)` : 'translateX(0px)',
+                  opacity: miniSwipeOffset ? Math.max(0.35, 1 - Math.abs(miniSwipeOffset) / 95) : 1,
+                  transition: miniSwipeOffset ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out',
+                }}
+              >
+                <p className="text-[13px] font-bold text-white truncate leading-tight">
+                  {currentTrack.title}
+                </p>
+                <div className="spotify-ticker-wrap w-full">
+                  <div className="spotify-ticker-track text-[11px] text-[#b3b3b3] leading-tight">
+                    <span className="pr-10">{currentTrack.artist}</span>
+                    <span className="pr-10" aria-hidden="true">
+                      {currentTrack.artist}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
