@@ -2199,9 +2199,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               <p className="text-[13px] font-bold text-white truncate leading-tight">
                 {currentTrack.title}
               </p>
-              <p className="text-[11px] text-[#b3b3b3] truncate leading-tight">
-                {currentTrack.artist}
-              </p>
+              <div className="spotify-ticker-wrap w-full">
+                <div className="spotify-ticker-track text-[11px] text-[#b3b3b3] leading-tight">
+                  <span className="pr-10">{currentTrack.artist}</span>
+                  <span className="pr-10" aria-hidden="true">
+                    {currentTrack.artist}
+                  </span>
+                </div>
+              </div>
             </div>
           </button>
 
