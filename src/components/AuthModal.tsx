@@ -102,20 +102,128 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
     onClose();
   };
 
+  if (user) {
+    return (
+      <div onClick={onClose} className="fixed inset-0 z-50">
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed top-14 sm:top-16 right-3 sm:right-6 w-64 rounded-lg bg-[#282828] border border-white/10 shadow-2xl p-1.5 text-white"
+        >
+          {/* User Identity Header */}
+          <div className="px-3 py-2.5 flex items-center gap-2.5 border-b border-white/10">
+            {user.user_metadata?.avatar_url ? (
+              <img
+                src={user.user_metadata.avatar_url}
+                alt="Avatar"
+                referrerPolicy="no-referrer"
+                className="w-9 h-9 rounded-full object-cover shrink-0"
+              />
+            ) : (
+              <div className="w-9 h-9 rounded-full bg-[#1ed760] text-black flex items-center justify-center font-bold text-xs shrink-0">
+                {(user.email || 'U')[0].toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold text-white truncate">
+                {user.user_metadata?.full_name || 'Travel Moods'}
+              </p>
+              <p className="text-xs text-[#1ed760] font-mono truncate">
+                @{username || 'listener'}
+              </p>
+            </div>
+          </div>
+
+          {editingUsername ? (
+            <div className="p-2 space-y-2 border-b border-white/10">
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={usernameDraft}
+                  onChange={(e) => setUsernameDraft(e.target.value)}
+                  placeholder="your_username"
+                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded bg-[#1f1f1f] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-[#1ed760]"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setUsernameDraft(
+                      generateRandomUsername(user.user_metadata?.full_name || user.email?.split('@')[0])
+                    )
+                  }
+                  className="p-1.5 rounded bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                  title="Random username"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setEditingUsername(false)}
+                  className="px-2.5 py-1 rounded text-xs text-[#b3b3b3] hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveUsername}
+                  disabled={loading}
+                  className="px-3 py-1 rounded bg-[#1ed760] text-black text-xs font-bold cursor-pointer flex items-center gap-1"
+                >
+                  <Check className="w-3 h-3" />
+                  <span>Save</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="py-1 border-b border-white/10">
+              <button
+                type="button"
+                onClick={() => {
+                  setUsernameDraft(username);
+                  setEditingUsername(true);
+                }}
+                className="w-full px-3 py-2 rounded text-left text-sm text-white/90 hover:bg-white/10 flex items-center justify-between cursor-pointer"
+              >
+                <span>Edit @handle</span>
+                <span className="text-[11px] font-mono text-[#b3b3b3]">@{username || 'listener'}</span>
+              </button>
+              <div className="px-3 py-1.5 text-[11px] text-[#b3b3b3] truncate">
+                {user.email}
+              </div>
+            </div>
+          )}
+
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={handleSignOut}
+              disabled={loading}
+              className="w-full px-3 py-2 rounded text-left text-sm text-white hover:bg-white/10 flex items-center justify-between cursor-pointer disabled:opacity-50"
+            >
+              <span>Log out</span>
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogOut className="w-4 h-4 text-[#b3b3b3]" />}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-2xl bg-slate-950 border border-white/15 p-6 text-white shadow-2xl space-y-5"
+        className="w-full max-w-md rounded-2xl bg-[#121212] border border-white/15 p-6 text-white shadow-2xl space-y-5"
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <UserIcon className="w-5 h-5 text-emerald-400" />
+            <UserIcon className="w-5 h-5 text-[#1ed760]" />
             <h2 className="text-lg font-bold">
-              {user ? 'Your Account' : mode === 'signin' ? 'Sign In to Travel Moods' : 'Create Account'}
+              {mode === 'signin' ? 'Sign In to Travel Moods' : 'Create Account'}
             </h2>
           </div>
           <button
@@ -128,97 +236,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
           </button>
         </div>
 
-        {!user && notice && (
+        {notice && (
           <div className="px-3.5 py-2.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-xs font-medium text-amber-200">
             {notice}
           </div>
         )}
 
-        {user ? (
-          <div className="space-y-4">
-            <div className="p-4 rounded-xl bg-white/5 border border-white/10 flex items-center gap-3">
-              {user.user_metadata?.avatar_url ? (
-                <img
-                  src={user.user_metadata.avatar_url}
-                  alt="Avatar"
-                  className="w-11 h-11 rounded-full object-cover"
-                />
-              ) : (
-                <div className="w-11 h-11 rounded-full bg-emerald-500/20 text-emerald-300 flex items-center justify-center font-bold">
-                  {(user.email || 'U')[0].toUpperCase()}
-                </div>
-              )}
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-bold truncate">
-                  {user.user_metadata?.full_name || 'Travel Moods Listener'}
-                </p>
-                <p className="text-xs text-emerald-400 font-mono truncate">
-                  @{username || 'listener'}
-                </p>
-                <p className="text-xs text-slate-400 truncate">{user.email}</p>
-              </div>
-            </div>
-
-            {editingUsername ? (
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={usernameDraft}
-                  onChange={(e) => setUsernameDraft(e.target.value)}
-                  placeholder="your_username"
-                  className="flex-1 px-3 py-2 rounded-xl bg-white/5 border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-emerald-400"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    setUsernameDraft(
-                      generateRandomUsername(user.user_metadata?.full_name || user.email?.split('@')[0])
-                    )
-                  }
-                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
-                  title="Random username"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSaveUsername}
-                  disabled={loading}
-                  className="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-bold cursor-pointer flex items-center gap-1"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Save</span>
-                </button>
-              </div>
-            ) : (
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs text-emerald-300/90">
-                  Liked Songs &amp; Playlists sync + Share as <span className="font-mono">@{username || 'listener'}</span>
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUsernameDraft(username);
-                    setEditingUsername(true);
-                  }}
-                  className="text-xs font-semibold text-white/80 hover:text-white underline shrink-0 cursor-pointer"
-                >
-                  Edit @handle
-                </button>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={handleSignOut}
-              disabled={loading}
-              className="w-full py-2.5 rounded-xl bg-red-600/85 hover:bg-red-500 text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-            >
-              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogOut className="w-4 h-4" />}
-              <span>Sign Out</span>
-            </button>
-          </div>
-        ) : (
+        {(
           <div className="space-y-4">
             <button
               type="button"
