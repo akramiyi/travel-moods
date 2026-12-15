@@ -352,7 +352,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           {syncedLines.length > 0 && (
             <div className="mt-3 w-full h-[108px] overflow-hidden relative px-4">
               <div
-                className="transition-transform duration-[750ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+                className="will-change-transform transition-transform duration-[750ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
                 style={{
                   transform: `translateY(${(1 - (activeLineIdx < 0 ? 0 : activeLineIdx + 1)) * 36}px)`,
                 }}
