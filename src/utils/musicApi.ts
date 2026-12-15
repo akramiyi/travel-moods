@@ -194,15 +194,53 @@ export async function fetchArtistDetails(id: string): Promise<ArtistProfileData 
   }
 }
 
+const REMIX_BLOCKLIST_RE =
+  /\b(remix|lofi|lo-fi|slowed|reverb|unplugged|version|mashup|cover|instrumental)\b/i;
+
 function normalizeBaseTitle(title: string): string {
   return title
     .replace(/\s*\(From\s+.*?\)/gi, '')
-    .replace(/\s*\([^)]*(remix|lofi|lo-fi|slowed|reverb|unplugged|cover|version|mashup)[^)]*\)/gi, '')
+    .replace(/\s*\([^)]*\)/g, '')
     .replace(/\s*\[[^\]]*\]/g, '')
-    .replace(/\b(remix|lofi|lo-fi|slowed|reverb|unplugged|mashup)\b/gi, '')
+    .replace(REMIX_BLOCKLIST_RE, '')
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function inferMoodQuery(title: string, artist: string): string {
+  const text = `${title} ${artist}`.toLowerCase();
+  if (/pyar|ishq|dil|mohabbat|tum|sanam|kalyani|apna|raabta|kesariya/.test(text)) {
+    return 'hindi romantic hits';
+  }
+  if (/party|nach|dance|dj|club|patola|badtameez/.test(text)) {
+    return 'hindi party hits';
+  }
+  if (/sad|dard|tanhai|judai|bewafa|aansu|channa/.test(text)) {
+    return 'hindi sad songs';
+  }
+  if (/safar|rahi|drive|highway|raat|midnight/.test(text)) {
+    return 'hindi road trip songs';
+  }
+  return 'hindi trending hits';
+}
+
+function getLikedArtistHint(excludeArtist: string): string {
+  try {
+    const raw = localStorage.getItem('travel_moods_liked_songs');
+    if (!raw) return '';
+    const liked: Track[] = JSON.parse(raw);
+    if (!Array.isArray(liked) || liked.length === 0) return '';
+    for (const item of liked) {
+      const art = (item?.artist || '').split(',')[0].trim();
+      if (art && art.toLowerCase() !== excludeArtist.toLowerCase()) {
+        return art;
+      }
+    }
+    return (liked[0]?.artist || '').split(',')[0].trim();
+  } catch {
+    return '';
+  }
 }
 
 export async function fetchSongSuggestions(
@@ -212,46 +250,83 @@ export async function fetchSongSuggestions(
   currentArtist: string = ''
 ): Promise<Track[]> {
   const baseCurrent = normalizeBaseTitle(currentTitle);
-  const seen = new Set<string>();
-  if (baseCurrent) seen.add(baseCurrent);
+  const seenTitles = new Set<string>();
+  if (baseCurrent) seenTitles.add(baseCurrent);
+  const artistCounts = new Map<string, number>();
 
-  const filterFresh = (list: Track[]): Track[] => {
-    const out: Track[] = [];
-    for (const t of list) {
-      if (!t.track_id) continue;
-      const base = normalizeBaseTitle(t.title || '');
-      if (!base || seen.has(base)) continue;
-      if (baseCurrent && (base.includes(baseCurrent) || baseCurrent.includes(base))) continue;
-      seen.add(base);
-      out.push(t);
-    }
-    return out;
+  const primaryArtist = (currentArtist || '').split(',')[0].trim();
+  const moodQuery = inferMoodQuery(currentTitle, currentArtist);
+  const likedArtist = getLikedArtistHint(primaryArtist);
+
+  const acceptTrack = (t: Track): boolean => {
+    if (!t?.track_id || !t?.title) return false;
+    // Strictly exclude remix/lofi/slowed/unplugged/version variants
+    if (REMIX_BLOCKLIST_RE.test(t.title)) return false;
+
+    const base = normalizeBaseTitle(t.title);
+    if (!base || seenTitles.has(base)) return false;
+    if (baseCurrent && (base.includes(baseCurrent) || baseCurrent.includes(base))) return false;
+
+    // Diversity rule: max 2 songs per primary artist
+    const artistKey = (t.artist || 'unknown').split(',')[0].toLowerCase().trim();
+    const count = artistCounts.get(artistKey) || 0;
+    if (count >= 2) return false;
+
+    seenTitles.add(base);
+    artistCounts.set(artistKey, count + 1);
+    return true;
   };
 
-  let collected: Track[] = [];
-  try {
-    const res = await fetch(
-      `/api/music/catalog?type=suggestions&id=${encodeURIComponent(trackId)}&limit=${limit + 8}`
-    );
-    if (res.ok) {
-      const data = await res.json();
-      const raw: Track[] = Array.isArray(data?.tracks) ? data.tracks : [];
-      collected = filterFresh(raw);
-    }
-  } catch {
-    // Fall through to artist search
-  }
-
-  if (collected.length < 3) {
-    const primaryArtist = (currentArtist || '').split(',')[0].trim();
-    const fallbackQuery = primaryArtist || 'hindi romantic hits';
+  const fetchSuggestionsBucket = async (): Promise<Track[]> => {
     try {
-      const artistRes = await searchMusicTracks(fallbackQuery, 15);
-      collected = [...collected, ...filterFresh(artistRes.tracks)];
+      const res = await fetch(
+        `/api/music/catalog?type=suggestions&id=${encodeURIComponent(trackId)}&limit=${limit + 8}`
+      );
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data?.tracks) ? data.tracks : [];
     } catch {
-      // Ignore
+      return [];
     }
+  };
+
+  const fetchSearchBucket = async (q: string, n: number): Promise<Track[]> => {
+    if (!q) return [];
+    try {
+      const res = await searchMusicTracks(q, n);
+      return res.tracks;
+    } catch {
+      return [];
+    }
+  };
+
+  const [suggList, artistList, moodList, likedList] = await Promise.all([
+    fetchSuggestionsBucket(),
+    fetchSearchBucket(primaryArtist, 10),
+    fetchSearchBucket(moodQuery, 10),
+    fetchSearchBucket(likedArtist, 8),
+  ]);
+
+  // Interleave across buckets for maximum variety
+  const buckets = [suggList, moodList, artistList, likedList].filter((b) => b.length > 0);
+  const result: Track[] = [];
+  let round = 0;
+
+  while (result.length < limit && round < 15) {
+    let addedInRound = false;
+    for (const bucket of buckets) {
+      if (round < bucket.length) {
+        const candidate = bucket[round];
+        if (acceptTrack(candidate)) {
+          result.push(candidate);
+          addedInRound = true;
+          if (result.length >= limit) break;
+        }
+      }
+    }
+    if (!addedInRound && buckets.every((b) => round >= b.length)) break;
+    round++;
   }
 
-  return collected.slice(0, limit);
+  return result;
 }
