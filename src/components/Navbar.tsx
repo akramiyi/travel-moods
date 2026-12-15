@@ -1,16 +1,21 @@
 import React, { useState, useEffect } from 'react';
-import { ExternalLink, Radio, Music2 } from 'lucide-react';
+import { ExternalLink, Radio, Music2, User as UserIcon } from 'lucide-react';
+import type { User } from '../utils/supabaseClient';
 
 interface NavbarProps {
   isHidden?: boolean;
   activeTab: 'moods' | 'music';
   onTabChange: (tab: 'moods' | 'music') => void;
+  user?: User | null;
+  onOpenAuth?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
   isHidden = false,
   activeTab,
   onTabChange,
+  user,
+  onOpenAuth,
 }) => {
   const [timeFull, setTimeFull] = useState('');
   const [timeShort, setTimeShort] = useState('');
@@ -122,7 +127,30 @@ export const Navbar: React.FC<NavbarProps> = ({
           </a>
         </div>
       ) : (
-        <div className="w-14 sm:w-28 shrink-0" aria-hidden="true" />
+        <div className="flex items-center justify-end shrink-0">
+          {onOpenAuth && (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              tabIndex={isHidden ? -1 : 0}
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-black/60 hover:bg-white/15 text-white border border-white/15 backdrop-blur-md transition-all cursor-pointer shadow-md text-[11px] sm:text-xs font-semibold"
+              title={user ? user.email || 'Account' : 'Sign In'}
+            >
+              {user?.user_metadata?.avatar_url ? (
+                <img
+                  src={user.user_metadata.avatar_url}
+                  alt="Profile"
+                  className="w-4 h-4 rounded-full object-cover"
+                />
+              ) : (
+                <UserIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              )}
+              <span className="hidden min-[400px]:inline truncate max-w-[90px]">
+                {user ? user.user_metadata?.full_name?.split(' ')[0] || 'Account' : 'Sign In'}
+              </span>
+            </button>
+          )}
+        </div>
       )}
     </header>
   );

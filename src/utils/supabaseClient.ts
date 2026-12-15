@@ -1,0 +1,132 @@
+import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
+import { Track } from '../types';
+
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+
+export const supabase: SupabaseClient | null =
+  supabaseUrl && supabaseAnonKey ? createClient(supabaseUrl, supabaseAnonKey) : null;
+
+export interface CustomPlaylist {
+  id: string;
+  name: string;
+  tracks: Track[];
+}
+
+export async function signInWithGoogle() {
+  if (!supabase) throw new Error('Supabase is not configured');
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+    },
+  });
+  if (error) throw error;
+}
+
+export async function signInWithEmail(email: string, password: string) {
+  if (!supabase) throw new Error('Supabase is not configured');
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error) throw error;
+  return data.user;
+}
+
+export async function signUpWithEmail(email: string, password: string) {
+  if (!supabase) throw new Error('Supabase is not configured');
+  const { data, error } = await supabase.auth.signUp({ email, password });
+  if (error) throw error;
+  return data.user;
+}
+
+export async function signOutUser() {
+  if (!supabase) return;
+  await supabase.auth.signOut();
+}
+
+export async function fetchLikedSongsFromDb(userId: string): Promise<Track[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('liked_songs')
+    .select('track_data')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false });
+  if (error || !data) return [];
+  return data.map((row: any) => row.track_data as Track).filter(Boolean);
+}
+
+export async function upsertLikedSongInDb(userId: string, track: Track) {
+  if (!supabase) return;
+  await supabase.from('liked_songs').upsert(
+    {
+      user_id: userId,
+      track_id: track.id,
+      track_data: track,
+    },
+    { onConflict: 'user_id,track_id' }
+  );
+}
+
+export async function removeLikedSongFromDb(userId: string, trackId: string) {
+  if (!supabase) return;
+  await supabase.from('liked_songs').delete().eq('user_id', userId).eq('track_id', trackId);
+}
+
+export async function fetchUserPlaylistsFromDb(userId: string): Promise<CustomPlaylist[]> {
+  if (!supabase) return [];
+  const { data: pls, error } = await supabase
+    .from('playlists')
+    .select('id, name, created_at')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false });
+  if (error || !pls) return [];
+
+  const { data: items } = await supabase
+    .from('playlist_tracks')
+    .select('playlist_id, track_data, created_at')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: true });
+
+  const tracksByPlaylist = new Map<string, Track[]>();
+  for (const row of items || []) {
+    const list = tracksByPlaylist.get(row.playlist_id) || [];
+    if (row.track_data) list.push(row.track_data as Track);
+    tracksByPlaylist.set(row.playlist_id, list);
+  }
+
+  return pls.map((p: any) => ({
+    id: String(p.id),
+    name: String(p.name),
+    tracks: tracksByPlaylist.get(p.id) || [],
+  }));
+}
+
+export async function createPlaylistInDb(userId: string, name: string): Promise<CustomPlaylist | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from('playlists')
+    .insert({ user_id: userId, name })
+    .select('id, name')
+    .single();
+  if (error || !data) return null;
+  return { id: String(data.id), name: String(data.name), tracks: [] };
+}
+
+export async function deletePlaylistInDb(userId: string, playlistId: string) {
+  if (!supabase) return;
+  await supabase.from('playlists').delete().eq('user_id', userId).eq('id', playlistId);
+}
+
+export async function addTrackToPlaylistInDb(userId: string, playlistId: string, track: Track) {
+  if (!supabase) return;
+  await supabase.from('playlist_tracks').upsert(
+    {
+      playlist_id: playlistId,
+      user_id: userId,
+      track_id: track.id,
+      track_data: track,
+    },
+    { onConflict: 'playlist_id,track_id' }
+  );
+}
+
+export type { User };

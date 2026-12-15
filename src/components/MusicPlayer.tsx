@@ -45,6 +45,12 @@ import { LyricsModal } from './LyricsModal';
 import { ExploreSection } from './ExploreSection';
 import { NowPlayingModal } from './NowPlayingModal';
 import { Track } from '../types';
+import {
+  User,
+  fetchLikedSongsFromDb,
+  upsertLikedSongInDb,
+  removeLikedSongFromDb,
+} from '../utils/supabaseClient';
 
 const xaliTracks: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
   id: `xali-${idx}`,
@@ -122,6 +128,7 @@ interface MusicPlayerProps {
   onToggleFitMode?: () => void;
   isZenMode?: boolean;
   onToggleZenMode?: () => void;
+  user?: User | null;
 }
 
 const SLEEP_OPTIONS = [0, 15, 30, 45, 60];
@@ -138,6 +145,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   onToggleFitMode,
   isZenMode,
   onToggleZenMode,
+  user,
 }) => {
   const [currentPlaylist, setCurrentPlaylist] = useState<Track[]>(TRACK_LIST);
   const [currentPlaylistName, setCurrentPlaylistName] = useState<string>('default');
@@ -179,20 +187,45 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   });
   const [bgStatusBanner, setBgStatusBanner] = useState<string | null>(null);
 
-  const toggleLikeTrack = useCallback((track: Track) => {
-    if (!track || track.id === 'placeholder') return;
-    setLikedSongs((prev) => {
-      const exists = prev.some((t) => t.id === track.id);
-      const next = exists ? prev.filter((t) => t.id !== track.id) : [track, ...prev];
-      try {
-        localStorage.setItem('travel_moods_liked_songs', JSON.stringify(next));
-        window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
-      } catch {
-        // Ignore storage quota errors
-      }
-      return next;
+  useEffect(() => {
+    if (!user) return;
+    fetchLikedSongsFromDb(user.id).then((dbLikes) => {
+      if (dbLikes.length === 0) return;
+      setLikedSongs((prev) => {
+        const seen = new Set(dbLikes.map((t) => t.id));
+        const merged = [...dbLikes, ...prev.filter((t) => !seen.has(t.id))];
+        try {
+          localStorage.setItem('travel_moods_liked_songs', JSON.stringify(merged));
+          window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
+        } catch {
+          // Ignore
+        }
+        return merged;
+      });
     });
-  }, []);
+  }, [user]);
+
+  const toggleLikeTrack = useCallback(
+    (track: Track) => {
+      if (!track || track.id === 'placeholder') return;
+      setLikedSongs((prev) => {
+        const exists = prev.some((t) => t.id === track.id);
+        const next = exists ? prev.filter((t) => t.id !== track.id) : [track, ...prev];
+        if (user) {
+          if (exists) removeLikedSongFromDb(user.id, track.id);
+          else upsertLikedSongInDb(user.id, track);
+        }
+        try {
+          localStorage.setItem('travel_moods_liked_songs', JSON.stringify(next));
+          window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
+        } catch {
+          // Ignore storage quota errors
+        }
+        return next;
+      });
+    },
+    [user]
+  );
 
   // Background & Screen Wake Lock States
   const [keepScreenAwake, setKeepScreenAwake] = useState<boolean>(true);

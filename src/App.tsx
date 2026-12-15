@@ -3,6 +3,8 @@ import { Navbar } from './components/Navbar';
 import { MusicPlayer } from './components/MusicPlayer';
 import { MusicPage } from './components/MusicPage';
 import { InstallPrompt } from './components/InstallPrompt';
+import { AuthModal } from './components/AuthModal';
+import { supabase, User } from './utils/supabaseClient';
 import { Track } from './types';
 import travelHeroImage from './assets/images/travel_jeep_mountain_1786438872225.jpg';
 import mobileBg1 from './assets/images/mobile_bg_1.jpg';
@@ -61,6 +63,21 @@ export default function App() {
   } | null>(null);
   const [isContainMode, setIsContainMode] = useState(false);
   const [isZenMode, setIsZenMode] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+
+  useEffect(() => {
+    if (!supabase) return;
+    supabase.auth.getSession().then(({ data }) => {
+      setUser(data.session?.user ?? null);
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null);
+    });
+    return () => {
+      sub.subscription.unsubscribe();
+    };
+  }, []);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const isInitialMount = useRef(true);
   const lastChangeTime = useRef<number>(0);
@@ -213,6 +230,14 @@ export default function App() {
         isHidden={activeTab === 'moods' && isZenMode}
         activeTab={activeTab}
         onTabChange={handleTabChange}
+        user={user}
+        onOpenAuth={() => setShowAuthModal(true)}
+      />
+
+      <AuthModal
+        isOpen={showAuthModal}
+        onClose={() => setShowAuthModal(false)}
+        user={user}
       />
 
       {/* Dedicated Full-Screen Music Page (Travel Moods Music) */}
@@ -220,6 +245,7 @@ export default function App() {
         <MusicPage
           currentTrackId={activeTrack?.id}
           isPlaying={isPlaying}
+          user={user}
           onPlayQueue={(tracks, index, label) => {
             setExternalPlayRequest({ tracks, index, label, nonce: Date.now() });
           }}
@@ -268,6 +294,7 @@ export default function App() {
       {/* Persistent Bottom Music Player (Works seamlessly across Moods & Music tabs!) */}
       <MusicPlayer
         isMusicPage={activeTab === 'music'}
+        user={user}
         externalPlayRequest={externalPlayRequest}
         onTrackChange={handleTrackChange}
         onActiveTrackChange={setActiveTrack}
