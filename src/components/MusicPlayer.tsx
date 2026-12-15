@@ -159,6 +159,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     playlist: Track[];
     index: number;
     playlistName: string;
+    savedTime: number;
+    savedDuration: number;
   } | null>(() => {
     try {
       const raw = localStorage.getItem('travel_moods_last_played_state');
@@ -168,10 +170,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         const idx = typeof parsed.index === 'number' && parsed.index >= 0 && parsed.index < parsed.playlist.length ? parsed.index : 0;
         const t = parsed.playlist[idx];
         if (t && t.id !== 'placeholder') {
+          const savedTime = typeof parsed.currentTime === 'number' && Number.isFinite(parsed.currentTime) && parsed.currentTime > 0 ? parsed.currentTime : 0;
+          const savedDuration = typeof parsed.duration === 'number' && Number.isFinite(parsed.duration) && parsed.duration > 0 ? parsed.duration : 0;
           return {
             playlist: parsed.playlist,
             index: idx,
             playlistName: parsed.playlistName || 'bgradio',
+            savedTime,
+            savedDuration,
           };
         }
       }
@@ -201,11 +207,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [isBuffering, setIsBuffering] = useState<boolean>(false);
   const [isShuffle, setIsShuffle] = useState<boolean>(true);
   const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>('all');
-  const [progress, setProgress] = useState<number>(0);
+  const [progress, setProgress] = useState<number>(() =>
+    restoredState?.savedTime && restoredState?.savedDuration
+      ? Math.min(100, (restoredState.savedTime / restoredState.savedDuration) * 100)
+      : 0
+  );
   const [showTracklist, setShowTracklist] = useState<boolean>(false);
   const [showExplore, setShowExplore] = useState<boolean>(false);
-  const [currentTime, setCurrentTime] = useState<number>(0);
-  const [duration, setDuration] = useState<number>(0);
+  const [currentTime, setCurrentTime] = useState<number>(() => restoredState?.savedTime ?? 0);
+  const [duration, setDuration] = useState<number>(() => restoredState?.savedDuration ?? 0);
 
   // Sleep Timer, EQ, Lyrics & Info Modals
   const [sleepTimer, setSleepTimer] = useState<number | null>(null);
@@ -266,6 +276,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           playlist: playlistToSave,
           index: savedIdx,
           playlistName: currentPlaylistName,
+          currentTime: Math.floor(currentTimeRef.current || 0),
+          duration: Math.floor(durationRef.current || 0),
         })
       );
     } catch {
@@ -342,6 +354,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handlePrevRef = useRef<() => void>(() => {});
   const handleSeekSecondsRef = useRef<(sec: number) => void>(() => {});
   const playHistoryRef = useRef<number[]>([]);
+  const currentTimeRef = useRef<number>(restoredState?.savedTime ?? 0);
+  const durationRef = useRef<number>(restoredState?.savedDuration ?? 0);
+  const pendingResumeRef = useRef<{ trackId: string; time: number } | null>(
+    restoredState?.savedTime && restoredState.playlist[restoredState.index]?.id
+      ? { trackId: restoredState.playlist[restoredState.index].id, time: restoredState.savedTime }
+      : null
+  );
+  const lastSavedPosAtRef = useRef<number>(0);
   const miniSwipeRef = useRef<{ startX: number; startY: number; lastX: number; swiped: boolean } | null>(null);
   const lastMiniSwipeAtRef = useRef<number>(0);
   const [miniSwipeOffset, setMiniSwipeOffset] = useState(0);
@@ -534,7 +554,27 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     syncSilentKeepAlive(isPlaying && !isNativeAudioTrack);
   }, [isPlaying, isNativeAudioTrack, syncSilentKeepAlive]);
 
-  const startNativeAudio = useCallback((audioUrl: string, autoplay: boolean) => {
+  const savePlaybackPosition = useCallback((time: number, total: number) => {
+    currentTimeRef.current = time;
+    if (Number.isFinite(total) && total > 0) {
+      durationRef.current = total;
+    }
+    try {
+      const raw = localStorage.getItem('travel_moods_last_played_state');
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.playlist)) return;
+      parsed.currentTime = Math.max(0, Math.floor(time));
+      if (Number.isFinite(total) && total > 0) {
+        parsed.duration = Math.floor(total);
+      }
+      localStorage.setItem('travel_moods_last_played_state', JSON.stringify(parsed));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const startNativeAudio = useCallback((audioUrl: string, autoplay: boolean, resumeAt = 0) => {
     const na = nativeAudioRef.current;
     if (!na) return;
 
@@ -552,6 +592,22 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     na.src = audioUrl;
     na.playbackRate = playbackSpeed;
     na.load();
+
+    if (resumeAt > 0) {
+      const applyResume = () => {
+        if (Number.isFinite(na.duration) && na.duration > 0) {
+          const target = Math.min(resumeAt, Math.max(0, na.duration - 1));
+          na.currentTime = target;
+          currentTimeRef.current = target;
+          durationRef.current = na.duration;
+          setCurrentTime(target);
+          setDuration(na.duration);
+          setProgress((target / na.duration) * 100);
+        }
+      };
+      na.addEventListener('loadedmetadata', applyResume, { once: true });
+    }
+
     if (autoplay) {
       setIsBuffering(true);
       setIsPlaying(true);
@@ -578,6 +634,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       const token = ++resolveTokenRef.current;
       setBgStatusBanner(null);
       streamExpiredRetriedRef.current = false;
+      const resumeAt =
+        pendingResumeRef.current && pendingResumeRef.current.trackId === targetTrack?.id
+          ? pendingResumeRef.current.time
+          : 0;
+      if (resumeAt > 0) {
+        pendingResumeRef.current = null;
+      }
 
       // 1. Strict track_id check: no track plays without track_id
       if (!targetTrack?.track_id) {
@@ -617,7 +680,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 coverUrl: data.track.coverUrl || targetTrack.coverUrl,
               };
               setActiveAudioOverride(resolvedTrack);
-              startNativeAudio(resolvedTrack.audioUrl!, autoplay);
+              startNativeAudio(resolvedTrack.audioUrl!, autoplay, resumeAt);
               return;
             }
           }
@@ -633,7 +696,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (directUrl) {
         setActiveAudioOverride(null);
         retryCountRef.current = 0;
-        startNativeAudio(directUrl, autoplay);
+        startNativeAudio(directUrl, autoplay, resumeAt);
         return;
       }
 
@@ -697,6 +760,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   const goToTrack = useCallback(
     (direction: 'next' | 'prev' | number, autoplay: boolean = true) => {
+      pendingResumeRef.current = null;
+      currentTimeRef.current = 0;
+      durationRef.current = 0;
       setProgress(0);
       setCurrentTime(0);
       setDuration(0);
@@ -802,6 +868,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
+        if (nativeAudioRef.current && nativeAudioRef.current.src) {
+          savePlaybackPosition(nativeAudioRef.current.currentTime || 0, nativeAudioRef.current.duration || 0);
+        }
         if (isPlayingRef.current && !userPausedRef.current) {
           pausedWhileHiddenRef.current = true;
         }
@@ -819,9 +888,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       }
     };
 
+    const handlePageHide = () => {
+      if (nativeAudioRef.current && nativeAudioRef.current.src) {
+        savePlaybackPosition(nativeAudioRef.current.currentTime || 0, nativeAudioRef.current.duration || 0);
+      }
+    };
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, [keepScreenAwake, requestWakeLock]);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, [keepScreenAwake, requestWakeLock, savePlaybackPosition]);
 
   // Poll progress and sync MediaSession position state
   useEffect(() => {
@@ -833,8 +912,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           const na = nativeAudioRef.current;
           const current = na.currentTime || 0;
           const total = na.duration || 0;
+          currentTimeRef.current = current;
           if (Number.isFinite(total) && total > 0) {
+            durationRef.current = total;
             updateMediaSessionPosition(total, current);
+          }
+          const now = Date.now();
+          if (now - lastSavedPosAtRef.current >= 2500) {
+            lastSavedPosAtRef.current = now;
+            savePlaybackPosition(current, total);
           }
           // Skip React UI state re-renders while screen is locked / tab is hidden
           if (document.visibilityState === 'visible') {
@@ -851,7 +937,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     return () => {
       if (progressIntervalRef.current) window.clearInterval(progressIntervalRef.current);
     };
-  }, [isPlaying, isNativeAudioTrack]);
+  }, [isPlaying, isNativeAudioTrack, savePlaybackPosition]);
 
   // Sleep Timer Logic
   const startSleepTimer = (minutes: number) => {
@@ -900,6 +986,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     customTracks?: Track[],
     startIdx: number = 0
   ) => {
+    pendingResumeRef.current = null;
+    currentTimeRef.current = 0;
+    durationRef.current = 0;
     setProgress(0);
     setCurrentTime(0);
     setDuration(0);
@@ -966,6 +1055,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         } else {
           userPausedRef.current = true;
           na.pause();
+          savePlaybackPosition(na.currentTime || 0, na.duration || 0);
           setIsPlaying(false);
         }
         return;
@@ -1029,18 +1119,33 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     (seconds: number) => {
       if (isNativeAudioTrack && nativeAudioRef.current) {
         const na = nativeAudioRef.current;
+        if (!na.src || na.src === window.location.href) {
+          const total = durationRef.current || 0;
+          const clamped = total > 0 ? Math.max(0, Math.min(seconds, total)) : Math.max(0, seconds);
+          currentTimeRef.current = clamped;
+          setCurrentTime(clamped);
+          if (total > 0) setProgress((clamped / total) * 100);
+          const activeId = (activeAudioOverride || currentPlaylist[currentTrackIndex])?.id;
+          if (activeId) {
+            pendingResumeRef.current = { trackId: activeId, time: clamped };
+            savePlaybackPosition(clamped, total);
+          }
+          return;
+        }
         const clamped = Math.max(0, Math.min(seconds, na.duration || seconds));
         na.currentTime = clamped;
+        currentTimeRef.current = clamped;
         setCurrentTime(clamped);
         if (na.duration > 0) setProgress((clamped / na.duration) * 100);
+        savePlaybackPosition(clamped, na.duration || 0);
       }
     },
-    [isNativeAudioTrack]
+    [isNativeAudioTrack, activeAudioOverride, currentPlaylist, currentTrackIndex, savePlaybackPosition]
   );
 
   const handleSeek = (newPct: number) => {
     setProgress(newPct);
-    const total = nativeAudioRef.current?.duration || duration || 0;
+    const total = nativeAudioRef.current?.duration || durationRef.current || duration || 0;
     if (total > 0) {
       handleSeekSeconds((newPct / 100) * total);
     }
