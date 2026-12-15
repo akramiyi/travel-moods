@@ -2653,36 +2653,26 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         </div>
       )}
 
-      {/* Pic-4 Style Custom Playlist Detail View */}
+      {/* Pic-1 Spotify Playlist Detail View (Full-width Center Panel Proportions) */}
       {activeCustomPlaylist && (
         <div
           className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 ${
             sidebarCollapsed ? 'lg:left-[88px]' : 'lg:left-[296px]'
           } lg:top-16 lg:rounded-lg ${
-            showAddToPlaylist || (activeTrack && activeTrack.id !== 'placeholder')
+            showAddToPlaylist || (!rightSidebarCollapsed && activeTrack && activeTrack.id !== 'placeholder')
               ? 'xl:right-[296px] lg:bottom-[72px]'
+              : rightSidebarCollapsed && activeTrack && activeTrack.id !== 'placeholder'
+              ? 'xl:right-[48px] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
-          } bg-gradient-to-b from-[#2b3036] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+          } bg-gradient-to-b from-[#175c67] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-6 py-5 pb-32 lg:pb-10`}
         >
-          <div className="max-w-3xl mx-auto space-y-5">
-            <button
-              type="button"
-              onClick={() => {
-                setActivePlaylistId(null);
-                setShowAddToPlaylist(false);
-              }}
-              className="p-2 rounded-full bg-black/40 hover:bg-black/60 text-white cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back</span>
-            </button>
-
-            <div className="flex items-end gap-4 sm:gap-5">
-              {/* Pic-1 & Pic-2 Style Cover: Custom photo, or auto 2x2 collage of 4 songs, or 1st song */}
+          <div className="w-full space-y-5">
+            <div className="flex items-end gap-4 sm:gap-6 pt-1">
+              {/* 192x192px Spotify Cover with auto 2x2 collage or custom photo */}
               <button
                 type="button"
                 onClick={() => openEditDetailsForPlaylist(activeCustomPlaylist)}
-                className="relative w-28 h-28 sm:w-40 sm:h-40 rounded-lg bg-[#282828] border border-white/10 flex items-center justify-center shrink-0 overflow-hidden shadow-2xl group cursor-pointer"
+                className="relative w-28 h-28 sm:w-48 sm:h-48 rounded-md bg-[#282828] border border-white/10 flex items-center justify-center shrink-0 overflow-hidden shadow-[0_12px_40px_rgba(0,0,0,0.65)] group cursor-pointer"
                 title="Choose photo"
               >
                 {activeCustomPlaylist.coverUrl ? (
@@ -2709,121 +2699,143 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <Music className="w-12 h-12 text-[#7f7f7f]" />
+                  <Music className="w-14 h-14 text-[#7f7f7f]" />
                 )}
                 <div className="absolute inset-0 bg-black/65 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center gap-1.5 transition-opacity">
-                  <Pencil className="w-6 h-6 text-white" />
+                  <Pencil className="w-7 h-7 text-white" />
                   <span className="text-xs font-bold text-white">Choose photo</span>
                 </div>
               </button>
 
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <span className="text-[11px] font-bold text-white/85 flex items-center gap-1">
-                  {activeCustomPlaylist.isPrivate ? (
-                    <>
-                      <Lock className="w-3 h-3" />
-                      <span>Private Playlist</span>
-                    </>
-                  ) : (
-                    <span>Public Playlist</span>
-                  )}
-                </span>
+              <div className="min-w-0 flex-1 space-y-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActivePlaylistId(null);
+                      setShowAddToPlaylist(false);
+                    }}
+                    className="p-1.5 rounded-full bg-black/35 hover:bg-black/60 text-white cursor-pointer"
+                    title="Back"
+                    aria-label="Back"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                  <span className="text-xs font-semibold text-white/90 flex items-center gap-1">
+                    {activeCustomPlaylist.isPrivate ? (
+                      <>
+                        <Lock className="w-3 h-3" />
+                        <span>Private Playlist</span>
+                      </>
+                    ) : (
+                      <span>Public Playlist</span>
+                    )}
+                  </span>
+                </div>
                 <h2
                   onClick={() => openEditDetailsForPlaylist(activeCustomPlaylist)}
-                  className="text-2xl sm:text-4xl font-black text-white truncate cursor-pointer hover:underline"
+                  className="text-3xl sm:text-5xl lg:text-6xl font-black text-white truncate tracking-tight leading-none cursor-pointer hover:underline"
                 >
                   {activeCustomPlaylist.name}
                 </h2>
                 {activeCustomPlaylist.description && (
-                  <p className="text-xs text-[#b3b3b3] line-clamp-2">
+                  <p className="text-xs text-white/80 line-clamp-2">
                     {activeCustomPlaylist.description}
                   </p>
                 )}
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap pt-1">
                   {user?.user_metadata?.avatar_url && (
                     <img
                       src={user.user_metadata.avatar_url}
                       alt="Owner"
                       referrerPolicy="no-referrer"
-                      className="w-5 h-5 rounded-full object-cover"
+                      className="w-6 h-6 rounded-full object-cover"
                     />
                   )}
-                  <span className="text-xs text-white font-semibold">
+                  <span className="text-xs sm:text-sm text-white font-bold">
                     {user?.user_metadata?.full_name || 'Travel Moods Listener'}
                   </span>
                   {username && (
                     <span className="text-xs font-mono text-[#1ed760]">@{username}</span>
                   )}
-                  <span className="text-xs text-[#b3b3b3]">
+                  <span className="text-xs sm:text-sm text-white/75">
                     • {formatPlaylistStats(activeCustomPlaylist.tracks)}
                   </span>
                 </div>
-
-                {/* Pic-1 & Pic-4 Action Pills: + Add | Name and details | Play All | WhatsApp | Copy Link */}
-                <div className="flex items-center gap-2 flex-wrap pt-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddToPlaylist((p) => !p)}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
-                      showAddToPlaylist
-                        ? 'bg-white text-black'
-                        : 'bg-white/15 hover:bg-white/25 text-white'
-                    }`}
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openEditDetailsForPlaylist(activeCustomPlaylist)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
-                  >
-                    <Pencil className="w-3 h-3" />
-                    <span>Name and details</span>
-                  </button>
-                  {activeCustomPlaylist.tracks.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => onPlayQueue(activeCustomPlaylist.tracks, 0, activeCustomPlaylist.name)}
-                      className="px-4 py-1.5 rounded-full bg-[#1ed760] hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
-                    >
-                      Play All ({activeCustomPlaylist.tracks.length})
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const url = buildPlaylistShareUrl(activeCustomPlaylist, username || undefined);
-                      openWhatsAppShare(
-                        `🎧 Check out my playlist "${activeCustomPlaylist.name}" on Travel Moods!`,
-                        url
-                      );
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#25D366] hover:brightness-110 text-black text-xs font-bold cursor-pointer"
-                    title="Share on WhatsApp"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>WhatsApp</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const url = buildPlaylistShareUrl(activeCustomPlaylist, username || undefined);
-                      const ok = await copyShareLink(url);
-                      setPlaylistToast(ok ? 'Playlist link copied!' : 'Copy failed');
-                      window.setTimeout(() => setPlaylistToast(null), 2000);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
-                    title="Copy Playlist Link"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>Copy Link</span>
-                  </button>
-                </div>
-                {playlistToast && (
-                  <p className="text-xs font-mono text-emerald-300">{playlistToast}</p>
-                )}
               </div>
+            </div>
+
+            {/* Pic-1 Primary Action Row: Big Green Play Circle + WhatsApp + Copy Link */}
+            <div className="space-y-3 pt-1">
+              <div className="flex items-center gap-4 flex-wrap">
+                {activeCustomPlaylist.tracks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onPlayQueue(activeCustomPlaylist.tracks, 0, activeCustomPlaylist.name)}
+                    className="w-14 h-14 rounded-full bg-[#1ed760] hover:scale-105 active:scale-95 text-black flex items-center justify-center shadow-xl cursor-pointer transition-transform"
+                    title={`Play ${activeCustomPlaylist.name}`}
+                  >
+                    <Play className="w-6 h-6 fill-current ml-0.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const url = buildPlaylistShareUrl(activeCustomPlaylist, username || undefined);
+                    openWhatsAppShare(
+                      `🎧 Check out my playlist "${activeCustomPlaylist.name}" on Travel Moods!`,
+                      url
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#25D366] hover:brightness-110 text-black text-xs font-bold cursor-pointer"
+                  title="Share on WhatsApp"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>WhatsApp</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const url = buildPlaylistShareUrl(activeCustomPlaylist, username || undefined);
+                    const ok = await copyShareLink(url);
+                    setPlaylistToast(ok ? 'Playlist link copied!' : 'Copy failed');
+                    window.setTimeout(() => setPlaylistToast(null), 2000);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
+                  title="Copy Playlist Link"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copy Link</span>
+                </button>
+              </div>
+
+              {/* Pic-1 Secondary Pill Row: + Add | Name and details */}
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setShowAddToPlaylist((p) => !p)}
+                  className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
+                    showAddToPlaylist
+                      ? 'bg-white text-black'
+                      : 'bg-white/10 hover:bg-white/20 text-white'
+                  }`}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openEditDetailsForPlaylist(activeCustomPlaylist)}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
+                >
+                  <Pencil className="w-3 h-3" />
+                  <span>Name and details</span>
+                </button>
+              </div>
+
+              {playlistToast && (
+                <p className="text-xs font-mono text-emerald-300">{playlistToast}</p>
+              )}
             </div>
 
             {activeCustomPlaylist.tracks.length > 0 && (
