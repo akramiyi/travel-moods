@@ -17,9 +17,10 @@ interface AuthModalProps {
   onClose: () => void;
   user: User | null;
   notice?: string | null;
+  onNavigateMenu?: (type: 'profile' | 'recents' | 'liked') => void;
 }
 
-export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, notice }) => {
+export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, notice, onNavigateMenu }) => {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -29,6 +30,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
   const [username, setUsername] = useState<string>(() => getDisplayUsername(user));
   const [editingUsername, setEditingUsername] = useState(false);
   const [usernameDraft, setUsernameDraft] = useState('');
+  const [showSettingsInfo, setShowSettingsInfo] = useState(false);
 
   useEffect(() => {
     if (!user) {
@@ -176,7 +178,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
               </div>
             </div>
           ) : (
-            <div className="py-1 border-b border-white/10">
+            <div className="py-1 border-b border-white/10 space-y-0.5">
               <button
                 type="button"
                 onClick={() => {
@@ -185,16 +187,58 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
                 }}
                 className="w-full px-3 py-2 rounded text-left text-sm text-white/90 hover:bg-white/10 flex items-center justify-between cursor-pointer"
               >
-                <span>Edit @handle</span>
-                <span className="text-[11px] font-mono text-[#b3b3b3]">@{username || 'listener'}</span>
+                <span>Account</span>
+                <span className="text-[11px] font-mono text-[#1ed760]">Edit @handle</span>
               </button>
-              <div className="px-3 py-1.5 text-[11px] text-[#b3b3b3] truncate">
-                {user.email}
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigateMenu?.('profile');
+                  onClose();
+                }}
+                className="w-full px-3 py-2 rounded text-left text-sm text-white/90 hover:bg-white/10 cursor-pointer"
+              >
+                Profile
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigateMenu?.('recents');
+                  onClose();
+                }}
+                className="w-full px-3 py-2 rounded text-left text-sm text-white/90 hover:bg-white/10 cursor-pointer"
+              >
+                Recents
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigateMenu?.('liked');
+                  onClose();
+                }}
+                className="w-full px-3 py-2 rounded text-left text-sm text-white/90 hover:bg-white/10 cursor-pointer"
+              >
+                Liked Songs
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSettingsInfo((p) => !p)}
+                className="w-full px-3 py-2 rounded text-left text-sm text-white/90 hover:bg-white/10 flex items-center justify-between cursor-pointer"
+              >
+                <span>Settings</span>
+                <span className="text-[10px] font-mono text-[#b3b3b3]">320kbps</span>
+              </button>
+              {showSettingsInfo && (
+                <div className="mx-2 my-1 p-2.5 rounded bg-[#1f1f1f] text-[11px] text-[#b3b3b3] space-y-1">
+                  <p className="text-white font-semibold">Playback &amp; Sync</p>
+                  <p>• Audio Quality: High (320kbps AAC)</p>
+                  <p>• Cloud Sync: Active ({user.email})</p>
+                </div>
+              )}
             </div>
           )}
 
-          <div className="pt-1">
+          <div className="pt-1 border-b border-white/10 pb-1">
             <button
               type="button"
               onClick={handleSignOut}
@@ -204,6 +248,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
               <span>Log out</span>
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogOut className="w-4 h-4 text-[#b3b3b3]" />}
             </button>
+          </div>
+
+          {/* Spotify-style "Your Updates" Footer */}
+          <div className="px-3 py-2.5 space-y-0.5">
+            <p className="text-xs font-bold text-white">Your Updates</p>
+            <p className="text-[11px] text-[#b3b3b3]">You&apos;re all caught up</p>
           </div>
         </div>
       </div>

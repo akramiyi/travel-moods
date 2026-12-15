@@ -91,6 +91,7 @@ interface MusicPageProps {
   activeTrack?: Track;
   isPlaying: boolean;
   user?: SupabaseUser | null;
+  menuAction?: { type: 'profile' | 'recents' | 'liked'; nonce: number } | null;
   onTabChange?: (tab: 'moods' | 'music') => void;
   onOpenAuth?: () => void;
   onOpenNowPlaying?: () => void;
@@ -103,6 +104,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   activeTrack,
   isPlaying,
   user,
+  menuAction,
   onTabChange,
   onOpenAuth,
   onOpenNowPlaying,
@@ -176,6 +178,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [libraryFilter, setLibraryFilter] = useState<'all' | 'playlists' | 'liked'>('all');
   const [showLikedView, setShowLikedView] = useState(false);
+  const [showProfileView, setShowProfileView] = useState(false);
   const [expandedShelf, setExpandedShelf] = useState<'popular' | 'albums' | 'artists' | 'recent' | null>(null);
   const [rightLyricsLines, setRightLyricsLines] = useState<string[]>([]);
   const [username, setUsername] = useState<string>(() => getDisplayUsername(user));
@@ -200,6 +203,20 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       getOrCreateUsername(user).then((u) => setUsername(u));
     }
   }, [user]);
+
+  useEffect(() => {
+    if (!menuAction) return;
+    setActivePlaylistId(null);
+    setSelectedArtist(null);
+    setSelectedCollection(null);
+    setSharedPlaylistView(null);
+    setShowLikedView(false);
+    setShowProfileView(false);
+    setExpandedShelf(null);
+    if (menuAction.type === 'profile') setShowProfileView(true);
+    else if (menuAction.type === 'recents') setExpandedShelf('recent');
+    else if (menuAction.type === 'liked') setShowLikedView(true);
+  }, [menuAction]);
 
   // Deep-link Share Handler (?song=... or ?playlist=...)
   useEffect(() => {
@@ -708,6 +725,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               setBottomNav('home');
               setActivePlaylistId(null);
               setShowLikedView(false);
+              setShowProfileView(false);
               setExpandedShelf(null);
               setSelectedArtist(null);
               setSelectedCollection(null);
@@ -1902,6 +1920,87 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             </div>
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Spotify-Style User Profile Inline View */}
+      {showProfileView && user && !activeCustomPlaylist && (
+        <div
+          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 ${
+            sidebarCollapsed ? 'lg:left-[88px]' : 'lg:left-[296px]'
+          } lg:top-16 lg:rounded-lg ${
+            activeTrack && activeTrack.id !== 'placeholder'
+              ? 'xl:right-[296px] lg:bottom-[72px]'
+              : 'lg:right-2 lg:bottom-2'
+          } bg-gradient-to-b from-[#2b3a42] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+        >
+          <div className="max-w-4xl mx-auto space-y-6">
+            <button
+              type="button"
+              onClick={() => setShowProfileView(false)}
+              className="p-2 rounded-full bg-black/40 hover:bg-black/60 text-white cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+
+            <div className="flex items-end gap-5">
+              {user.user_metadata?.avatar_url ? (
+                <img
+                  src={user.user_metadata.avatar_url}
+                  alt="Profile"
+                  referrerPolicy="no-referrer"
+                  className="w-28 h-28 sm:w-36 sm:h-36 rounded-full object-cover shadow-2xl shrink-0"
+                />
+              ) : (
+                <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-full bg-[#1ed760] text-black flex items-center justify-center text-4xl font-black shadow-2xl shrink-0">
+                  {(user.email || 'U')[0].toUpperCase()}
+                </div>
+              )}
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-white/80">
+                  Profile
+                </span>
+                <h2 className="text-3xl sm:text-5xl font-black text-white truncate">
+                  {user.user_metadata?.full_name || 'Travel Moods Listener'}
+                </h2>
+                <p className="text-xs sm:text-sm text-[#b3b3b3]">
+                  <span className="text-[#1ed760] font-mono">@{username || 'listener'}</span> •{' '}
+                  {customPlaylists.length} {customPlaylists.length === 1 ? 'Playlist' : 'Playlists'} •{' '}
+                  {likedSongs.length} Liked {likedSongs.length === 1 ? 'Song' : 'Songs'}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <h3 className="text-lg font-bold text-white">Your Playlists</h3>
+              {customPlaylists.length === 0 ? (
+                <p className="text-xs text-[#b3b3b3]">No playlists created yet.</p>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+                  {customPlaylists.map((pl) => (
+                    <button
+                      key={`prof-pl-${pl.id}`}
+                      type="button"
+                      onClick={() => {
+                        setShowProfileView(false);
+                        setActivePlaylistId(pl.id);
+                      }}
+                      className="p-3 rounded-lg bg-[#181818] hover:bg-[#242424] text-left transition-colors cursor-pointer"
+                    >
+                      <div className="w-full aspect-square rounded-md bg-[#282828] flex items-center justify-center mb-2.5">
+                        <Music className="w-10 h-10 text-[#b3b3b3]" />
+                      </div>
+                      <p className="text-sm font-semibold text-white truncate">{pl.name}</p>
+                      <p className="text-xs text-[#b3b3b3] truncate">
+                        By @{username || 'listener'} • {pl.tracks.length} songs
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
