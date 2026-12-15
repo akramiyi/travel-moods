@@ -2182,7 +2182,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       {isMusicPage && currentTrack.id !== 'placeholder' && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="lg:hidden fixed inset-x-2 bottom-[60px] z-40 h-14 rounded-lg bg-[#3f1616]/95 backdrop-blur-xl border border-white/10 px-2.5 flex items-center gap-2.5 shadow-xl overflow-hidden text-white"
+          className="lg:hidden fixed inset-x-2 bottom-14 z-40 h-14 rounded-lg bg-[#3f1616] border border-white/10 px-2.5 flex items-center gap-2.5 shadow-xl overflow-hidden text-white"
         >
           <button
             type="button"
