@@ -160,7 +160,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       return [];
     }
   });
-  const [playedHistory, setPlayedHistory] = useState<Track[]>(() => {
+  const [playedHistory, setPlayedHistory] = useState<Array<Track & { playedAt?: string }>>(() => {
     try {
       const raw = localStorage.getItem('travel_moods_recent_played');
       return raw ? JSON.parse(raw) : [];
@@ -174,7 +174,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setPlayedHistory((prev) => {
       const key = activeTrack.track_id || activeTrack.id;
       const filtered = prev.filter((t) => (t.track_id || t.id) !== key);
-      const next = [activeTrack, ...filtered].slice(0, 30);
+      const next = [{ ...activeTrack, playedAt: new Date().toISOString() }, ...filtered].slice(0, 50);
       try {
         localStorage.setItem('travel_moods_recent_played', JSON.stringify(next));
       } catch {
@@ -2565,7 +2565,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   ? 'Albums & Collections'
                   : expandedShelf === 'artists'
                   ? 'Top Artists'
-                  : 'Recent Songs'}
+                  : 'Recents'}
               </h2>
             </div>
 
@@ -2674,29 +2674,125 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               </div>
             )}
 
-            {expandedShelf === 'recent' && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
-                {recentSongs.map((t, idx) => {
-                  const isActive = currentTrackId === t.id;
-                  return (
-                    <button
-                      key={`exp-rec-${t.id}-${idx}`}
-                      type="button"
-                      onClick={() => onPlayQueue(recentSongs, idx, t.audioUrl ? 'bgradio' : 'xali')}
-                      className="p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
-                    >
-                      <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
-                        <img src={t.coverUrl} alt={t.title} loading="lazy" className="w-full h-full object-cover" />
+            {expandedShelf === 'recent' && (() => {
+              const now = new Date();
+              const todayKey = now.toDateString();
+              const yest = new Date(now);
+              yest.setDate(now.getDate() - 1);
+              const yesterdayKey = yest.toDateString();
+
+              const groups: Array<{ label: string; items: Array<{ track: Track & { playedAt?: string }; idx: number }> }> = [];
+              const groupMap = new Map<string, Array<{ track: Track & { playedAt?: string }; idx: number }>>();
+
+              recentSongs.forEach((t, idx) => {
+                const rawDate = (t as Track & { playedAt?: string }).playedAt;
+                const d = rawDate ? new Date(rawDate) : now;
+                const validDate = Number.isNaN(d.getTime()) ? now : d;
+                const ds = validDate.toDateString();
+                const label =
+                  ds === todayKey
+                    ? 'Today'
+                    : ds === yesterdayKey
+                    ? 'Yesterday'
+                    : validDate
+                        .toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+                        .replace(',', '');
+                if (!groupMap.has(label)) {
+                  const arr: Array<{ track: Track & { playedAt?: string }; idx: number }> = [];
+                  groupMap.set(label, arr);
+                  groups.push({ label, items: arr });
+                }
+                groupMap.get(label)!.push({ track: t, idx });
+              });
+
+              return (
+                <div className="max-w-3xl space-y-6">
+                  {groups.length === 0 ? (
+                    <p className="text-sm text-[#b3b3b3] py-10">No recently played songs yet.</p>
+                  ) : (
+                    groups.map((grp) => (
+                      <div key={grp.label} className="space-y-1.5">
+                        <h3 className="text-base sm:text-lg font-bold text-white px-2 pb-1">
+                          {grp.label}
+                        </h3>
+                        <div className="space-y-0.5">
+                          {grp.items.map(({ track: t, idx }) => {
+                            const isActive = currentTrackId === t.id;
+                            const isLiked = likedSongs.some((x) => x.id === t.id);
+                            const timeLabel = t.playedAt
+                              ? new Date(t.playedAt).toLocaleTimeString([], {
+                                  hour: 'numeric',
+                                  minute: '2-digit',
+                                  hour12: true,
+                                }).toLowerCase()
+                              : '';
+                            return (
+                              <div
+                                key={`rec-row-${t.id}-${idx}`}
+                                className="flex items-center gap-3.5 px-2.5 py-2 rounded-md hover:bg-[#1f1f1f] transition-colors group"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => onPlayQueue(recentSongs, idx, t.audioUrl ? 'bgradio' : 'xali')}
+                                  className="relative w-12 h-12 rounded overflow-hidden bg-[#282828] shrink-0 cursor-pointer"
+                                  aria-label={`Play ${t.title}`}
+                                >
+                                  <img
+                                    src={t.coverUrl || '/pwa-512x512.png'}
+                                    alt={t.title}
+                                    loading="lazy"
+                                    className="w-full h-full object-cover"
+                                  />
+                                  <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                    <Play className="w-5 h-5 text-white fill-current" />
+                                  </span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => onPlayQueue(recentSongs, idx, t.audioUrl ? 'bgradio' : 'xali')}
+                                  className="min-w-0 flex-1 text-left cursor-pointer"
+                                >
+                                  <p className={`text-sm font-semibold truncate ${isActive ? 'text-[#1ed760]' : 'text-white'}`}>
+                                    {t.title}
+                                  </p>
+                                  <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                                    Song • {t.artist}
+                                    {timeLabel ? ` • ${timeLabel}` : ''}
+                                  </p>
+                                </button>
+
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleLikeFromRow(t);
+                                    }}
+                                    title={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+                                    aria-label={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+                                    className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition-opacity ${
+                                      isLiked
+                                        ? 'bg-[#1ed760] text-black opacity-100'
+                                        : 'border border-white/30 text-white opacity-0 group-hover:opacity-100'
+                                    }`}
+                                  >
+                                    {isLiked ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : <Plus className="w-3.5 h-3.5" />}
+                                  </button>
+                                  <span className="text-xs font-mono text-[#b3b3b3] w-10 text-right hidden sm:inline">
+                                    {t.duration}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
-                      <h3 className={`font-semibold text-sm truncate ${isActive ? 'text-[#1ed760]' : 'text-white'}`}>
-                        {t.title}
-                      </h3>
-                      <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+                    ))
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
