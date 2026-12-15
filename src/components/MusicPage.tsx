@@ -147,6 +147,29 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       return [];
     }
   });
+  const [playedHistory, setPlayedHistory] = useState<Track[]>(() => {
+    try {
+      const raw = localStorage.getItem('travel_moods_recent_played');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    if (!activeTrack || activeTrack.id === 'placeholder') return;
+    setPlayedHistory((prev) => {
+      const key = activeTrack.track_id || activeTrack.id;
+      const filtered = prev.filter((t) => (t.track_id || t.id) !== key);
+      const next = [activeTrack, ...filtered].slice(0, 30);
+      try {
+        localStorage.setItem('travel_moods_recent_played', JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  }, [activeTrack?.id, activeTrack?.track_id]);
 
   useEffect(() => {
     const syncLikes = () => {
@@ -612,11 +635,24 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   }, [apiTracks]);
 
   const recentSongs = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: Track[] = [];
+    const pushUnique = (list: Track[]) => {
+      for (const t of list) {
+        const key = (t.track_id || t.id || '').toLowerCase();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        combined.push(t);
+      }
+    };
+    pushUnique(playedHistory);
     if (apiTracks.length > 8) {
-      return [...apiTracks.slice(8), ...xaliSeedTracks.slice(0, 16)];
+      pushUnique(apiTracks.slice(8));
+    } else if (playedHistory.length === 0) {
+      pushUnique(xaliSeedTracks);
     }
-    return xaliSeedTracks;
-  }, [apiTracks]);
+    return combined;
+  }, [playedHistory, apiTracks]);
 
   const featuredPlaylists = useMemo(
     () => [
