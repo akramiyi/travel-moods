@@ -186,7 +186,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   }, [isOpen, track.coverUrl, track.title]);
 
   useEffect(() => {
-    if (!isOpen || !track.title || track.id === 'placeholder') return;
+    if (!track.title || track.id === 'placeholder') return;
     let active = true;
     setLyricsLoading(true);
     setSyncedLines([]);
@@ -211,7 +211,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     return () => {
       active = false;
     };
-  }, [isOpen, track.id, track.title, track.artist]);
+  }, [track.id, track.title, track.artist]);
 
   const activeLineIdx = syncedLines.reduce((acc, line, idx) => {
     return line.time <= currentTime ? idx : acc;
@@ -322,14 +322,26 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             />
           </div>
 
-          {/* Current Lyric Line Highlight below Album Art (Smooth Fade-Slide) */}
-          {activeLineIdx >= 0 && syncedLines[activeLineIdx] && (
-            <p
-              key={activeLineIdx}
-              className="mt-3 px-3 text-center text-sm sm:text-base font-bold text-white/95 line-clamp-2 transition-all duration-500 ease-out animate-[fadeIn_0.45s_ease-out]"
-            >
-              {syncedLines[activeLineIdx].text}
-            </p>
+          {/* Pic-2 Style 3-Line Centered Synced Lyrics Highlight below Album Art */}
+          {syncedLines.length > 0 && (
+            <div className="mt-3 px-4 w-full text-center space-y-1 min-h-[4.5rem] flex flex-col justify-center">
+              {activeLineIdx > 0 && syncedLines[activeLineIdx - 1] && (
+                <p className="text-xs sm:text-sm text-white/45 line-clamp-1 transition-all duration-500">
+                  {syncedLines[activeLineIdx - 1].text}
+                </p>
+              )}
+              <p
+                key={activeLineIdx}
+                className="text-base sm:text-lg font-extrabold text-white drop-shadow-md line-clamp-2 transition-all duration-500 ease-out"
+              >
+                {(activeLineIdx >= 0 ? syncedLines[activeLineIdx] : syncedLines[0]).text}
+              </p>
+              {syncedLines[activeLineIdx + 1] && (
+                <p className="text-xs sm:text-sm text-white/45 line-clamp-1 transition-all duration-500">
+                  {syncedLines[activeLineIdx + 1].text}
+                </p>
+              )}
+            </div>
           )}
         </div>
 
@@ -555,7 +567,9 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             <div
               ref={lyricsContainerRef}
               className={`relative space-y-2.5 overflow-y-auto pr-1 ${
-                showFullLyrics ? 'fixed inset-0 z-50 bg-black/95 p-6 pt-16 pb-20' : 'max-h-56'
+                showFullLyrics
+                  ? 'fixed inset-0 z-50 bg-black/55 backdrop-blur-xl p-6 pt-16 pb-20 text-center'
+                  : 'max-h-56'
               }`}
             >
               {showFullLyrics && (
