@@ -1,11 +1,15 @@
-import React, { useState } from 'react';
-import { X, Mail, Lock, LogOut, Loader2, User as UserIcon } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, Mail, Lock, LogOut, Loader2, User as UserIcon, RefreshCw, Check } from 'lucide-react';
 import {
   User,
   signInWithGoogle,
   signInWithEmail,
   signUpWithEmail,
   signOutUser,
+  getDisplayUsername,
+  getOrCreateUsername,
+  updateUsername,
+  generateRandomUsername,
 } from '../utils/supabaseClient';
 
 interface AuthModalProps {
@@ -22,8 +26,39 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [username, setUsername] = useState<string>(() => getDisplayUsername(user));
+  const [editingUsername, setEditingUsername] = useState(false);
+  const [usernameDraft, setUsernameDraft] = useState('');
+
+  useEffect(() => {
+    if (!user) {
+      setUsername('');
+      return;
+    }
+    const local = getDisplayUsername(user);
+    if (local) {
+      setUsername(local);
+    } else {
+      getOrCreateUsername(user).then((u) => setUsername(u));
+    }
+  }, [user]);
 
   if (!isOpen) return null;
+
+  const handleSaveUsername = async () => {
+    if (!user) return;
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const saved = await updateUsername(user, usernameDraft);
+      setUsername(saved);
+      setEditingUsername(false);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not update username');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -117,13 +152,61 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
                 <p className="text-sm font-bold truncate">
                   {user.user_metadata?.full_name || 'Travel Moods Listener'}
                 </p>
+                <p className="text-xs text-emerald-400 font-mono truncate">
+                  @{username || 'listener'}
+                </p>
                 <p className="text-xs text-slate-400 truncate">{user.email}</p>
               </div>
             </div>
 
-            <p className="text-xs text-emerald-300/90">
-              Aapke Liked Songs aur Custom Playlists ab cloud me synced hain.
-            </p>
+            {editingUsername ? (
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={usernameDraft}
+                  onChange={(e) => setUsernameDraft(e.target.value)}
+                  placeholder="your_username"
+                  className="flex-1 px-3 py-2 rounded-xl bg-white/5 border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-emerald-400"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setUsernameDraft(
+                      generateRandomUsername(user.user_metadata?.full_name || user.email?.split('@')[0])
+                    )
+                  }
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                  title="Random username"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveUsername}
+                  disabled={loading}
+                  className="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-bold cursor-pointer flex items-center gap-1"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Save</span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs text-emerald-300/90">
+                  Liked Songs &amp; Playlists sync + Share as <span className="font-mono">@{username || 'listener'}</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUsernameDraft(username);
+                    setEditingUsername(true);
+                  }}
+                  className="text-xs font-semibold text-white/80 hover:text-white underline shrink-0 cursor-pointer"
+                >
+                  Edit @handle
+                </button>
+              </div>
+            )}
 
             <button
               type="button"

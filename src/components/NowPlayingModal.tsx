@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { Track } from '../types';
 import { AudioEqualizer, EQ_PRESETS, EqPresetKey } from '../utils/backgroundAudio';
+import { buildSongShareUrl, openWhatsAppShare, copyShareLink, nativeShare } from '../utils/shareUtils';
 
 interface SyncedLine {
   time: number;
@@ -180,6 +181,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const [showSleepOptions, setShowSleepOptions] = useState(false);
   const [showEqOptions, setShowEqOptions] = useState(false);
   const [shareToast, setShareToast] = useState<string | null>(null);
+  const [showShareOptions, setShowShareOptions] = useState(false);
   const lyricsContainerRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
   const touchStartXRef = useRef<number | null>(null);
@@ -233,24 +235,14 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
 
   if (!isOpen) return null;
 
+  const getSongSharePayload = () => {
+    const shareText = `🎵 Listening to "${track.title}" by ${track.artist} on Travel Moods`;
+    const shareUrl = buildSongShareUrl(track);
+    return { shareText, shareUrl };
+  };
+
   const handleShare = async () => {
-    const shareText = `Listening to "${track.title}" by ${track.artist} on Travel Moods`;
-    const shareUrl = window.location.href;
-    if (navigator.share) {
-      try {
-        await navigator.share({ title: track.title, text: shareText, url: shareUrl });
-        return;
-      } catch {
-        // Fall through
-      }
-    }
-    window.open(
-      `https://wa.me/?text=${encodeURIComponent(`${shareText} ${shareUrl}`)}`,
-      '_blank',
-      'noopener,noreferrer'
-    );
-    setShareToast('Share link opened');
-    window.setTimeout(() => setShareToast(null), 2000);
+    setShowShareOptions((prev) => !prev);
   };
 
   const handleDownload = () => {
@@ -525,12 +517,55 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           <button
             type="button"
             onClick={handleShare}
-            className="p-2 rounded-full bg-white/10 hover:bg-white/20 cursor-pointer"
+            className={`p-2 rounded-full cursor-pointer transition-colors ${
+              showShareOptions ? 'bg-emerald-500/25 text-emerald-300' : 'bg-white/10 hover:bg-white/20'
+            }`}
             title="Share"
           >
             <Share2 className="w-4 h-4" />
           </button>
         </div>
+
+        {showShareOptions && (
+          <div className="flex items-center justify-center gap-2 flex-wrap p-2.5 rounded-2xl bg-black/50 border border-white/10">
+            <button
+              type="button"
+              onClick={() => {
+                const { shareText, shareUrl } = getSongSharePayload();
+                openWhatsAppShare(shareText, shareUrl);
+                setShareToast('Opened WhatsApp share');
+                window.setTimeout(() => setShareToast(null), 2000);
+              }}
+              className="px-3.5 py-1.5 rounded-full bg-[#25D366] hover:brightness-110 text-black text-xs font-bold cursor-pointer"
+            >
+              WhatsApp
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const { shareUrl } = getSongSharePayload();
+                const ok = await copyShareLink(shareUrl);
+                setShareToast(ok ? 'Link copied!' : 'Copy failed');
+                window.setTimeout(() => setShareToast(null), 2000);
+              }}
+              className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
+            >
+              Copy Link
+            </button>
+            {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const { shareText, shareUrl } = getSongSharePayload();
+                  await nativeShare(track.title, shareText, shareUrl);
+                }}
+                className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
+              >
+                More
+              </button>
+            )}
+          </div>
+        )}
 
         {shareToast && (
           <p className="text-center text-xs font-mono text-emerald-300">{shareToast}</p>

@@ -41,6 +41,8 @@ import {
   Pin,
   PanelLeftClose,
   PanelLeftOpen,
+  Share2,
+  Copy,
 } from 'lucide-react';
 import {
   User as SupabaseUser,
@@ -50,7 +52,15 @@ import {
   createPlaylistInDb,
   deletePlaylistInDb,
   addTrackToPlaylistInDb,
+  getDisplayUsername,
+  getOrCreateUsername,
 } from '../utils/supabaseClient';
+import {
+  buildPlaylistShareUrl,
+  openWhatsAppShare,
+  copyShareLink,
+  nativeShare,
+} from '../utils/shareUtils';
 
 const xaliSeedTracks: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
   id: `xali-${idx}`,
@@ -168,8 +178,126 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [showLikedView, setShowLikedView] = useState(false);
   const [expandedShelf, setExpandedShelf] = useState<'popular' | 'albums' | 'artists' | 'recent' | null>(null);
   const [rightLyricsLines, setRightLyricsLines] = useState<string[]>([]);
+  const [username, setUsername] = useState<string>(() => getDisplayUsername(user));
+  const [sharedPlaylistView, setSharedPlaylistView] = useState<{
+    name: string;
+    by: string;
+    tracks: Track[];
+    loading: boolean;
+  } | null>(null);
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!user) {
+      setUsername('');
+      return;
+    }
+    const cached = getDisplayUsername(user);
+    if (cached) {
+      setUsername(cached);
+    } else {
+      getOrCreateUsername(user).then((u) => setUsername(u));
+    }
+  }, [user]);
+
+  // Deep-link Share Handler (?song=... or ?playlist=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const sharedSongId = params.get('song');
+    const sharedTitle = params.get('title') || '';
+    const sharedArtist = params.get('artist') || '';
+    const sharedPlaylistName = params.get('playlist');
+    const sharedBy = params.get('by') || 'traveler';
+    const sharedIds = params.get('ids');
+    const sharedTitles = params.get('q');
+
+    if (sharedSongId || sharedTitle) {
+      const query = [sharedTitle, sharedArtist].filter(Boolean).join(' ') || sharedSongId || '';
+      searchMusicTracks(query, 8)
+        .then((res) => {
+          const match =
+            res.tracks.find((t) => (t.track_id || t.id) === sharedSongId) || res.tracks[0];
+          if (match) {
+            onPlayQueue([match], 0, sharedBy ? `Shared by @${sharedBy}` : 'Shared Song');
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          window.history.replaceState({}, '', '/music');
+        });
+      return;
+    }
+
+    if (sharedPlaylistName) {
+      setSharedPlaylistView({
+        name: sharedPlaylistName,
+        by: sharedBy,
+        tracks: [],
+        loading: true,
+      });
+
+      const hydratePlaylist = async () => {
+        const collected: Track[] = [];
+        const idList = (sharedIds || '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 15);
+        if (idList.length > 0) {
+          const resolved = await Promise.all(
+            idList.map(async (id) => {
+              try {
+                const res = await fetch(`/api/music/resolve?id=${encodeURIComponent(id)}`);
+                if (!res.ok) return null;
+                const data = await res.json();
+                if (data?.track) return data.track as Track;
+                if (data?.audioUrl) {
+                  return {
+                    id,
+                    track_id: id,
+                    title: data.title || 'Shared Track',
+                    artist: data.artist || 'Unknown Artist',
+                    album: data.album || sharedPlaylistName,
+                    year: '2026',
+                    duration: data.duration || '0:00',
+                    coverUrl: data.coverUrl || '/pwa-512x512.png',
+                    audioUrl: data.audioUrl,
+                    stream_url: data.stream_url,
+                  } as Track;
+                }
+                return null;
+              } catch {
+                return null;
+              }
+            })
+          );
+          for (const t of resolved) {
+            if (t) collected.push(t);
+          }
+        }
+
+        if (collected.length === 0 && sharedTitles) {
+          const titleList = sharedTitles.split('|').map((s) => s.trim()).filter(Boolean).slice(0, 5);
+          for (const q of titleList) {
+            try {
+              const res = await searchMusicTracks(q, 1);
+              if (res.tracks[0]) collected.push(res.tracks[0]);
+            } catch {
+              // Ignore
+            }
+          }
+        }
+
+        setSharedPlaylistView({
+          name: sharedPlaylistName,
+          by: sharedBy,
+          tracks: collected,
+          loading: false,
+        });
+        window.history.replaceState({}, '', '/music');
+      };
+
+      hydratePlaylist();
+    }
+  }, []);
 
   useEffect(() => {
     if (!activeTrack || activeTrack.id === 'placeholder') {
@@ -2027,6 +2155,116 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         </div>
       )}
 
+      {/* Shared Playlist Deep-Link View */}
+      {sharedPlaylistView && !activeCustomPlaylist && (
+        <div
+          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 ${
+            sidebarCollapsed ? 'lg:left-[88px]' : 'lg:left-[296px]'
+          } lg:top-16 lg:rounded-lg ${
+            activeTrack && activeTrack.id !== 'placeholder'
+              ? 'xl:right-[296px] lg:bottom-[72px]'
+              : 'lg:right-2 lg:bottom-2'
+          } bg-gradient-to-b from-[#1e3a4a] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+        >
+          <div className="max-w-3xl mx-auto space-y-5">
+            <button
+              type="button"
+              onClick={() => setSharedPlaylistView(null)}
+              className="p-2 rounded-full bg-black/40 hover:bg-black/60 text-white cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+
+            <div className="flex items-end gap-4">
+              <div className="w-24 h-24 sm:w-32 sm:h-32 rounded-lg bg-gradient-to-br from-emerald-600 to-cyan-800 flex items-center justify-center shrink-0 shadow-2xl">
+                <Music className="w-10 h-10 text-white" />
+              </div>
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                  Shared Playlist
+                </span>
+                <h2 className="text-2xl sm:text-4xl font-black text-white truncate">
+                  {sharedPlaylistView.name}
+                </h2>
+                <p className="text-xs text-[#b3b3b3]">
+                  Shared by <span className="text-white font-mono">@{sharedPlaylistView.by}</span> •{' '}
+                  {sharedPlaylistView.tracks.length} songs
+                </p>
+                <div className="flex items-center gap-2 pt-1 flex-wrap">
+                  {sharedPlaylistView.tracks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onPlayQueue(sharedPlaylistView.tracks, 0, sharedPlaylistView.name)
+                      }
+                      className="px-4 py-1.5 rounded-full bg-[#1ed760] hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
+                    >
+                      Play All
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!requireAuth('Please sign up or sign in to save this playlist.')) return;
+                      const created = await createPlaylistInDb(user!.id, sharedPlaylistView.name);
+                      if (created) {
+                        for (const t of sharedPlaylistView.tracks) {
+                          await addTrackToPlaylistInDb(user!.id, created.id, t);
+                        }
+                        created.tracks = sharedPlaylistView.tracks;
+                        setCustomPlaylists((prev) => [created, ...prev]);
+                        setSharedPlaylistView(null);
+                        setActivePlaylistId(created.id);
+                      }
+                    }}
+                    className="px-4 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Save to My Library
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {sharedPlaylistView.loading ? (
+              <div className="py-12 text-center text-sm text-[#b3b3b3]">
+                Loading shared playlist tracks...
+              </div>
+            ) : sharedPlaylistView.tracks.length === 0 ? (
+              <div className="p-6 rounded-xl bg-white/5 border border-white/10 text-center text-xs text-[#b3b3b3]">
+                This shared playlist has no tracks yet.
+              </div>
+            ) : (
+              <div className="space-y-1">
+                {sharedPlaylistView.tracks.map((t, idx) => (
+                  <button
+                    key={`sh-${t.id}-${idx}`}
+                    type="button"
+                    onClick={() =>
+                      onPlayQueue(sharedPlaylistView.tracks, idx, sharedPlaylistView.name)
+                    }
+                    className="w-full flex items-center gap-3 p-2.5 rounded-md hover:bg-white/10 text-left cursor-pointer"
+                  >
+                    <span className="w-5 text-xs font-mono text-[#b3b3b3] text-right">
+                      {idx + 1}
+                    </span>
+                    <img
+                      src={t.coverUrl || '/pwa-512x512.png'}
+                      alt={t.title}
+                      className="w-10 h-10 rounded object-cover shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-white truncate">{t.title}</p>
+                      <p className="text-xs text-[#b3b3b3] truncate">{t.artist}</p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Pic-4 Style Custom Playlist Detail View */}
       {activeCustomPlaylist && (
         <div
@@ -2059,17 +2297,71 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     />
                   )}
                   <span className="text-xs text-slate-300 font-semibold">
-                    {user?.user_metadata?.full_name || user?.email || 'Travel Moods Listener'}
+                    {user?.user_metadata?.full_name || 'Travel Moods Listener'}
                   </span>
+                  {username && (
+                    <span className="text-xs font-mono text-[#1ed760]">@{username}</span>
+                  )}
                 </div>
-                {activeCustomPlaylist.tracks.length > 0 && (
+                <div className="flex items-center gap-2 flex-wrap pt-1">
+                  {activeCustomPlaylist.tracks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onPlayQueue(activeCustomPlaylist.tracks, 0, activeCustomPlaylist.name)}
+                      className="px-4 py-1.5 rounded-full bg-[#1ed760] hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
+                    >
+                      Play All ({activeCustomPlaylist.tracks.length})
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => onPlayQueue(activeCustomPlaylist.tracks, 0, activeCustomPlaylist.name)}
-                    className="px-4 py-1.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-bold cursor-pointer"
+                    onClick={() => {
+                      const url = buildPlaylistShareUrl(activeCustomPlaylist, username || undefined);
+                      openWhatsAppShare(
+                        `🎧 Check out my playlist "${activeCustomPlaylist.name}" on Travel Moods!`,
+                        url
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#25D366] hover:brightness-110 text-black text-xs font-bold cursor-pointer"
+                    title="Share on WhatsApp"
                   >
-                    Play All ({activeCustomPlaylist.tracks.length})
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>WhatsApp</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const url = buildPlaylistShareUrl(activeCustomPlaylist, username || undefined);
+                      const ok = await copyShareLink(url);
+                      setPlaylistToast(ok ? 'Playlist link copied!' : 'Copy failed');
+                      window.setTimeout(() => setPlaylistToast(null), 2000);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
+                    title="Copy Playlist Link"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copy Link</span>
+                  </button>
+                  {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const url = buildPlaylistShareUrl(activeCustomPlaylist, username || undefined);
+                        await nativeShare(
+                          activeCustomPlaylist.name,
+                          `🎧 Check out "${activeCustomPlaylist.name}" by @${username || 'traveler'}`,
+                          url
+                        );
+                      }}
+                      className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+                      title="More Share Options"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                {playlistToast && (
+                  <p className="text-xs font-mono text-emerald-300">{playlistToast}</p>
                 )}
               </div>
             </div>

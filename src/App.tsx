@@ -4,7 +4,7 @@ import { MusicPlayer } from './components/MusicPlayer';
 import { MusicPage } from './components/MusicPage';
 import { InstallPrompt } from './components/InstallPrompt';
 import { AuthModal } from './components/AuthModal';
-import { supabase, User } from './utils/supabaseClient';
+import { supabase, User, getOrCreateUsername } from './utils/supabaseClient';
 import { Track } from './types';
 import travelHeroImage from './assets/images/travel_jeep_mountain_1786438872225.jpg';
 import mobileBg1 from './assets/images/mobile_bg_1.jpg';
@@ -76,10 +76,14 @@ export default function App() {
   useEffect(() => {
     if (!supabase) return;
     supabase.auth.getSession().then(({ data }) => {
-      setUser(data.session?.user ?? null);
+      const u = data.session?.user ?? null;
+      setUser(u);
+      if (u) getOrCreateUsername(u);
     });
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
+      const u = session?.user ?? null;
+      setUser(u);
+      if (u) getOrCreateUsername(u);
     });
     return () => {
       sub.subscription.unsubscribe();

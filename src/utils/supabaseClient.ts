@@ -129,4 +129,65 @@ export async function addTrackToPlaylistInDb(userId: string, playlistId: string,
   );
 }
 
+export function generateRandomUsername(seed?: string): string {
+  const cleanBase = (seed || 'listener')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .slice(0, 12) || 'listener';
+  const suffix = Math.floor(1000 + Math.random() * 9000);
+  return `${cleanBase}_${suffix}`;
+}
+
+export function getDisplayUsername(user: User | null | undefined): string {
+  if (!user) return '';
+  const meta = user.user_metadata?.username;
+  if (typeof meta === 'string' && meta.trim()) return meta.trim();
+  try {
+    const cached = localStorage.getItem(`travel_moods_username_${user.id}`);
+    if (cached && cached.trim()) return cached.trim();
+  } catch {
+    // Ignore storage errors
+  }
+  return '';
+}
+
+export async function getOrCreateUsername(user: User): Promise<string> {
+  const existing = getDisplayUsername(user);
+  if (existing) return existing;
+
+  const seed = user.user_metadata?.full_name || user.email?.split('@')[0] || 'traveler';
+  const generated = generateRandomUsername(seed);
+  try {
+    localStorage.setItem(`travel_moods_username_${user.id}`, generated);
+  } catch {
+    // Ignore
+  }
+  if (supabase) {
+    try {
+      await supabase.auth.updateUser({ data: { username: generated } });
+    } catch {
+      // Non-fatal if metadata update fails
+    }
+  }
+  return generated;
+}
+
+export async function updateUsername(user: User, rawUsername: string): Promise<string> {
+  const sanitized = rawUsername
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '')
+    .slice(0, 20);
+  const finalName = sanitized.length >= 3 ? sanitized : generateRandomUsername(sanitized);
+  try {
+    localStorage.setItem(`travel_moods_username_${user.id}`, finalName);
+  } catch {
+    // Ignore
+  }
+  if (supabase) {
+    const { error } = await supabase.auth.updateUser({ data: { username: finalName } });
+    if (error) throw error;
+  }
+  return finalName;
+}
+
 export type { User };
