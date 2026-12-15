@@ -228,6 +228,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handleNextRef = useRef<() => void>(() => {});
   const handlePrevRef = useRef<() => void>(() => {});
   const handleSeekSecondsRef = useRef<(sec: number) => void>(() => {});
+  const playHistoryRef = useRef<number[]>([]);
 
   const PLACEHOLDER_TRACK: Track = {
     id: 'placeholder',
@@ -594,6 +595,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       const currentIdx = currentTrackIndexRef.current;
 
       if (direction === 'next') {
+        if (playlist.length > 1) {
+          playHistoryRef.current = [...playHistoryRef.current.slice(-49), currentIdx];
+        }
         if (isShuffleRef.current && playlist.length > 1) {
           do {
             nextIdx = Math.floor(Math.random() * playlist.length);
@@ -602,9 +606,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           nextIdx = (currentIdx + 1) % playlist.length;
         }
       } else if (direction === 'prev') {
-        nextIdx = (currentIdx - 1 + playlist.length) % playlist.length;
+        const popped = playHistoryRef.current.pop();
+        if (typeof popped === 'number' && popped >= 0 && popped < playlist.length) {
+          nextIdx = popped;
+        } else {
+          nextIdx = (currentIdx - 1 + playlist.length) % playlist.length;
+        }
       } else {
         nextIdx = typeof direction === 'number' ? direction : 0;
+        if (nextIdx !== currentIdx && playlist.length > 1) {
+          playHistoryRef.current = [...playHistoryRef.current.slice(-49), currentIdx];
+        }
       }
 
       setCurrentTrackIndex(nextIdx);
