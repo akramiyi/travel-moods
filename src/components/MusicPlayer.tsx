@@ -60,21 +60,21 @@ const xaliTracks: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
   lyricsSnippet: '',
 }));
 
-const AuroraBackground = () => (
+const AuroraBackground = React.memo(() => (
   <div className="fixed inset-0 overflow-hidden pointer-events-none z-[-1]">
-    <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] rounded-full bg-red-900/10 blur-[100px] animate-aurora" />
+    <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] rounded-full bg-red-900/10 blur-[60px] animate-aurora" />
     <div
-      className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full bg-purple-900/10 blur-[120px] animate-aurora"
+      className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full bg-purple-900/10 blur-[70px] animate-aurora"
       style={{ animationDelay: '-5s' }}
     />
     <div
-      className="absolute top-[40%] left-[30%] w-[30%] h-[30%] rounded-full bg-indigo-900/10 blur-[90px] animate-aurora"
+      className="absolute top-[40%] left-[30%] w-[30%] h-[30%] rounded-full bg-indigo-900/10 blur-[60px] animate-aurora"
       style={{ animationDelay: '-10s' }}
     />
   </div>
-);
+));
 
-const MagicDust = ({ isPlaying }: { isPlaying: boolean }) => {
+const MagicDust = React.memo(({ isPlaying }: { isPlaying: boolean }) => {
   if (!isPlaying) return null;
   const particles = Array.from({ length: 12 });
   return (
@@ -101,7 +101,7 @@ const MagicDust = ({ isPlaying }: { isPlaying: boolean }) => {
       })}
     </div>
   );
-};
+});
 
 interface ExternalPlayRequest {
   tracks: Track[];
@@ -225,6 +225,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const retryCountRef = useRef<number>(0);
   const streamExpiredRetriedRef = useRef<boolean>(false);
   const handleKeyDownRef = useRef<any>(null);
+  const handleNextRef = useRef<() => void>(() => {});
+  const handlePrevRef = useRef<() => void>(() => {});
+  const handleSeekSecondsRef = useRef<(sec: number) => void>(() => {});
 
   const PLACEHOLDER_TRACK: Track = {
     id: 'placeholder',
@@ -705,14 +708,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           const na = nativeAudioRef.current;
           const current = na.currentTime || 0;
           const total = na.duration || 0;
-          setCurrentTime(current);
           if (Number.isFinite(total) && total > 0) {
-            setDuration(total);
-            setProgress((current / total) * 100);
             updateMediaSessionPosition(total, current);
           }
+          // Skip React UI state re-renders while screen is locked / tab is hidden
+          if (document.visibilityState === 'visible') {
+            setCurrentTime(current);
+            if (Number.isFinite(total) && total > 0) {
+              setDuration(total);
+              setProgress((current / total) * 100);
+            }
+          }
         }
-      }, 300);
+      }, 500);
     }
 
     return () => {
@@ -906,7 +914,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   };
 
-  // Register Lock Screen / Hardware Media Controls
+  handleNextRef.current = () => handleNext();
+  handlePrevRef.current = () => handlePrev();
+  handleSeekSecondsRef.current = (sec: number) => handleSeekSeconds(sec);
+
+  // Register Lock Screen / Hardware Media Controls ONCE on mount (never tear down on currentTime ticks)
   useEffect(() => {
     return registerMediaSessionHandlers({
       onPlay: () => {
@@ -915,6 +927,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           equalizerRef.current.attach(nativeAudioRef.current);
           nativeAudioRef.current.play().catch(() => {});
           setIsPlaying(true);
+          updateMediaSessionPlaybackState('playing');
         }
       },
       onPause: () => {
@@ -923,13 +936,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           nativeAudioRef.current.pause();
         }
         setIsPlaying(false);
+        updateMediaSessionPlaybackState('paused');
       },
-      onNext: () => handleNext(),
-      onPrev: () => handlePrev(),
-      onSeekTo: (sec) => handleSeekSeconds(sec),
-      onSeekBy: (delta) => handleSeekSeconds(currentTime + delta),
+      onNext: () => handleNextRef.current(),
+      onPrev: () => handlePrevRef.current(),
+      onSeekTo: (sec) => handleSeekSecondsRef.current(sec),
+      onSeekBy: (delta) => {
+        const cur = nativeAudioRef.current?.currentTime || 0;
+        handleSeekSecondsRef.current(cur + delta);
+      },
     });
-  }, [handleNext, handlePrev, handleSeekSeconds, currentTime, isNativeAudioTrack, syncSilentKeepAlive]);
+  }, []);
 
   // Keyboard shortcuts
   handleKeyDownRef.current = (e: KeyboardEvent) => {
