@@ -1353,7 +1353,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         {/* Center Main Feed Panel (#121212) */}
         <div
           ref={scrollContainerRef}
-          className="fixed inset-x-0 top-14 bottom-0 [@media(max-height:500px)]:top-12 z-20 lg:static lg:flex-1 lg:min-w-0 lg:rounded-lg bg-gradient-to-b from-[#10494c]/35 via-[#121212] to-[#121212] overflow-y-auto"
+          className="fixed inset-x-0 top-0 pt-14 bottom-0 [@media(max-height:500px)]:top-0 [@media(max-height:500px)]:pt-12 z-20 lg:static lg:pt-0 lg:flex-1 lg:min-w-0 lg:rounded-lg bg-gradient-to-b from-[#10494c]/35 via-[#121212] to-[#121212] overflow-y-auto"
         >
           <div
             className={`max-w-6xl mx-auto px-3.5 sm:px-5 pt-4 sm:pt-5 pb-40 lg:pb-10 space-y-6 ${

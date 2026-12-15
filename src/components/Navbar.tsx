@@ -42,10 +42,12 @@ export const Navbar: React.FC<NavbarProps> = ({
   return (
     <header
       aria-hidden={isHidden}
-      className={`fixed top-0 left-0 right-0 z-40 px-2.5 sm:px-6 pt-[max(0.65rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-1.5 sm:gap-3 text-white font-sans bg-gradient-to-b from-slate-950/65 via-slate-950/25 to-transparent backdrop-blur-sm transition-opacity duration-500 ${
-        activeTab === 'music' ? 'lg:hidden ' : ''
+      className={`fixed top-0 left-0 right-0 z-40 px-2.5 sm:px-6 pt-[max(0.65rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-1.5 sm:gap-3 text-white font-sans transition-opacity duration-500 ${
+        activeTab === 'music'
+          ? 'lg:hidden bg-transparent pointer-events-none '
+          : 'bg-gradient-to-b from-slate-950/65 via-slate-950/25 to-transparent backdrop-blur-sm '
       }${
-        isHidden ? 'opacity-0 pointer-events-none invisible' : 'opacity-100 pointer-events-auto visible'
+        isHidden ? 'opacity-0 pointer-events-none invisible' : activeTab === 'music' ? 'opacity-100 visible' : 'opacity-100 pointer-events-auto visible'
       }`}
     >
       {/* Top Left: Live Clock (Moods Tab Only) */}
@@ -65,7 +67,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       <nav
         aria-label="Primary sections"
         role="tablist"
-        className="flex items-center bg-black/70 backdrop-blur-xl p-1 rounded-full border border-white/15 shadow-lg shrink-0"
+        className="pointer-events-auto flex items-center bg-black/70 backdrop-blur-xl p-1 rounded-full border border-white/15 shadow-lg shrink-0"
       >
         <button
           type="button"
@@ -131,7 +133,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </a>
         </div>
       ) : (
-        <div className="flex items-center justify-end shrink-0">
+        <div className="pointer-events-auto flex items-center justify-end shrink-0">
           {onOpenAuth && (
             <button
               type="button"
