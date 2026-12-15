@@ -1649,7 +1649,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   }}
                   title="Open Now Playing"
                 >
-                  <MagicDust isPlaying={isPlaying} />
                   <div className="flex items-center gap-1.5 min-w-0">
                     <h3 className="font-bold text-sm sm:text-base truncate text-white tracking-wide leading-tight">
                       {currentTrack.title}
@@ -1731,35 +1730,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   title="Download Track"
                 >
                   <Download className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="View synced lyrics"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShowLyrics(true);
-                  }}
-                  className="p-2 rounded-full text-white/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer touch-manipulation"
-                  title="Synced Lyrics"
-                >
-                  <FileText className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Toggle playlist"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShowExplore(false);
-                  setShowTracklist((prev) => !prev);
-                  }}
-                  className={`p-2 rounded-full transition-colors cursor-pointer touch-manipulation ${
-                    showTracklist
-                      ? 'bg-white/20 text-white'
-                      : 'text-white/80 hover:text-white hover:bg-white/10'
-                  }`}
-                  title="Playlist & BG Radio"
-                >
-                  <ListMusic className="w-5 h-5" />
                 </button>
               </div>
             </div>
@@ -1872,26 +1842,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 )}
               </button>
 
-              {/* Equalizer Toggle */}
-              <button
-                type="button"
-                aria-label="Audio Equalizer"
-                aria-expanded={showEqMenu}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowSleepMenu(false);
-                  setShowEqMenu((prev) => !prev);
-                }}
-                className={`sm:order-6 p-2 rounded-full transition-all active:scale-90 flex items-center justify-center cursor-pointer touch-manipulation ${
-                  eqPreset !== 'flat'
-                    ? 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/40'
-                    : 'text-white/65 hover:text-white hover:bg-white/10'
-                }`}
-                title={`EQ: ${EQ_PRESETS[eqPreset].label}`}
-              >
-                <SlidersHorizontal className="w-4 h-4" />
-              </button>
-
               {/* Sleep Timer Button */}
               <button
                 type="button"
@@ -1913,39 +1863,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 {sleepTimerDisplay && (
                   <span className="sm:hidden text-[10px] font-mono">{sleepTimerDisplay}</span>
                 )}
-              </button>
-
-              {/* Desktop & Landscape Lyrics Button */}
-              <button
-                type="button"
-                aria-label="View synced lyrics"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowLyrics(true);
-                }}
-                className="hidden sm:flex [@media(max-height:500px)]:flex sm:order-8 p-2 rounded-full text-white/75 hover:text-white hover:bg-white/10 transition-all active:scale-90 items-center justify-center cursor-pointer touch-manipulation"
-                title="Synced Lyrics"
-              >
-                <FileText className="w-4 h-4" />
-              </button>
-
-              {/* Desktop & Landscape Playlist Toggle Button */}
-              <button
-                type="button"
-                aria-label="Toggle playlist"
-                aria-expanded={showTracklist}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowNowPlaying(true);
-                }}
-                className={`hidden sm:flex [@media(max-height:500px)]:flex sm:order-9 p-2 rounded-full transition-all active:scale-90 items-center justify-center cursor-pointer touch-manipulation ${
-                  showTracklist
-                    ? 'bg-white/25 text-white ring-1 ring-white/35'
-                    : 'text-white/80 hover:text-white hover:bg-white/10'
-                }`}
-                title="Playlist, BG MP3 & AI Mood"
-              >
-                <ListMusic className="w-4 h-4 sm:w-5 sm:h-5" />
               </button>
             </div>
           </div>
