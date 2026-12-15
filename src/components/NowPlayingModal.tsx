@@ -192,7 +192,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   useEffect(() => {
     setSyncedLines([]);
     setPlainLyrics(null);
-    if (!showLyrics || !track.title || track.id === 'placeholder') return;
+    if (!track.title || track.id === 'placeholder') return;
     let active = true;
     setLyricsLoading(true);
 
@@ -215,7 +215,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     return () => {
       active = false;
     };
-  }, [showLyrics, track.id, track.title, track.artist]);
+  }, [track.id, track.title, track.artist]);
 
   const activeLineIdx = syncedLines.reduce((acc, line, idx) => {
     return line.time <= currentTime ? idx : acc;
@@ -348,22 +348,8 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             </button>
           </div>
 
-          {/* On-Demand Lyrics Toggle Button */}
-          <button
-            type="button"
-            onClick={() => setShowLyrics((p) => !p)}
-            className={`mt-3 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-mono border transition-colors cursor-pointer ${
-              showLyrics
-                ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
-                : 'bg-white/10 hover:bg-white/20 border-white/15 text-white/85'
-            }`}
-          >
-            <FileText className="w-3.5 h-3.5" />
-            <span>{showLyrics ? 'Hide Lyrics' : 'Show Lyrics'}</span>
-          </button>
-
-          {/* Video-Style Smooth Vertical Sliding Lyrics Carousel (Only when Show Lyrics is ON) */}
-          {showLyrics && syncedLines.length > 0 && (
+          {/* Video-Style Smooth Vertical Sliding Lyrics Carousel (Always shown below Poster) */}
+          {syncedLines.length > 0 && (
             <div className="mt-3 w-full h-[108px] overflow-hidden relative px-4">
               <div
                 className="transition-transform duration-[750ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
@@ -513,6 +499,19 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           >
             <Timer className="w-3.5 h-3.5" />
             <span>{sleepTimerDisplay || 'Timer'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowLyrics((p) => !p)}
+            aria-label="Toggle Lyrics Preview"
+            className={`p-2 rounded-full transition-colors cursor-pointer ${
+              showLyrics
+                ? 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/40'
+                : 'bg-white/10 hover:bg-white/20 text-white'
+            }`}
+            title={showLyrics ? 'Hide Lyrics Preview' : 'Show Lyrics Preview'}
+          >
+            <FileText className="w-4 h-4" />
           </button>
           <button
             type="button"
