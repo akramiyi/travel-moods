@@ -478,59 +478,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       className="fixed inset-x-0 top-14 sm:top-16 bottom-0 [@media(max-height:500px)]:top-12 z-20 bg-gradient-to-b from-slate-950 via-[#09090f] to-black overflow-y-auto"
     >
       <div className="max-w-6xl mx-auto px-4 sm:px-8 pt-5 sm:pt-7 pb-44 sm:pb-36 space-y-8">
-        {/* Hero & Global Search Bar */}
+        {/* Home Header & Moods/Genres Filter Chips */}
         <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-            <div>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-red-500/15 border border-red-400/30 text-red-300 text-[11px] font-mono mb-2">
-                <Radio className="w-3 h-3 animate-pulse" />
-                TRAVEL MOODS MUSIC
-              </span>
-              <h1 className="text-2xl sm:text-4xl font-black text-white tracking-tight">
-                Discover Amazing Music
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-400 mt-1">
-                Stream full-length background MP3s, curated playlists, albums &amp; retro classics
-              </p>
-            </div>
-          </div>
-
-          {/* Big Global Search Bar */}
-          <form onSubmit={handleSearch} className="relative flex items-center gap-2">
-            <div className="relative flex-1">
-              <label htmlFor="music-page-search" className="sr-only">
-                Search for any song, artist, or vibe
-              </label>
-              <Search className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                ref={searchInputRef}
-                id="music-page-search"
-                name="musicSearch"
-                type="text"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Search songs, artists, lofi, road trip, Bollywood..."
-                className="w-full bg-white/5 hover:bg-white/8 focus:bg-white/10 border border-white/15 focus:border-red-400 rounded-2xl pl-12 pr-10 py-3.5 text-sm text-white placeholder-slate-400 focus:outline-none transition-all shadow-lg"
-              />
-              {searchInput && (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={clearSearch}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-            <button
-              type="submit"
-              className="px-5 py-3.5 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm transition-colors shadow-lg cursor-pointer shrink-0"
-            >
-              Search
-            </button>
-          </form>
-
           {/* Moods & Genres Filter Chips */}
           {!activeQuery && (
             <div className="flex items-center gap-2 flex-wrap">
@@ -1208,6 +1157,170 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           )}
         </section>
       </div>
+
+      {/* Spotify-Style Dedicated Search Tab Overlay */}
+      {bottomNav === 'search' && !activeCustomPlaylist && (
+        <div className="fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32">
+          <div className="max-w-4xl mx-auto space-y-5">
+            <div className="flex items-center gap-3">
+              {user?.user_metadata?.avatar_url && (
+                <img
+                  src={user.user_metadata.avatar_url}
+                  alt="Profile"
+                  referrerPolicy="no-referrer"
+                  className="w-8 h-8 rounded-full object-cover"
+                />
+              )}
+              <h2 className="text-2xl font-black text-white">Search</h2>
+            </div>
+
+            <form onSubmit={handleSearch} className="relative">
+              <Search className="w-5 h-5 text-black/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                ref={searchInputRef}
+                id="music-page-search"
+                name="musicSearch"
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="What do you want to listen to?"
+                className="w-full bg-white text-black placeholder:text-neutral-600 font-semibold rounded-xl pl-11 pr-10 py-3 text-sm focus:outline-none shadow-lg"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={clearSearch}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-black/60 hover:text-black cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </form>
+
+            {activeQuery ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-white">
+                    Results for &ldquo;{activeQuery}&rdquo;
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={clearSearch}
+                    className="text-xs font-mono text-emerald-400 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
+                {isSearching ? (
+                  renderSkeletonGrid(6)
+                ) : searchResults && searchResults.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {searchResults.map((t, idx) => (
+                      <button
+                        key={`sr-${t.id}-${idx}`}
+                        type="button"
+                        onClick={() => onPlayQueue(searchResults, idx, `Search: ${activeQuery}`)}
+                        className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 flex items-center gap-3 text-left cursor-pointer"
+                      >
+                        <img
+                          src={t.coverUrl || '/pwa-512x512.png'}
+                          alt={t.title}
+                          className="w-11 h-11 rounded-lg object-cover shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs sm:text-sm font-bold text-white truncate">{t.title}</p>
+                          <p className="text-[11px] text-slate-400 truncate">{t.artist}</p>
+                        </div>
+                        <Play className="w-4 h-4 text-white/70 shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400 py-6 text-center">
+                    No songs found matching &ldquo;{activeQuery}&rdquo;.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <>
+                {searchHistory.length > 0 && (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[11px] font-mono text-slate-400">Recent:</span>
+                    {searchHistory.map((term) => (
+                      <button
+                        key={term}
+                        type="button"
+                        onClick={() => {
+                          setSearchInput(term);
+                          runSearch(term);
+                        }}
+                        className="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] text-white cursor-pointer"
+                      >
+                        {term}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Browse Categories Grid */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {[
+                    { title: 'Music', query: 'hindi hits', color: 'from-pink-600 to-rose-700' },
+                    { title: 'Bollywood', query: 'bollywood hits', color: 'from-teal-700 to-emerald-800' },
+                    { title: 'Romance', query: 'hindi romance', color: 'from-blue-700 to-indigo-800' },
+                    { title: 'Party', query: 'hindi party', color: 'from-purple-600 to-fuchsia-700' },
+                    { title: 'Home of I-Pop', query: 'hindi lofi', color: 'from-sky-800 to-blue-950' },
+                    { title: 'Made For You', query: 'arijit singh', color: 'from-violet-600 to-purple-800' },
+                  ].map((cat) => (
+                    <button
+                      key={cat.title}
+                      type="button"
+                      onClick={() => {
+                        setSearchInput(cat.query);
+                        runSearch(cat.query);
+                      }}
+                      className={`h-24 rounded-xl bg-gradient-to-br ${cat.color} p-3.5 text-left relative overflow-hidden cursor-pointer hover:brightness-110 transition-all`}
+                    >
+                      <span className="text-sm sm:text-base font-extrabold text-white relative z-10">
+                        {cat.title}
+                      </span>
+                      <span className="absolute -right-2 -bottom-2 w-14 h-14 rounded-lg bg-white/20 rotate-[22deg]" />
+                    </button>
+                  ))}
+                </div>
+
+                {/* Discover Something New */}
+                <div className="space-y-3 pt-1">
+                  <h3 className="text-base font-bold text-white">Discover something new</h3>
+                  <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
+                    {[
+                      { tag: '#south asian sufi', query: 'hindi sufi', gradient: 'from-stone-800 to-neutral-950' },
+                      { tag: '#hindi pop', query: 'hindi pop', gradient: 'from-rose-900 to-slate-950' },
+                      { tag: '#road trip', query: 'hindi road trip', gradient: 'from-amber-900 to-stone-950' },
+                      { tag: '#retro gold', query: '90s bollywood', gradient: 'from-indigo-900 to-slate-950' },
+                    ].map((card) => (
+                      <button
+                        key={card.tag}
+                        type="button"
+                        onClick={async () => {
+                          const res = await searchMusicTracks(card.query, 12);
+                          if (res.tracks.length > 0) {
+                            onPlayQueue(res.tracks, 0, card.tag);
+                          }
+                        }}
+                        className={`w-36 h-48 shrink-0 rounded-2xl bg-gradient-to-b ${card.gradient} border border-white/10 p-3 flex flex-col justify-end text-left cursor-pointer hover:border-white/30 transition-all`}
+                      >
+                        <span className="text-xs font-bold text-white">{card.tag}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Your Library View Overlay */}
       {bottomNav === 'library' && !activeCustomPlaylist && (
