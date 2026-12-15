@@ -2753,7 +2753,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 </div>
                 <h2
                   onClick={() => openEditDetailsForPlaylist(activeCustomPlaylist)}
-                  className="text-3xl sm:text-5xl lg:text-6xl font-black text-white truncate tracking-tight leading-none cursor-pointer hover:underline"
+                  className="text-3xl sm:text-5xl lg:text-6xl font-black text-white truncate tracking-tight leading-tight pb-1 cursor-pointer hover:underline"
                 >
                   {activeCustomPlaylist.name}
                 </h2>
@@ -3021,77 +3021,88 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               </div>
             )}
 
-            {/* Recommended Songs + Load more */}
+            {/* Recommended Songs + Refresh (8 fresh non-duplicate songs) */}
             <div className="space-y-2.5 pt-2 border-t border-white/10">
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-base font-bold text-white">Recommended Songs</h3>
-                  <p className="text-xs text-[#b3b3b3]">Based on what&apos;s popular right now</p>
+                  <p className="text-xs text-[#b3b3b3]">Fresh suggestions not yet in this playlist</p>
                 </div>
-              </div>
-              <div className="space-y-1.5">
-                {[...popularSongs, ...extraRecSongs]
-                  .filter((t, i, arr) => arr.findIndex((x) => x.id === t.id) === i)
-                  .slice(0, addRecLimit)
-                  .map((t) => {
-                    const alreadyAdded = activeCustomPlaylist.tracks.some((x) => x.id === t.id);
-                    return (
-                      <div
-                        key={`rec-${t.id}`}
-                        className="p-2 rounded-lg hover:bg-white/10 flex items-center gap-3 transition-colors"
-                      >
-                        <img
-                          src={t.coverUrl || '/pwa-512x512.png'}
-                          alt={t.title}
-                          className="w-10 h-10 rounded object-cover shrink-0"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm font-semibold text-white truncate">{t.title}</p>
-                          <p className="text-xs text-[#b3b3b3] truncate">{t.artist}</p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleAddTrackToPlaylist(activeCustomPlaylist.id, t)}
-                          className={`px-3.5 py-1 rounded-full text-xs font-bold transition-colors cursor-pointer shrink-0 flex items-center gap-1 ${
-                            alreadyAdded
-                              ? 'bg-[#1ed760] text-black'
-                              : 'border border-white/30 text-white hover:border-white hover:scale-105'
-                          }`}
-                          title={alreadyAdded ? 'Added' : 'Add to playlist'}
-                        >
-                          {alreadyAdded ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                          <span>{alreadyAdded ? 'Added' : 'Add'}</span>
-                        </button>
-                      </div>
-                    );
-                  })}
-              </div>
-              <div className="pt-2 flex justify-center">
                 <button
                   type="button"
                   disabled={loadingMoreRecs}
                   onClick={async () => {
-                    setAddRecLimit((prev) => prev + 8);
-                    if (popularSongs.length + extraRecSongs.length <= addRecLimit + 4) {
-                      setLoadingMoreRecs(true);
-                      try {
-                        const queries = ['bollywood hits', 'arijit singh', 'romantic hindi', 'party hindi'];
-                        const q = queries[Math.floor(Math.random() * queries.length)];
-                        const res = await searchMusicTracks(q, 12);
-                        if (res.tracks.length > 0) {
-                          setExtraRecSongs((prev) => [...prev, ...res.tracks]);
-                        }
-                      } catch {
-                        // Ignore
-                      } finally {
-                        setLoadingMoreRecs(false);
-                      }
+                    setLoadingMoreRecs(true);
+                    try {
+                      const queries = [
+                        'arijit singh hits',
+                        'romantic bollywood',
+                        'lofi hindi',
+                        'party hits hindi',
+                        'jubin nautiyal',
+                        'shreya ghoshal',
+                        'pritam hits',
+                        '90s bollywood',
+                      ];
+                      const q = queries[Math.floor(Math.random() * queries.length)];
+                      const res = await searchMusicTracks(q, 20);
+                      const fresh = res.tracks.filter(
+                        (t) =>
+                          !activeCustomPlaylist.tracks.some((x) => isSameTrack(x, t)) &&
+                          !extraRecSongs.some((x) => isSameTrack(x, t))
+                      );
+                      setExtraRecSongs(
+                        fresh.length > 0
+                          ? fresh.slice(0, 8)
+                          : res.tracks
+                              .filter((t) => !activeCustomPlaylist.tracks.some((x) => isSameTrack(x, t)))
+                              .slice(0, 8)
+                      );
+                    } catch {
+                      // Ignore
+                    } finally {
+                      setLoadingMoreRecs(false);
                     }
                   }}
-                  className="px-5 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
                 >
-                  {loadingMoreRecs ? 'Loading...' : 'Load more'}
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingMoreRecs ? 'animate-spin' : ''}`} />
+                  <span>{loadingMoreRecs ? 'Refreshing...' : 'Refresh'}</span>
                 </button>
+              </div>
+              <div className="space-y-1.5">
+                {(extraRecSongs.length > 0 ? extraRecSongs : [...popularSongs, ...recentSongs])
+                  .filter(
+                    (t, i, arr) =>
+                      arr.findIndex((x) => isSameTrack(x, t)) === i &&
+                      !activeCustomPlaylist.tracks.some((x) => isSameTrack(x, t))
+                  )
+                  .slice(0, 8)
+                  .map((t) => (
+                    <div
+                      key={`rec-${t.id}`}
+                      className="p-2 rounded-lg hover:bg-white/10 flex items-center gap-3 transition-colors"
+                    >
+                      <img
+                        src={t.coverUrl || '/pwa-512x512.png'}
+                        alt={t.title}
+                        className="w-10 h-10 rounded object-cover shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-white truncate">{t.title}</p>
+                        <p className="text-xs text-[#b3b3b3] truncate">{t.artist}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleAddTrackToPlaylist(activeCustomPlaylist.id, t)}
+                        className="px-3.5 py-1 rounded-full text-xs font-bold transition-colors cursor-pointer shrink-0 flex items-center gap-1 border border-white/30 text-white hover:border-white hover:scale-105"
+                        title="Add to playlist"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add</span>
+                      </button>
+                    </div>
+                  ))}
               </div>
             </div>
           </div>
