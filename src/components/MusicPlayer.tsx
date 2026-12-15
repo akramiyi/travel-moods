@@ -359,6 +359,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handleMediaPlayRef = useRef<() => void>(() => {});
   const handleMediaPauseRef = useRef<() => void>(() => {});
   const handleSeekSecondsRef = useRef<(sec: number) => void>(() => {});
+  const resolvedUrlCacheRef = useRef<Map<string, { audioUrl: string; rawAudioUrl?: string; coverUrl?: string }>>(new Map());
   const playHistoryRef = useRef<number[]>([]);
   const currentTimeRef = useRef<number>(restoredState?.savedTime ?? 0);
   const durationRef = useRef<number>(restoredState?.savedDuration ?? 0);
@@ -664,8 +665,21 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         return;
       }
 
-      // 2. Resolve fresh audioUrl via /api/music/resolve?id=<track_id>
+      // 2. Resolve fresh audioUrl via /api/music/resolve?id=<track_id> (use pre-resolved cache first for instant lock-screen Next/Prev!)
       if (targetTrack.track_id) {
+        const cachedResolved = resolvedUrlCacheRef.current.get(targetTrack.track_id);
+        if (cachedResolved?.audioUrl) {
+          retryCountRef.current = 0;
+          const resolvedTrack: Track = {
+            ...targetTrack,
+            audioUrl: cachedResolved.audioUrl,
+            rawAudioUrl: cachedResolved.rawAudioUrl,
+            coverUrl: cachedResolved.coverUrl || targetTrack.coverUrl,
+          };
+          setActiveAudioOverride(resolvedTrack);
+          startNativeAudio(resolvedTrack.audioUrl!, autoplay, resumeAt);
+          return;
+        }
         if (!autoplay && nativeAudioRef.current) nativeAudioRef.current.pause();
         setIsBuffering(true);
         setIsPlaying(autoplay);
@@ -681,6 +695,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             if (token !== resolveTokenRef.current) return;
             if (data?.track?.audioUrl) {
               retryCountRef.current = 0;
+              resolvedUrlCacheRef.current.set(targetTrack.track_id, {
+                audioUrl: data.track.audioUrl,
+                rawAudioUrl: data.track.rawAudioUrl,
+                coverUrl: data.track.coverUrl,
+              });
               const resolvedTrack: Track = {
                 ...targetTrack,
                 audioUrl: data.track.audioUrl,
@@ -1191,8 +1210,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     updateMediaSessionPlaybackState('paused');
   };
 
-  // Register Lock Screen / Hardware Media Controls ONCE on mount using stable refs (never tear down mid-playback!)
-  useEffect(() => {
+  const syncMediaSessionActions = useCallback(() => {
     return registerMediaSessionHandlers({
       onPlay: () => handleMediaPlayRef.current(),
       onPause: () => handleMediaPauseRef.current(),
@@ -1205,6 +1223,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       },
     });
   }, []);
+
+  // Register Lock Screen / Hardware Media Controls ONCE on mount using stable refs (never tear down mid-playback!)
+  useEffect(() => {
+    return syncMediaSessionActions();
+  }, [syncMediaSessionActions]);
 
   // Keyboard shortcuts
   handleKeyDownRef.current = (e: KeyboardEvent) => {
@@ -1317,9 +1340,31 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           }
           updateMediaSessionMetadata(activeAudioOverride || currentPlaylistRef.current[currentTrackIndexRef.current]);
           updateMediaSessionPlaybackState('playing');
+          syncMediaSessionActions();
           setIsPlaying(true);
           setIsBuffering(false);
           pausedWhileHiddenRef.current = false;
+
+          // Pre-resolve next track so lock-screen Next starts synchronously without async fetch blocking play()
+          const list = currentPlaylistRef.current;
+          const idx = currentTrackIndexRef.current;
+          if (list && list.length > 1) {
+            const nextCandidate = list[(idx + 1) % list.length];
+            if (nextCandidate?.track_id && !resolvedUrlCacheRef.current.has(nextCandidate.track_id)) {
+              fetch(`/api/music/resolve?id=${encodeURIComponent(nextCandidate.track_id)}`)
+                .then((r) => (r.ok ? r.json() : null))
+                .then((d) => {
+                  if (d?.track?.audioUrl && nextCandidate.track_id) {
+                    resolvedUrlCacheRef.current.set(nextCandidate.track_id, {
+                      audioUrl: d.track.audioUrl,
+                      rawAudioUrl: d.track.rawAudioUrl,
+                      coverUrl: d.track.coverUrl,
+                    });
+                  }
+                })
+                .catch(() => {});
+            }
+          }
         }}
         onWaiting={() => setIsBuffering(true)}
         onStalled={() => {
