@@ -94,3 +94,27 @@ body {
 .animate-fade-in {
   animation: fadeIn 1s ease-in-out forwards;
 }
+
+@keyframes spotify-marquee {
+  0%, 15% {
+    transform: translateX(0%);
+  }
+  50%, 65% {
+    transform: translateX(calc(-100% + 220px));
+  }
+  100% {
+    transform: translateX(0%);
+  }
+}
+
+.spotify-marquee-wrap {
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent 0%, #000 5%, #000 92%, transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 5%, #000 92%, transparent 100%);
+}
+
+.spotify-marquee-text {
+  display: inline-block;
+  white-space: nowrap;
+  animation: spotify-marquee 11s ease-in-out infinite;
+}

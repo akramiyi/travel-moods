@@ -1550,45 +1550,58 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       </div>
     </div>
 
-        {/* Right "Now Playing View" Sidebar (280px, #121212) */}
+        {/* Right "Now Playing View" Sidebar (280px, #121212, Pic-1 Spotify Canvas Style) */}
         {activeTrack && activeTrack.id !== 'placeholder' && (
-          <aside className="hidden xl:flex w-[280px] shrink-0 bg-[#121212] rounded-lg flex-col overflow-y-auto p-4 gap-4 text-white">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-bold text-white truncate">
-                {activeTrack.album || 'Now Playing'}
-              </p>
-              <button
-                type="button"
-                aria-label="Expand Now Playing"
-                onClick={() => onOpenNowPlaying?.()}
-                className="p-1.5 rounded-full text-[#b3b3b3] hover:text-white hover:bg-[#1f1f1f] cursor-pointer"
-                title="Expand Now Playing"
-              >
-                <Maximize2 className="w-4 h-4" />
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => onOpenNowPlaying?.()}
-              className="w-full aspect-square rounded-lg overflow-hidden bg-[#1f1f1f] shadow-xl cursor-pointer group"
-            >
+          <aside className="hidden xl:flex w-[280px] shrink-0 bg-[#121212] rounded-lg flex-col overflow-y-auto p-3.5 gap-3.5 text-white">
+            <div className="relative w-full h-[300px] shrink-0 rounded-lg overflow-hidden bg-[#1f1f1f] shadow-2xl group">
               <img
                 src={activeTrack.coverUrl}
                 alt={activeTrack.title}
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                onClick={() => onOpenNowPlaying?.()}
+                className="w-full h-full object-cover cursor-pointer group-hover:scale-105 transition-transform duration-500"
               />
-            </button>
 
-            <div>
-              <h3 className="text-xl font-bold text-white leading-tight line-clamp-2">
-                {activeTrack.title}
-              </h3>
-              <p className="text-sm text-[#b3b3b3] mt-1 truncate">{activeTrack.artist}</p>
+              {/* Top Overlay Header */}
+              <div className="absolute top-0 inset-x-0 p-3 bg-gradient-to-b from-black/70 via-black/30 to-transparent flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-white truncate drop-shadow">
+                  {activeTrack.album || 'Now Playing'}
+                </p>
+                <button
+                  type="button"
+                  aria-label="Expand Now Playing"
+                  onClick={() => onOpenNowPlaying?.()}
+                  className="p-1.5 rounded-full bg-black/35 hover:bg-black/60 text-white cursor-pointer shrink-0"
+                  title="Expand Now Playing"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {/* Bottom Gradient + Marquee Title & Artist Overlay */}
+              <div className="absolute bottom-0 inset-x-0 pt-16 pb-3 px-3.5 bg-gradient-to-t from-[#121212] via-[#121212]/75 to-transparent pointer-events-none">
+                <div className={activeTrack.title.length > 20 ? 'spotify-marquee-wrap' : 'overflow-hidden'}>
+                  <h3
+                    className={`text-xl font-black text-white leading-tight ${
+                      activeTrack.title.length > 20 ? 'spotify-marquee-text' : 'truncate'
+                    }`}
+                  >
+                    {activeTrack.title}
+                  </h3>
+                </div>
+                <div className={`mt-1 ${activeTrack.artist.length > 26 ? 'spotify-marquee-wrap' : 'overflow-hidden'}`}>
+                  <p
+                    className={`text-xs font-medium text-[#d1d1d1] ${
+                      activeTrack.artist.length > 26 ? 'spotify-marquee-text' : 'truncate'
+                    }`}
+                  >
+                    {activeTrack.artist}
+                  </p>
+                </div>
+              </div>
             </div>
 
-            <div className="rounded-xl bg-[#581c1c]/80 p-3.5 space-y-2.5">
+            <div className="shrink-0 rounded-xl bg-[#581c1c]/80 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-white">Lyrics preview</span>
                 <button
@@ -1619,7 +1632,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               )}
             </div>
 
-            <div className="rounded-lg bg-[#1f1f1f] p-3.5 space-y-2">
+            <div className="shrink-0 rounded-lg bg-[#1f1f1f] p-3.5 space-y-2">
               <p className="text-xs font-bold text-white">About the artist</p>
               <p className="text-sm font-bold text-white truncate">{activeTrack.artist}</p>
               <p className="text-xs text-[#b3b3b3]">
