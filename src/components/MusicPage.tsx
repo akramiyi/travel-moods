@@ -141,6 +141,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [topAlbums, setTopAlbums] = useState<CatalogAlbum[]>([]);
   const [topArtists, setTopArtists] = useState<CatalogArtist[]>([]);
   const [selectedArtist, setSelectedArtist] = useState<ArtistProfileData | null>(null);
+  const [artistVisibleCount, setArtistVisibleCount] = useState(10);
+  const [artistLoadingMore, setArtistLoadingMore] = useState(false);
+  const [artistHasMore, setArtistHasMore] = useState(true);
   const [selectedCollection, setSelectedCollection] = useState<CollectionDetailsData | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
@@ -747,21 +750,70 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   };
 
   useEffect(() => {
-    Promise.all([fetchCatalogAlbums('hindi top', 8), fetchCatalogArtists('hindi', 12)]).then(
-      ([albs, arts]) => {
-        setTopAlbums(albs);
-        const withPhotos = arts.filter((a) => a.coverUrl && !a.coverUrl.includes('ui-avatars.com'));
-        setTopArtists((withPhotos.length >= 4 ? withPhotos : arts).slice(0, 8));
+    Promise.all([
+      fetchCatalogAlbums('hindi top', 8),
+      fetchCatalogArtists('hindi', 12),
+      fetchCatalogArtists('Alan Walker', 3),
+    ]).then(([albs, arts, alanArts]) => {
+      setTopAlbums(albs);
+      const alan =
+        alanArts.find((a) => a.name.toLowerCase().includes('alan walker')) || alanArts[0];
+      const withPhotos = arts.filter((a) => a.coverUrl && !a.coverUrl.includes('ui-avatars.com'));
+      const baseList = (withPhotos.length >= 4 ? withPhotos : arts).slice(0, 8);
+      if (alan) {
+        const merged = [alan, ...baseList.filter((a) => a.id !== alan.id && a.name.toLowerCase() !== alan.name.toLowerCase())];
+        setTopArtists(merged.slice(0, 9));
+      } else {
+        setTopArtists(baseList);
       }
-    );
+    });
   }, []);
 
   const openArtistProfile = async (artistId: string) => {
     setDetailLoading(true);
     setSelectedCollection(null);
+    setArtistVisibleCount(10);
+    setArtistHasMore(true);
     const data = await fetchArtistDetails(artistId);
     setSelectedArtist(data);
     setDetailLoading(false);
+  };
+
+  const handleLoadMoreArtistSongs = async () => {
+    if (!selectedArtist || artistLoadingMore) return;
+    if (selectedArtist.topSongs.length > artistVisibleCount) {
+      setArtistVisibleCount((c) => c + 10);
+      return;
+    }
+    setArtistLoadingMore(true);
+    try {
+      const targetLimit = Math.min(50, selectedArtist.topSongs.length + 15);
+      const res = await searchMusicTracks(selectedArtist.name, targetLimit);
+      const existingKeys = new Set(
+        selectedArtist.topSongs.map((t) => t.track_id || t.id)
+      );
+      const existingTitles = new Set(selectedArtist.topSongs.map((t) => normalizeTrackKey(t)));
+      const fresh = res.tracks.filter((t) => {
+        const key = t.track_id || t.id;
+        const tKey = normalizeTrackKey(t);
+        if (existingKeys.has(key) || existingTitles.has(tKey)) return false;
+        existingKeys.add(key);
+        existingTitles.add(tKey);
+        return true;
+      });
+      if (fresh.length > 0) {
+        setSelectedArtist((prev) =>
+          prev ? { ...prev, topSongs: [...prev.topSongs, ...fresh] } : prev
+        );
+        setArtistVisibleCount((c) => c + 10);
+      } else {
+        setArtistHasMore(false);
+      }
+    } catch {
+      setArtistHasMore(false);
+    } finally {
+      setArtistLoadingMore(false);
+    }
   };
 
   const openAlbumDetails = async (albumId: string) => {
@@ -2330,7 +2382,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   </div>
                 </div>
                 <div className="space-y-1">
-                  {selectedArtist.topSongs.map((t, idx) => (
+                  {selectedArtist.topSongs.slice(0, artistVisibleCount).map((t, idx) => (
                     <button
                       key={`${t.id}-${idx}`}
                       type="button"
@@ -2354,6 +2406,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     </button>
                   ))}
                 </div>
+                {artistHasMore && selectedArtist.topSongs.length > 0 && (
+                  <div className="flex justify-center pt-2">
+                    <button
+                      type="button"
+                      onClick={handleLoadMoreArtistSongs}
+                      disabled={artistLoadingMore}
+                      className="px-5 py-2 rounded-full border border-white/25 hover:border-white text-xs font-bold text-white hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {artistLoadingMore ? 'Loading...' : 'Load more'}
+                    </button>
+                  </div>
+                )}
               </>
             ) : null}
           </div>
