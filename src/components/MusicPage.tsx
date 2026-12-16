@@ -1892,7 +1892,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               resizingSide === 'right' ? '' : 'transition-[width] duration-150'
             }`}
           >
-            <div className="relative w-full h-[300px] shrink-0 rounded-lg overflow-hidden bg-[#1f1f1f] shadow-2xl group">
+            <div className="relative w-full aspect-[4/4.7] shrink-0 rounded-xl overflow-hidden bg-[#1f1f1f] shadow-2xl group">
               <img
                 src={activeTrack.coverUrl}
                 alt={activeTrack.title}
@@ -1901,7 +1901,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 className="w-full h-full object-cover cursor-pointer group-hover:scale-105 transition-transform duration-500"
               />
 
-              {/* Top Overlay Header (Pic-3 Collapse + Title + Expand) */}
+              {/* Top Overlay Header (Collapse + Album Title + Expand) */}
               <div className="absolute top-0 inset-x-0 p-3 bg-gradient-to-b from-black/75 via-black/35 to-transparent flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <button
@@ -1928,29 +1928,68 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 </button>
               </div>
 
-              {/* Bottom Gradient + Marquee Title & Artist Overlay */}
-              <div className="absolute bottom-0 inset-x-0 pt-16 pb-3 px-3.5 bg-gradient-to-t from-[#121212] via-[#121212]/75 to-transparent pointer-events-none">
-                <div className={activeTrack.title.length > 20 ? 'spotify-marquee-wrap' : 'overflow-hidden'}>
-                  <h3
-                    className={`text-xl font-black text-white leading-tight ${
-                      activeTrack.title.length > 20 ? 'spotify-marquee-text' : 'truncate'
-                    }`}
-                  >
-                    {activeTrack.title}
-                  </h3>
+              {/* Bottom Gradient + Title, Artist, Share & Like Overlay */}
+              <div className="absolute bottom-0 inset-x-0 pt-20 pb-3.5 px-3.5 bg-gradient-to-t from-[#121212] via-[#121212]/80 to-transparent flex items-end justify-between gap-2.5">
+                <div className="min-w-0 flex-1 pointer-events-none">
+                  <div className={activeTrack.title.length > 20 ? 'spotify-marquee-wrap' : 'overflow-hidden'}>
+                    <h3
+                      className={`text-xl font-black text-white leading-tight ${
+                        activeTrack.title.length > 20 ? 'spotify-marquee-text' : 'truncate'
+                      }`}
+                    >
+                      {activeTrack.title}
+                    </h3>
+                  </div>
+                  <div className={`mt-1 ${activeTrack.artist.length > 26 ? 'spotify-marquee-wrap' : 'overflow-hidden'}`}>
+                    <p
+                      className={`text-xs font-medium text-[#d1d1d1] ${
+                        activeTrack.artist.length > 26 ? 'spotify-marquee-text' : 'truncate'
+                      }`}
+                    >
+                      {activeTrack.artist}
+                    </p>
+                  </div>
                 </div>
-                <div className={`mt-1 ${activeTrack.artist.length > 26 ? 'spotify-marquee-wrap' : 'overflow-hidden'}`}>
-                  <p
-                    className={`text-xs font-medium text-[#d1d1d1] ${
-                      activeTrack.artist.length > 26 ? 'spotify-marquee-text' : 'truncate'
+                <div className="flex items-center gap-1.5 shrink-0 pb-0.5">
+                  <button
+                    type="button"
+                    aria-label="Share song"
+                    onClick={() => {
+                      const shareText = `🎧 Listening to "${activeTrack.title}" by ${activeTrack.artist} on Travel Moods`;
+                      if (navigator.share) {
+                        navigator.share({ title: activeTrack.title, text: shareText, url: window.location.href }).catch(() => {});
+                      } else if (navigator.clipboard) {
+                        navigator.clipboard.writeText(`${shareText} — ${window.location.href}`).catch(() => {});
+                        setPlaylistToast('Song link copied!');
+                        window.setTimeout(() => setPlaylistToast(null), 2000);
+                      }
+                    }}
+                    className="w-7 h-7 rounded-full flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
+                    title="Share"
+                  >
+                    <Share2 className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={likedSongs.some((t) => t.id === activeTrack.id) ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+                    onClick={() => toggleLikeFromRow(activeTrack)}
+                    className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                      likedSongs.some((t) => t.id === activeTrack.id)
+                        ? 'bg-[#1ed760] text-black'
+                        : 'border border-white/40 text-white hover:border-white'
                     }`}
                   >
-                    {activeTrack.artist}
-                  </p>
+                    {likedSongs.some((t) => t.id === activeTrack.id) ? (
+                      <Check className="w-3.5 h-3.5 stroke-[3]" />
+                    ) : (
+                      <Plus className="w-3.5 h-3.5" />
+                    )}
+                  </button>
                 </div>
               </div>
             </div>
 
+            {/* Lyrics Preview Card */}
             <div className="shrink-0 rounded-xl bg-[#581c1c]/80 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-white">Lyrics preview</span>
@@ -1982,13 +2021,114 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               )}
             </div>
 
-            <div className="shrink-0 rounded-lg bg-[#1f1f1f] p-3.5 space-y-2">
-              <p className="text-xs font-bold text-white">About the artist</p>
-              <p className="text-sm font-bold text-white truncate">{activeTrack.artist}</p>
-              <p className="text-xs text-[#b3b3b3]">
-                {activeTrack.album ? `Featured on ${activeTrack.album}` : 'Travel Moods Music'}
-              </p>
-            </div>
+            {/* About the Artist Card (Spotify Style with Banner) */}
+            {(() => {
+              const primaryArtist = activeTrack.artist.split(',')[0]?.trim() || activeTrack.artist;
+              const matchedArtist = topArtists.find(
+                (a) => a.name.toLowerCase() === primaryArtist.toLowerCase()
+              );
+              const artistBanner = matchedArtist?.coverUrl || activeTrack.coverUrl;
+              const creditsList = activeTrack.artist
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean)
+                .slice(0, 3);
+              const nextQueuePool = [...popularSongs, ...recentSongs].filter(
+                (t) => t.id !== activeTrack.id
+              );
+              const nextInQueue = nextQueuePool[0];
+              return (
+                <>
+                  <div className="shrink-0 rounded-xl bg-[#1f1f1f] overflow-hidden">
+                    <div className="relative h-36 w-full bg-[#282828]">
+                      <img
+                        src={artistBanner}
+                        alt={primaryArtist}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/40 p-3.5">
+                        <p className="text-xs font-bold text-white drop-shadow">About the artist</p>
+                      </div>
+                    </div>
+                    <div className="p-3.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (matchedArtist) openArtistProfile(matchedArtist.id);
+                          }}
+                          className="text-sm font-bold text-white truncate hover:underline cursor-pointer text-left"
+                        >
+                          {primaryArtist}
+                        </button>
+                        {matchedArtist && (
+                          <button
+                            type="button"
+                            onClick={() => openArtistProfile(matchedArtist.id)}
+                            className="px-3 py-1 rounded-full border border-white/30 hover:border-white text-[11px] font-bold text-white shrink-0 cursor-pointer"
+                          >
+                            View
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#b3b3b3] leading-relaxed line-clamp-3">
+                        {activeTrack.album
+                          ? `Featured on ${activeTrack.album}. Streaming in high quality on Travel Moods.`
+                          : 'Streaming in high quality on Travel Moods.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Credits Card */}
+                  {creditsList.length > 0 && (
+                    <div className="shrink-0 rounded-xl bg-[#1f1f1f] p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-bold text-white">Credits</p>
+                        <span className="text-[11px] font-semibold text-[#b3b3b3]">Artists</span>
+                      </div>
+                      <div className="space-y-2.5">
+                        {creditsList.map((artistName, i) => (
+                          <div key={`${artistName}-${i}`} className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-white truncate">{artistName}</p>
+                              <p className="text-[11px] text-[#b3b3b3]">Main Artist</p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Next in Queue Card */}
+                  {nextInQueue && (
+                    <div className="shrink-0 rounded-xl bg-[#1f1f1f] p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-bold text-white">Next in queue</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onPlayQueue(nextQueuePool, 0, nextInQueue.audioUrl ? 'bgradio' : 'xali')
+                        }
+                        className="w-full flex items-center gap-2.5 p-1.5 -mx-1.5 rounded-lg hover:bg-white/10 text-left cursor-pointer transition-colors"
+                      >
+                        <img
+                          src={nextInQueue.coverUrl || '/pwa-512x512.png'}
+                          alt={nextInQueue.title}
+                          referrerPolicy="no-referrer"
+                          className="w-10 h-10 rounded object-cover shrink-0 bg-[#282828]"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-bold text-white truncate">{nextInQueue.title}</p>
+                          <p className="text-[11px] text-[#b3b3b3] truncate">{nextInQueue.artist}</p>
+                        </div>
+                      </button>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </aside>
           </>
           )
