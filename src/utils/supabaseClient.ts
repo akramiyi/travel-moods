@@ -469,4 +469,182 @@ export async function updateUsername(user: User, rawUsername: string): Promise<s
   return finalName;
 }
 
+export const ADMIN_EMAIL = 'meakramiyi@gmail.com';
+
+export function isAdminEmail(email?: string | null): boolean {
+  return (email || '').trim().toLowerCase() === ADMIN_EMAIL;
+}
+
+export interface AdminUserStatusItem {
+  user_id: string;
+  username: string;
+  email: string | null;
+  full_name: string | null;
+  avatar_url: string | null;
+  current_track: Track | null;
+  is_playing: boolean;
+  position_sec: number;
+  recent_tracks: Track[];
+  updated_at: string | null;
+  liked_count: number;
+  playlist_count: number;
+  playlist_names: string[];
+}
+
+export const ADMIN_ACTIVITY_SQL = `-- Run once in Supabase SQL Editor to enable live music tracking for Admin
+create table if not exists public.user_activity (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  username text,
+  email text,
+  full_name text,
+  avatar_url text,
+  current_track jsonb,
+  is_playing boolean default false,
+  position_sec integer default 0,
+  recent_tracks jsonb default '[]'::jsonb,
+  updated_at timestamptz default now()
+);
+
+alter table public.user_activity enable row level security;
+
+create policy "Users can upsert own activity"
+  on public.user_activity for all
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+create policy "Admin can read all activity"
+  on public.user_activity for select
+  using (lower(auth.jwt() ->> 'email') = 'meakramiyi@gmail.com');
+
+create policy "Admin can read all liked_songs"
+  on public.liked_songs for select
+  using (lower(auth.jwt() ->> 'email') = 'meakramiyi@gmail.com');
+
+create policy "Admin can read all playlists"
+  on public.playlists for select
+  using (lower(auth.jwt() ->> 'email') = 'meakramiyi@gmail.com');`;
+
+export async function syncUserActivityInDb(
+  user: User,
+  payload: {
+    currentTrack: Track | null;
+    isPlaying: boolean;
+    positionSec: number;
+    recentTracks?: Track[];
+  }
+) {
+  if (!supabase || !user?.id) return;
+  try {
+    const username = getDisplayUsername(user) || user.email?.split('@')[0] || 'user';
+    await supabase.from('user_activity').upsert(
+      {
+        user_id: user.id,
+        username,
+        email: user.email || null,
+        full_name: user.user_metadata?.full_name || null,
+        avatar_url: user.user_metadata?.avatar_url || null,
+        current_track: payload.currentTrack,
+        is_playing: payload.isPlaying,
+        position_sec: Math.max(0, Math.floor(payload.positionSec || 0)),
+        recent_tracks: (payload.recentTracks || []).slice(0, 8),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id' }
+    );
+  } catch {
+    // Non-fatal if user_activity table has not been created yet
+  }
+}
+
+export async function fetchAdminUsersStatus(adminUser: User | null): Promise<{
+  users: AdminUserStatusItem[];
+  needsActivityTableSql: boolean;
+}> {
+  if (!supabase || !adminUser || !isAdminEmail(adminUser.email)) {
+    return { users: [], needsActivityTableSql: false };
+  }
+
+  let needsActivityTableSql = false;
+
+  const [usernamesRes, activityRes, likesRes, playlistsRes] = await Promise.all([
+    supabase.from('usernames').select('user_id, username, created_at').order('created_at', { ascending: false }),
+    supabase.from('user_activity').select('*').order('updated_at', { ascending: false }),
+    supabase.from('liked_songs').select('user_id'),
+    supabase.from('playlists').select('user_id, name'),
+  ]);
+
+  if (activityRes.error) {
+    needsActivityTableSql = true;
+  }
+
+  const likedCounts = new Map<string, number>();
+  for (const row of likesRes.data || []) {
+    likedCounts.set(row.user_id, (likedCounts.get(row.user_id) || 0) + 1);
+  }
+
+  const playlistMap = new Map<string, string[]>();
+  for (const row of playlistsRes.data || []) {
+    const list = playlistMap.get(row.user_id) || [];
+    if (row.name) list.push(row.name);
+    playlistMap.set(row.user_id, list);
+  }
+
+  const activityMap = new Map<string, any>();
+  for (const row of activityRes.data || []) {
+    activityMap.set(row.user_id, row);
+  }
+
+  const mergedMap = new Map<string, AdminUserStatusItem>();
+
+  for (const u of usernamesRes.data || []) {
+    const act = activityMap.get(u.user_id);
+    const pNames = playlistMap.get(u.user_id) || [];
+    mergedMap.set(u.user_id, {
+      user_id: u.user_id,
+      username: act?.username || u.username || 'user',
+      email: act?.email || null,
+      full_name: act?.full_name || null,
+      avatar_url: act?.avatar_url || null,
+      current_track: act?.current_track || null,
+      is_playing: Boolean(act?.is_playing),
+      position_sec: Number(act?.position_sec || 0),
+      recent_tracks: Array.isArray(act?.recent_tracks) ? act.recent_tracks : [],
+      updated_at: act?.updated_at || u.created_at || null,
+      liked_count: likedCounts.get(u.user_id) || 0,
+      playlist_count: pNames.length,
+      playlist_names: pNames,
+    });
+  }
+
+  for (const act of activityRes.data || []) {
+    if (!mergedMap.has(act.user_id)) {
+      const pNames = playlistMap.get(act.user_id) || [];
+      mergedMap.set(act.user_id, {
+        user_id: act.user_id,
+        username: act.username || 'user',
+        email: act.email || null,
+        full_name: act.full_name || null,
+        avatar_url: act.avatar_url || null,
+        current_track: act.current_track || null,
+        is_playing: Boolean(act.is_playing),
+        position_sec: Number(act.position_sec || 0),
+        recent_tracks: Array.isArray(act.recent_tracks) ? act.recent_tracks : [],
+        updated_at: act.updated_at || null,
+        liked_count: likedCounts.get(act.user_id) || 0,
+        playlist_count: pNames.length,
+        playlist_names: pNames,
+      });
+    }
+  }
+
+  const users = Array.from(mergedMap.values()).sort((a, b) => {
+    if (a.is_playing !== b.is_playing) return a.is_playing ? -1 : 1;
+    const ta = a.updated_at ? new Date(a.updated_at).getTime() : 0;
+    const tb = b.updated_at ? new Date(b.updated_at).getTime() : 0;
+    return tb - ta;
+  });
+
+  return { users, needsActivityTableSql };
+}
+
 export type { User };

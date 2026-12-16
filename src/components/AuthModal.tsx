@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Mail, Lock, LogOut, Loader2, User as UserIcon, RefreshCw, Check } from 'lucide-react';
+import { X, Mail, Lock, LogOut, Loader2, User as UserIcon, RefreshCw, Check, Users } from 'lucide-react';
 import {
   User,
   signInWithGoogle,
@@ -11,6 +11,7 @@ import {
   updateUsername,
   generateRandomUsername,
   checkUsernameAvailable,
+  isAdminEmail,
 } from '../utils/supabaseClient';
 
 interface AuthModalProps {
@@ -18,7 +19,7 @@ interface AuthModalProps {
   onClose: () => void;
   user: User | null;
   notice?: string | null;
-  onNavigateMenu?: (type: 'profile' | 'recents' | 'liked') => void;
+  onNavigateMenu?: (type: 'profile' | 'recents' | 'liked' | 'admin') => void;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, notice, onNavigateMenu }) => {
@@ -275,6 +276,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
               >
                 Liked Songs
               </button>
+              {isAdminEmail(user.email) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onNavigateMenu?.('admin');
+                    onClose();
+                  }}
+                  className="w-full px-3 py-2 rounded text-left text-sm font-semibold text-[#1ed760] hover:bg-[#1ed760]/15 flex items-center justify-between cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Users className="w-4 h-4 shrink-0" />
+                    <span>Status of All Users</span>
+                  </span>
+                  <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#1ed760]/20 text-[#1ed760]">
+                    Admin
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowSettingsInfo((p) => !p)}

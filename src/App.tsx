@@ -68,7 +68,7 @@ export default function App() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [openNowPlayingNonce, setOpenNowPlayingNonce] = useState(0);
-  const [menuAction, setMenuAction] = useState<{ type: 'profile' | 'recents' | 'liked'; nonce: number } | null>(null);
+  const [menuAction, setMenuAction] = useState<{ type: 'profile' | 'recents' | 'liked' | 'admin'; nonce: number } | null>(null);
 
   const openAuthWithNotice = (msg?: string) => {
     setAuthNotice(msg || null);

@@ -54,6 +54,7 @@ import {
   fetchLikedSongsFromDb,
   upsertLikedSongInDb,
   removeLikedSongFromDb,
+  syncUserActivityInDb,
 } from '../utils/supabaseClient';
 
 const xaliTracks: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
@@ -554,12 +555,30 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     onActiveTrackChange?.(currentTrack);
   }, [currentTrack, onActiveTrackChange]);
 
-  // Sync MediaSession playback state
+  // Sync MediaSession playback state & cloud user activity for Admin live status
+  const lastActivitySyncRef = useRef<number>(0);
   useEffect(() => {
     updateMediaSessionPlaybackState(isPlaying ? 'playing' : 'paused');
     // Only run silent keep-alive for YouTube iframe tracks; native <audio> owns its OS session
     syncSilentKeepAlive(isPlaying && !isNativeAudioTrack);
-  }, [isPlaying, isNativeAudioTrack, syncSilentKeepAlive]);
+
+    if (user && currentTrack && currentTrack.id !== 'placeholder') {
+      let recentList: Track[] = [];
+      try {
+        const raw = localStorage.getItem('travel_moods_recent_played');
+        if (raw) recentList = JSON.parse(raw);
+      } catch {
+        // Ignore
+      }
+      lastActivitySyncRef.current = Date.now();
+      syncUserActivityInDb(user, {
+        currentTrack,
+        isPlaying,
+        positionSec: currentTimeRef.current || 0,
+        recentTracks: recentList,
+      });
+    }
+  }, [isPlaying, isNativeAudioTrack, syncSilentKeepAlive, user, currentTrack?.id]);
 
   const savePlaybackPosition = useCallback((time: number, total: number) => {
     currentTimeRef.current = time;

@@ -66,6 +66,10 @@ import {
   removeLikedSongFromDb,
   getDisplayUsername,
   getOrCreateUsername,
+  isAdminEmail,
+  fetchAdminUsersStatus,
+  AdminUserStatusItem,
+  ADMIN_ACTIVITY_SQL,
 } from '../utils/supabaseClient';
 import {
   buildPlaylistShareUrl,
@@ -105,7 +109,7 @@ interface MusicPageProps {
   activeTrack?: Track;
   isPlaying: boolean;
   user?: SupabaseUser | null;
-  menuAction?: { type: 'profile' | 'recents' | 'liked'; nonce: number } | null;
+  menuAction?: { type: 'profile' | 'recents' | 'liked' | 'admin'; nonce: number } | null;
   onTabChange?: (tab: 'moods' | 'music') => void;
   onOpenAuth?: () => void;
   onOpenNowPlaying?: () => void;
@@ -283,6 +287,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [libraryFilter, setLibraryFilter] = useState<'all' | 'playlists' | 'liked'>('all');
   const [showLikedView, setShowLikedView] = useState(false);
   const [showProfileView, setShowProfileView] = useState(false);
+  const [showAdminUsersView, setShowAdminUsersView] = useState(false);
+  const [adminUsers, setAdminUsers] = useState<AdminUserStatusItem[]>([]);
+  const [adminUsersLoading, setAdminUsersLoading] = useState(false);
+  const [adminSearchQuery, setAdminSearchQuery] = useState('');
+  const [adminFilter, setAdminFilter] = useState<'all' | 'live' | 'active'>('all');
+  const [selectedAdminUserId, setSelectedAdminUserId] = useState<string | null>(null);
+  const [adminNeedsSql, setAdminNeedsSql] = useState(false);
+  const [adminSqlCopied, setAdminSqlCopied] = useState(false);
   const [expandedShelf, setExpandedShelf] = useState<'popular' | 'albums' | 'artists' | 'recent' | null>(null);
   const [showEditPlaylistModal, setShowEditPlaylistModal] = useState(false);
   const [editPlName, setEditPlName] = useState('');
@@ -336,6 +348,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     }
   }, [user]);
 
+  const loadAdminUsers = useCallback(async () => {
+    if (!user || !isAdminEmail(user.email)) return;
+    setAdminUsersLoading(true);
+    try {
+      const res = await fetchAdminUsersStatus(user);
+      setAdminUsers(res.users);
+      setAdminNeedsSql(res.needsActivityTableSql);
+    } finally {
+      setAdminUsersLoading(false);
+    }
+  }, [user]);
+
   useEffect(() => {
     if (!menuAction) return;
     setActivePlaylistId(null);
@@ -344,11 +368,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setSharedPlaylistView(null);
     setShowLikedView(false);
     setShowProfileView(false);
+    setShowAdminUsersView(false);
     setExpandedShelf(null);
     if (menuAction.type === 'profile') setShowProfileView(true);
     else if (menuAction.type === 'recents') setExpandedShelf('recent');
     else if (menuAction.type === 'liked') setShowLikedView(true);
-  }, [menuAction]);
+    else if (menuAction.type === 'admin' && isAdminEmail(user?.email)) {
+      setShowAdminUsersView(true);
+      loadAdminUsers();
+    }
+  }, [menuAction, user?.email, loadAdminUsers]);
 
   // Deep-link Share Handler (?song=... or ?playlist=...)
   useEffect(() => {
@@ -935,6 +964,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       setActivePlaylistId(null);
       setShowLikedView(false);
       setShowProfileView(false);
+      setShowAdminUsersView(false);
       setExpandedShelf(null);
       setSelectedArtist(null);
       setSelectedCollection(null);
@@ -1092,6 +1122,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               setActivePlaylistId(null);
               setShowLikedView(false);
               setShowProfileView(false);
+              setShowAdminUsersView(false);
               setExpandedShelf(null);
               setSelectedArtist(null);
               setSelectedCollection(null);
@@ -1412,6 +1443,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             className={`max-w-6xl mx-auto px-3.5 sm:px-5 pt-4 sm:pt-5 pb-40 lg:pb-10 space-y-6 ${
               showLikedView ||
               showProfileView ||
+              showAdminUsersView ||
               expandedShelf ||
               activeCustomPlaylist ||
               sharedPlaylistView ||
@@ -2572,6 +2604,316 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 )}
               </>
             ) : null}
+          </div>
+        </div>
+      )}
+
+      {/* Admin-Only Status of All Users Dashboard (Visible ONLY to meakramiyi@gmail.com) */}
+      {showAdminUsersView && user && isAdminEmail(user.email) && !activeCustomPlaylist && (
+        <div
+          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
+            activeTrack && activeTrack.id !== 'placeholder'
+              ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
+              : 'lg:right-2 lg:bottom-2'
+          } bg-gradient-to-b from-[#133828] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+        >
+          <div className="max-w-4xl mx-auto space-y-5">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowAdminUsersView(false)}
+                  className="p-2 rounded-full bg-black/40 hover:bg-black/60 text-white cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Back</span>
+                </button>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-xl sm:text-2xl font-black text-white">Status of All Users</h2>
+                    <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-[#1ed760]/20 text-[#1ed760] border border-[#1ed760]/30">
+                      Admin
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#b3b3b3]">Only visible to {user.email}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={loadAdminUsers}
+                disabled={adminUsersLoading}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${adminUsersLoading ? 'animate-spin' : ''}`} />
+                <span>{adminUsersLoading ? 'Refreshing...' : 'Refresh'}</span>
+              </button>
+            </div>
+
+            {/* Summary Stats */}
+            {(() => {
+              const nowMs = Date.now();
+              const isLiveNow = (u: AdminUserStatusItem) =>
+                u.is_playing && u.updated_at && nowMs - new Date(u.updated_at).getTime() < 5 * 60 * 1000;
+              const liveCount = adminUsers.filter(isLiveNow).length;
+              const withMusicCount = adminUsers.filter((u) => Boolean(u.current_track)).length;
+              const q = adminSearchQuery.trim().toLowerCase();
+              const filtered = adminUsers.filter((u) => {
+                if (adminFilter === 'live' && !isLiveNow(u)) return false;
+                if (adminFilter === 'active' && !u.current_track) return false;
+                if (!q) return true;
+                return (
+                  u.username.toLowerCase().includes(q) ||
+                  (u.full_name || '').toLowerCase().includes(q) ||
+                  (u.email || '').toLowerCase().includes(q) ||
+                  (u.current_track?.title || '').toLowerCase().includes(q) ||
+                  (u.current_track?.artist || '').toLowerCase().includes(q)
+                );
+              });
+
+              return (
+                <>
+                  <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
+                    <div className="rounded-xl bg-black/35 border border-white/10 p-3 sm:p-4">
+                      <p className="text-[11px] font-semibold text-[#b3b3b3]">Registered Users</p>
+                      <p className="text-xl sm:text-2xl font-black text-white mt-1">{adminUsers.length}</p>
+                    </div>
+                    <div className="rounded-xl bg-black/35 border border-white/10 p-3 sm:p-4">
+                      <p className="text-[11px] font-semibold text-[#b3b3b3]">Listening Now</p>
+                      <p className="text-xl sm:text-2xl font-black text-[#1ed760] mt-1">{liveCount}</p>
+                    </div>
+                    <div className="rounded-xl bg-black/35 border border-white/10 p-3 sm:p-4">
+                      <p className="text-[11px] font-semibold text-[#b3b3b3]">With Play History</p>
+                      <p className="text-xl sm:text-2xl font-black text-white mt-1">{withMusicCount}</p>
+                    </div>
+                  </div>
+
+                  {adminNeedsSql && (
+                    <div className="rounded-xl bg-amber-500/10 border border-amber-400/30 p-3.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <p className="text-xs font-bold text-amber-300">
+                          Live music tracking table (`user_activity`) is not created in Supabase yet.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(ADMIN_ACTIVITY_SQL).catch(() => {});
+                            setAdminSqlCopied(true);
+                            window.setTimeout(() => setAdminSqlCopied(false), 2000);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400 text-black text-[11px] font-bold cursor-pointer"
+                        >
+                          <Copy className="w-3 h-3" />
+                          <span>{adminSqlCopied ? 'SQL Copied!' : 'Copy Setup SQL'}</span>
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-amber-100/80">
+                        Paste this SQL in Supabase SQL Editor to see live playing song, email, playlists, and recent history for every user.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Search & Filter */}
+                  <div className="flex flex-col sm:flex-row gap-2.5 sm:items-center">
+                    <div className="relative flex-1">
+                      <Search className="w-4 h-4 text-[#b3b3b3] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={adminSearchQuery}
+                        onChange={(e) => setAdminSearchQuery(e.target.value)}
+                        placeholder="Search by @username, name, email, or song..."
+                        className="w-full bg-[#1f1f1f] text-white placeholder:text-[#8c8c8c] text-sm rounded-full pl-10 pr-4 py-2.5 border border-white/10 focus:outline-none focus:border-white/30"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {[
+                        { id: 'all', label: 'All' },
+                        { id: 'live', label: 'Live Now' },
+                        { id: 'active', label: 'Has Song' },
+                      ].map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setAdminFilter(tab.id as 'all' | 'live' | 'active')}
+                          className={`px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
+                            adminFilter === tab.id
+                              ? 'bg-white text-black'
+                              : 'bg-[#1f1f1f] text-white/80 hover:bg-[#2a2a2a]'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Users List */}
+                  <div className="space-y-2.5">
+                    {adminUsersLoading && adminUsers.length === 0 ? (
+                      <div className="py-12 text-center text-sm text-[#b3b3b3]">Loading registered users...</div>
+                    ) : filtered.length === 0 ? (
+                      <div className="py-12 text-center text-sm text-[#b3b3b3]">No matching users found.</div>
+                    ) : (
+                      filtered.map((u) => {
+                        const live = isLiveNow(u);
+                        const isExpanded = selectedAdminUserId === u.user_id;
+                        const mins = Math.floor((u.position_sec || 0) / 60);
+                        const secs = Math.floor((u.position_sec || 0) % 60);
+                        const posStr = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+                        return (
+                          <div
+                            key={u.user_id}
+                            className="rounded-xl bg-[#181818] border border-white/10 overflow-hidden"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedAdminUserId((prev) => (prev === u.user_id ? null : u.user_id))
+                              }
+                              className="w-full p-3.5 flex items-center gap-3 text-left hover:bg-white/5 transition-colors cursor-pointer"
+                            >
+                              {u.avatar_url ? (
+                                <img
+                                  src={u.avatar_url}
+                                  alt={u.username}
+                                  referrerPolicy="no-referrer"
+                                  className="w-11 h-11 rounded-full object-cover shrink-0 bg-[#282828]"
+                                />
+                              ) : (
+                                <div className="w-11 h-11 rounded-full bg-[#1ed760] text-black font-black text-base flex items-center justify-center shrink-0">
+                                  {(u.full_name || u.username || 'U')[0].toUpperCase()}
+                                </div>
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-sm font-bold text-white truncate">
+                                    {u.full_name || `@${u.username}`}
+                                  </span>
+                                  <span className="text-xs font-mono text-[#1ed760]">@{u.username}</span>
+                                  {live ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#1ed760]/20 text-[#1ed760] text-[10px] font-bold">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-[#1ed760] animate-pulse" />
+                                      Playing Now
+                                    </span>
+                                  ) : u.current_track ? (
+                                    <span className="px-2 py-0.5 rounded-full bg-white/10 text-[#b3b3b3] text-[10px] font-semibold">
+                                      Last Played
+                                    </span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded-full bg-white/5 text-[#7a7a7a] text-[10px]">
+                                      Idle
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                                  {u.current_track
+                                    ? `🎵 ${u.current_track.title} — ${u.current_track.artist}`
+                                    : u.email || `User ID: ${u.user_id.slice(0, 8)}...`}
+                                </p>
+                              </div>
+                              <ChevronRight
+                                className={`w-4 h-4 text-[#b3b3b3] shrink-0 transition-transform ${
+                                  isExpanded ? 'rotate-90' : ''
+                                }`}
+                              />
+                            </button>
+
+                            {isExpanded && (
+                              <div className="px-4 pb-4 pt-2 border-t border-white/10 bg-black/25 space-y-3.5">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                                  <div className="space-y-1">
+                                    <p className="text-[#b3b3b3]">
+                                      <span className="text-white/60">Email:</span>{' '}
+                                      <span className="text-white font-medium">{u.email || 'Not synced yet'}</span>
+                                    </p>
+                                    <p className="text-[#b3b3b3]">
+                                      <span className="text-white/60">User ID:</span>{' '}
+                                      <span className="font-mono text-white/80">{u.user_id}</span>
+                                    </p>
+                                    <p className="text-[#b3b3b3]">
+                                      <span className="text-white/60">Last Active:</span>{' '}
+                                      <span className="text-white">
+                                        {u.updated_at ? new Date(u.updated_at).toLocaleString() : 'Unknown'}
+                                      </span>
+                                    </p>
+                                  </div>
+                                  <div className="space-y-1">
+                                    <p className="text-[#b3b3b3]">
+                                      <span className="text-white/60">Liked Songs:</span>{' '}
+                                      <span className="text-white font-bold">{u.liked_count}</span>
+                                    </p>
+                                    <p className="text-[#b3b3b3]">
+                                      <span className="text-white/60">Playlists ({u.playlist_count}):</span>{' '}
+                                      <span className="text-white">
+                                        {u.playlist_names.length > 0 ? u.playlist_names.join(', ') : 'None'}
+                                      </span>
+                                    </p>
+                                  </div>
+                                </div>
+
+                                {u.current_track && (
+                                  <div className="rounded-lg bg-[#1f1f1f] p-3 flex items-center gap-3">
+                                    <img
+                                      src={u.current_track.coverUrl || '/pwa-512x512.png'}
+                                      alt={u.current_track.title}
+                                      className="w-14 h-14 rounded-md object-cover shrink-0 bg-[#282828]"
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-[10px] font-bold uppercase tracking-wider text-[#1ed760]">
+                                        {live ? 'Currently Playing' : 'Last Played Song'} • {posStr} / {u.current_track.duration || '0:00'}
+                                      </p>
+                                      <p className="text-sm font-bold text-white truncate">{u.current_track.title}</p>
+                                      <p className="text-xs text-[#b3b3b3] truncate">
+                                        {u.current_track.artist}
+                                        {u.current_track.album ? ` • ${u.current_track.album}` : ''}
+                                      </p>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => onPlayQueue([u.current_track!], 0, 'bgradio')}
+                                      className="px-3 py-1.5 rounded-full bg-[#1ed760] text-black text-xs font-bold shrink-0 cursor-pointer hover:scale-105 transition-transform"
+                                    >
+                                      Play
+                                    </button>
+                                  </div>
+                                )}
+
+                                {u.recent_tracks.length > 0 && (
+                                  <div className="space-y-1.5">
+                                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#b3b3b3]">
+                                      Recent Songs ({u.recent_tracks.length})
+                                    </p>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                      {u.recent_tracks.map((rt, rIdx) => (
+                                        <button
+                                          key={`${rt.id}-${rIdx}`}
+                                          type="button"
+                                          onClick={() => onPlayQueue(u.recent_tracks, rIdx, 'bgradio')}
+                                          className="flex items-center gap-2.5 p-1.5 rounded-md bg-white/5 hover:bg-white/10 text-left cursor-pointer"
+                                        >
+                                          <img
+                                            src={rt.coverUrl || '/pwa-512x512.png'}
+                                            alt={rt.title}
+                                            className="w-8 h-8 rounded object-cover shrink-0"
+                                          />
+                                          <div className="min-w-0 flex-1">
+                                            <p className="text-xs font-semibold text-white truncate">{rt.title}</p>
+                                            <p className="text-[10px] text-[#b3b3b3] truncate">{rt.artist}</p>
+                                          </div>
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       )}
