@@ -260,7 +260,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         background: `linear-gradient(180deg, ${bgColor} 0%, #090d16 65%, #05070c 100%)`,
       }}
     >
-      <div className="max-w-2xl mx-auto min-h-full flex flex-col px-5 pt-4 pb-10 gap-5">
+      <div className="max-w-lg mx-auto min-h-[100dvh] flex flex-col justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] gap-3 sm:gap-4">
         {/* Top Bar */}
         <div className="flex items-center justify-between gap-3">
           <button
@@ -293,7 +293,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
 
         {/* Centered Album Art (Swipe Left/Right to Change Song) */}
         <div
-          className="flex flex-col items-center"
+          className="flex flex-col items-center justify-center flex-1 my-auto py-1"
           onTouchStart={(e) => {
             touchStartXRef.current = e.touches[0]?.clientX ?? null;
           }}
@@ -306,18 +306,18 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             else if (deltaX > 50) onPrev();
           }}
         >
-          <div className="relative flex items-center justify-center w-full max-w-sm">
+          <div className="relative flex items-center justify-center w-[min(82vw,340px)] h-[min(82vw,340px)] sm:w-[340px] sm:h-[340px] [@media(max-height:720px)]:w-[min(66vw,250px)] [@media(max-height:720px)]:h-[min(66vw,250px)]">
             <button
               type="button"
               onClick={onPrev}
               aria-label="Previous song"
-              className="p-2 rounded-full bg-black/35 hover:bg-black/60 text-white/80 hover:text-white transition-all cursor-pointer mr-2 shrink-0"
+              className="absolute left-2 top-1/2 -translate-y-1/2 z-10 w-9 h-9 rounded-full bg-black/45 hover:bg-black/70 text-white/90 hover:text-white flex items-center justify-center transition-all cursor-pointer backdrop-blur-sm"
               title="Previous Song"
             >
-              <ChevronLeft className="w-6 h-6" />
+              <ChevronLeft className="w-5 h-5" />
             </button>
 
-            <div className="w-52 h-52 sm:w-60 sm:h-60 rounded-2xl overflow-hidden shadow-2xl border border-white/15 bg-black/30 select-none shrink-0">
+            <div className="w-full h-full rounded-2xl overflow-hidden shadow-2xl border border-white/15 bg-black/30 select-none">
               <img
                 src={track.coverUrl || '/pwa-512x512.png'}
                 alt={track.title}
@@ -329,10 +329,10 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               type="button"
               onClick={onNext}
               aria-label="Next song"
-              className="p-2 rounded-full bg-black/35 hover:bg-black/60 text-white/80 hover:text-white transition-all cursor-pointer ml-2 shrink-0"
+              className="absolute right-2 top-1/2 -translate-y-1/2 z-10 w-9 h-9 rounded-full bg-black/45 hover:bg-black/70 text-white/90 hover:text-white flex items-center justify-center transition-all cursor-pointer backdrop-blur-sm"
               title="Next Song"
             >
-              <ChevronRight className="w-6 h-6" />
+              <ChevronRight className="w-5 h-5" />
             </button>
           </div>
 
