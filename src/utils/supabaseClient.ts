@@ -578,7 +578,7 @@ export async function fetchAdminUsersStatus(adminUser: User | null): Promise<{
   let needsActivityTableSql = false;
 
   const [usernamesRes, activityRes, likesRes, playlistsRes] = await Promise.all([
-    supabase.from('usernames').select('user_id, username, created_at').order('created_at', { ascending: false }),
+    supabase.from('usernames').select('user_id, username'),
     supabase.from('user_activity').select('*').order('updated_at', { ascending: false }),
     supabase.from('liked_songs').select('user_id'),
     supabase.from('playlists').select('user_id, name'),
@@ -621,7 +621,7 @@ export async function fetchAdminUsersStatus(adminUser: User | null): Promise<{
       is_playing: Boolean(act?.is_playing),
       position_sec: Number(act?.position_sec || 0),
       recent_tracks: Array.isArray(act?.recent_tracks) ? act.recent_tracks : [],
-      updated_at: act?.updated_at || u.created_at || null,
+      updated_at: act?.updated_at || null,
       liked_count: likedCounts.get(u.user_id) || 0,
       playlist_count: pNames.length,
       playlist_names: pNames,
