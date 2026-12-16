@@ -42,6 +42,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Share2,
+  Share,
   Copy,
   Pencil,
   Lock,
@@ -1917,15 +1918,26 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     {activeTrack.album || 'Now Playing'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  aria-label="Expand Now Playing"
-                  onClick={() => onOpenNowPlaying?.()}
-                  className="p-1.5 rounded-full bg-black/35 hover:bg-black/60 text-white cursor-pointer shrink-0"
-                  title="Expand Now Playing"
-                >
-                  <Maximize2 className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    aria-label="Track options"
+                    onClick={() => onOpenNowPlaying?.()}
+                    className="p-1.5 rounded-full bg-black/35 hover:bg-black/60 text-white/90 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                    title="More options"
+                  >
+                    <MoreHorizontal className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Expand Now Playing"
+                    onClick={() => onOpenNowPlaying?.()}
+                    className="p-1.5 rounded-full bg-black/35 hover:bg-black/60 text-white cursor-pointer shrink-0"
+                    title="Expand Now Playing"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
 
               {/* Bottom Gradient + Title, Artist, Share & Like Overlay */}
@@ -1950,7 +1962,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0 pb-0.5">
+                <div className="flex items-center gap-2.5 shrink-0 pb-1">
                   <button
                     type="button"
                     aria-label="Share song"
@@ -1964,25 +1976,25 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         window.setTimeout(() => setPlaylistToast(null), 2000);
                       }
                     }}
-                    className="w-7 h-7 rounded-full flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
+                    className="w-6 h-6 flex items-center justify-center text-white/85 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity duration-200 cursor-pointer"
                     title="Share"
                   >
-                    <Share2 className="w-4 h-4" />
+                    <Share className="w-[18px] h-[18px]" />
                   </button>
                   <button
                     type="button"
                     aria-label={likedSongs.some((t) => t.id === activeTrack.id) ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
                     onClick={() => toggleLikeFromRow(activeTrack)}
-                    className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                    className={`w-[22px] h-[22px] rounded-full flex items-center justify-center cursor-pointer transition-all hover:scale-105 ${
                       likedSongs.some((t) => t.id === activeTrack.id)
                         ? 'bg-[#1ed760] text-black'
-                        : 'border border-white/40 text-white hover:border-white'
+                        : 'border-[1.75px] border-white/80 text-white hover:border-white'
                     }`}
                   >
                     {likedSongs.some((t) => t.id === activeTrack.id) ? (
                       <Check className="w-3.5 h-3.5 stroke-[3]" />
                     ) : (
-                      <Plus className="w-3.5 h-3.5" />
+                      <Plus className="w-3.5 h-3.5 stroke-[2.25]" />
                     )}
                   </button>
                 </div>
