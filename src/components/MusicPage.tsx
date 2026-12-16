@@ -294,6 +294,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [adminFilter, setAdminFilter] = useState<'all' | 'live' | 'active'>('all');
   const [selectedAdminUserId, setSelectedAdminUserId] = useState<string | null>(null);
   const [adminNeedsSql, setAdminNeedsSql] = useState(false);
+  const [adminErrorDetail, setAdminErrorDetail] = useState<string | null>(null);
   const [adminSqlCopied, setAdminSqlCopied] = useState(false);
   const [expandedShelf, setExpandedShelf] = useState<'popular' | 'albums' | 'artists' | 'recent' | null>(null);
   const [showEditPlaylistModal, setShowEditPlaylistModal] = useState(false);
@@ -355,6 +356,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       const res = await fetchAdminUsersStatus(user);
       setAdminUsers(res.users);
       setAdminNeedsSql(res.needsActivityTableSql);
+      setAdminErrorDetail(res.errorDetail || null);
     } finally {
       setAdminUsersLoading(false);
     }
@@ -2707,7 +2709,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         </button>
                       </div>
                       <p className="text-[11px] text-amber-100/80">
-                        Paste this SQL in Supabase SQL Editor to see live playing song, email, playlists, and recent history for every user.
+                        {adminErrorDetail
+                          ? `Supabase returned: ${adminErrorDetail}. Run the updated Setup SQL (with GRANTs) in Supabase SQL Editor.`
+                          : 'Paste this SQL in Supabase SQL Editor to see live playing song, email, playlists, and recent history for every user.'}
                       </p>
                     </div>
                   )}

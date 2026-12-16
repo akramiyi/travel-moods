@@ -507,19 +507,29 @@ create table if not exists public.user_activity (
 
 alter table public.user_activity enable row level security;
 
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on public.user_activity to authenticated;
+grant select on public.usernames to anon, authenticated;
+grant select on public.liked_songs to authenticated;
+grant select on public.playlists to authenticated;
+
+drop policy if exists "Users can upsert own activity" on public.user_activity;
 create policy "Users can upsert own activity"
   on public.user_activity for all
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
+drop policy if exists "Admin can read all activity" on public.user_activity;
 create policy "Admin can read all activity"
   on public.user_activity for select
   using (lower(auth.jwt() ->> 'email') = 'meakramiyi@gmail.com');
 
+drop policy if exists "Admin can read all liked_songs" on public.liked_songs;
 create policy "Admin can read all liked_songs"
   on public.liked_songs for select
   using (lower(auth.jwt() ->> 'email') = 'meakramiyi@gmail.com');
 
+drop policy if exists "Admin can read all playlists" on public.playlists;
 create policy "Admin can read all playlists"
   on public.playlists for select
   using (lower(auth.jwt() ->> 'email') = 'meakramiyi@gmail.com');`;
@@ -559,9 +569,10 @@ export async function syncUserActivityInDb(
 export async function fetchAdminUsersStatus(adminUser: User | null): Promise<{
   users: AdminUserStatusItem[];
   needsActivityTableSql: boolean;
+  errorDetail?: string | null;
 }> {
   if (!supabase || !adminUser || !isAdminEmail(adminUser.email)) {
-    return { users: [], needsActivityTableSql: false };
+    return { users: [], needsActivityTableSql: false, errorDetail: null };
   }
 
   let needsActivityTableSql = false;
@@ -573,9 +584,10 @@ export async function fetchAdminUsersStatus(adminUser: User | null): Promise<{
     supabase.from('playlists').select('user_id, name'),
   ]);
 
-  if (activityRes.error) {
+  if (activityRes.error || usernamesRes.error) {
     needsActivityTableSql = true;
   }
+  const errorDetail = activityRes.error?.message || usernamesRes.error?.message || null;
 
   const likedCounts = new Map<string, number>();
   for (const row of likesRes.data || []) {
@@ -644,7 +656,7 @@ export async function fetchAdminUsersStatus(adminUser: User | null): Promise<{
     return tb - ta;
   });
 
-  return { users, needsActivityTableSql };
+  return { users, needsActivityTableSql, errorDetail };
 }
 
 export type { User };
