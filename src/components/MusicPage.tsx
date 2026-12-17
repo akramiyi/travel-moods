@@ -163,6 +163,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   });
   const [searchArtists, setSearchArtists] = useState<SearchArtistItem[]>([]);
   const [showSearchDropdown, setShowSearchDropdown] = useState(false);
+  const [searchFilter, setSearchFilter] = useState<'all' | 'songs' | 'artists'>('all');
+  const [dropdownActiveIdx, setDropdownActiveIdx] = useState(-1);
   const searchContainerRef = React.useRef<HTMLFormElement | null>(null);
   const [recentSearchItems, setRecentSearchItems] = useState<
     Array<{
@@ -243,6 +245,22 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     } catch {
       // ignore
     }
+  }, []);
+
+  useEffect(() => {
+    const handleGlobalShortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        const el = document.getElementById('spotify-search-input') as HTMLInputElement | null;
+        if (el) {
+          el.focus();
+          el.select();
+          setShowSearchDropdown(true);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleGlobalShortcut);
+    return () => window.removeEventListener('keydown', handleGlobalShortcut);
   }, []);
 
   useEffect(() => {
@@ -557,7 +575,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         if (artId) openArtistProfile(artId);
       } else if (lower.startsWith('/search/')) {
         const q = decodeURIComponent(path.slice('/search/'.length));
-        if (q) setSearchInput(q);
+        if (q) {
+          setSearchInput(q);
+          setActiveQuery(q);
+          runSearch(q, false);
+        }
       } else if (lower === '/music' || lower === '/') {
         if (isPopState) {
           setActivePlaylistId(null);
@@ -1439,20 +1461,45 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               onFocus={() => setShowSearchDropdown(true)}
               onChange={(e) => {
                 setSearchInput(e.target.value);
+                setDropdownActiveIdx(-1);
                 setShowSearchDropdown(true);
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Escape') setShowSearchDropdown(false);
+                if (e.key === 'Escape') {
+                  setShowSearchDropdown(false);
+                } else if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setShowSearchDropdown(true);
+                  const maxIdx = Math.min(8, (searchResults?.length || 0) + 2);
+                  setDropdownActiveIdx((prev) => (prev < maxIdx ? prev + 1 : 0));
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  const maxIdx = Math.min(8, (searchResults?.length || 0) + 2);
+                  setDropdownActiveIdx((prev) => (prev > 0 ? prev - 1 : maxIdx));
+                }
               }}
               placeholder="What do you want to play?"
-              className="w-full h-12 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] focus:bg-[#242424] border border-transparent focus:border-white/40 pl-12 pr-10 text-sm text-white placeholder:text-[#b3b3b3] focus:outline-none transition-colors"
+              className="w-full h-12 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] focus:bg-[#242424] border border-transparent focus:border-white/40 pl-12 pr-28 text-sm text-white placeholder:text-[#b3b3b3] focus:outline-none transition-colors"
             />
-            {searchInput && (
+            {!searchInput ? (
+              <div className="hidden md:flex items-center gap-1 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none select-none">
+                <kbd className="px-1.5 py-0.5 text-[10px] font-semibold text-[#b3b3b3] bg-[#2a2a2a] border border-white/15 rounded">
+                  Ctrl
+                </kbd>
+                <kbd className="px-1.5 py-0.5 text-[10px] font-semibold text-[#b3b3b3] bg-[#2a2a2a] border border-white/15 rounded">
+                  Shift
+                </kbd>
+                <kbd className="px-1.5 py-0.5 text-[10px] font-semibold text-[#b3b3b3] bg-[#2a2a2a] border border-white/15 rounded">
+                  L
+                </kbd>
+              </div>
+            ) : (
               <button
                 type="button"
                 aria-label="Clear search"
                 onClick={() => {
                   clearSearch();
+                  setDropdownActiveIdx(-1);
                   setShowSearchDropdown(true);
                 }}
                 className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#b3b3b3] hover:text-white cursor-pointer"
@@ -1549,20 +1596,62 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     )}
                   </div>
                 ) : (
-                  <div className="p-2 max-h-[440px] overflow-y-auto space-y-0.5">
-                    {/* Quick query suggestion row */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const q = searchInput.trim();
-                        setShowSearchDropdown(false);
-                        if (q) runSearch(q, true);
-                      }}
-                      className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-[#333333] text-left cursor-pointer transition-colors"
-                    >
-                      <Search className="w-4 h-4 text-[#b3b3b3] shrink-0" />
-                      <span className="text-sm font-medium text-white truncate">{searchInput.trim()}</span>
-                    </button>
+                  <div className="p-2 max-h-[460px] overflow-y-auto space-y-0.5">
+                    {/* Spotify Keyboard Hint Bar */}
+                    <div className="hidden sm:flex items-center justify-between px-3 py-1.5 text-[11px] text-[#b3b3b3] border-b border-white/10 mb-1">
+                      <span className="flex items-center gap-1.5">
+                        <kbd className="px-1.5 py-0.5 rounded bg-[#333333] text-white font-mono text-[10px]">↑</kbd>
+                        <kbd className="px-1.5 py-0.5 rounded bg-[#333333] text-white font-mono text-[10px]">↓</kbd>
+                        <span>Navigate</span>
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <kbd className="px-1.5 py-0.5 rounded bg-[#333333] text-white font-mono text-[10px]">Enter</kbd>
+                        <span>Search</span>
+                      </span>
+                    </div>
+
+                    {/* Bold-Prefixed Autocomplete Query Suggestions */}
+                    {(() => {
+                      const qTrim = searchInput.trim();
+                      const qLow = qTrim.toLowerCase();
+                      const suggestions: string[] = [qTrim];
+                      for (const tr of searchResults || []) {
+                        const cleanTitle = tr.title.replace(/\s*\([^)]*\)/g, '').trim();
+                        if (cleanTitle && !suggestions.some((s) => s.toLowerCase() === cleanTitle.toLowerCase())) {
+                          suggestions.push(cleanTitle);
+                        }
+                        if (suggestions.length >= 4) break;
+                      }
+                      return suggestions.map((sugg, sIdx) => {
+                        const matchIdx = sugg.toLowerCase().indexOf(qLow);
+                        return (
+                          <button
+                            key={`sugg-${sIdx}-${sugg}`}
+                            type="button"
+                            onClick={() => {
+                              setSearchInput(sugg);
+                              setShowSearchDropdown(false);
+                              runSearch(sugg, true);
+                            }}
+                            className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-left cursor-pointer transition-colors ${
+                              dropdownActiveIdx === sIdx ? 'bg-[#333333]' : 'hover:bg-[#333333]'
+                            }`}
+                          >
+                            <Search className="w-4 h-4 text-[#b3b3b3] shrink-0" />
+                            <span className="text-sm text-[#d4d4d4] truncate">
+                              {matchIdx === 0 ? (
+                                <>
+                                  <strong className="font-bold text-white">{sugg.slice(0, qTrim.length)}</strong>
+                                  {sugg.slice(qTrim.length)}
+                                </>
+                              ) : (
+                                sugg
+                              )}
+                            </span>
+                          </button>
+                        );
+                      });
+                    })()}
 
                     {/* Matching Artists */}
                     {searchArtists.slice(0, 2).map((art) => (
@@ -2015,86 +2104,265 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           )}
         </div>
 
-        {/* Search Results Section (when active on Home) */}
+        {/* Spotify-Style Search Results View (when active on Home) */}
         {activeQuery && bottomNav === 'home' && (
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-white">
-                Search Results for &ldquo;{activeQuery}&rdquo;
-              </h2>
+          <section className="space-y-6 pb-8">
+            {/* Filter Pills + Clear */}
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2">
+                {(['all', 'songs', 'artists'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setSearchFilter(tab)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold capitalize cursor-pointer transition-colors ${
+                      searchFilter === tab
+                        ? 'bg-white text-black font-bold'
+                        : 'bg-[#2a2a2a] text-white hover:bg-[#333333]'
+                    }`}
+                  >
+                    {tab === 'all' ? 'All' : tab === 'songs' ? 'Songs' : 'Artists'}
+                  </button>
+                ))}
+              </div>
               <button
                 type="button"
                 onClick={clearSearch}
-                className="text-xs font-mono text-red-400 hover:text-red-300 cursor-pointer"
+                className="text-xs font-semibold text-[#b3b3b3] hover:text-white cursor-pointer"
               >
-                Clear Search
+                Clear search
               </button>
             </div>
 
             {isSearching ? (
               renderSkeletonGrid(8)
-            ) : searchResults && searchResults.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                {searchResults.map((t, idx) => {
-                  const isActive = currentTrackId === t.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => onPlayQueue(searchResults, idx, `Search: ${activeQuery}`)}
-                      className={`p-3 rounded-2xl border flex items-center gap-3 text-left transition-all group cursor-pointer ${
-                        isActive
-                          ? 'bg-red-950/75 border-red-500 text-white'
-                          : 'bg-white/5 border-white/10 hover:bg-white/10 text-slate-200'
-                      }`}
-                    >
-                      <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-slate-800">
-                        <img src={t.coverUrl} alt={t.title} className="w-full h-full object-cover" />
-                        <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                          <Play className="w-4 h-4 text-white fill-current" />
-                        </div>
+            ) : (searchResults && searchResults.length > 0) || searchArtists.length > 0 ? (
+              <div className="space-y-7">
+                {/* Top Result + Songs Split (Spotify 'All' View) */}
+                {searchFilter === 'all' && searchResults && searchResults.length > 0 && (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                    {/* Top Result Hero Card */}
+                    <div className="lg:col-span-5 space-y-3">
+                      <h2 className="text-xl font-bold text-white tracking-tight">Top result</h2>
+                      {(() => {
+                        const top = searchResults[0];
+                        const isTopActive = currentTrackId === top.id;
+                        const isTopLiked = likedSongs.some((x) => isSameTrack(x, top));
+                        return (
+                          <div
+                            onClick={() => onPlayQueue(searchResults, 0, `Search: ${activeQuery}`)}
+                            className="relative p-5 rounded-xl bg-[#181818] hover:bg-[#282828] transition-colors cursor-pointer group space-y-4"
+                          >
+                            <img
+                              src={top.coverUrl || '/pwa-512x512.png'}
+                              alt={top.title}
+                              className="w-24 h-24 rounded-lg object-cover shadow-[0_8px_24px_rgba(0,0,0,0.5)]"
+                            />
+                            <div className="min-w-0 pr-14">
+                              <h3 className={`text-2xl sm:text-3xl font-black truncate ${isTopActive ? 'text-[#1ed760]' : 'text-white'}`}>
+                                {top.title}
+                              </h3>
+                              <p className="text-xs sm:text-sm text-[#b3b3b3] mt-1 truncate">
+                                <span className="text-white/90 font-medium">Song</span> • {top.artist}
+                              </p>
+                            </div>
+                            <div className="absolute bottom-5 right-5 flex items-center gap-2">
+                              <button
+                                type="button"
+                                aria-label={isTopLiked ? 'Saved in Liked Songs' : 'Save to Liked Songs'}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleLikeFromRow(top);
+                                }}
+                                className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-all ${
+                                  isTopLiked
+                                    ? 'bg-[#1ed760] text-black'
+                                    : 'border border-[#b3b3b3] text-[#b3b3b3] hover:border-white hover:text-white opacity-0 group-hover:opacity-100'
+                                }`}
+                              >
+                                {isTopLiked ? <Check className="w-4 h-4 stroke-[3]" /> : <Plus className="w-4 h-4" />}
+                              </button>
+                              <span className="w-12 h-12 rounded-full bg-[#1ed760] hover:scale-105 text-black flex items-center justify-center shadow-xl transition-transform">
+                                <Play className="w-5 h-5 fill-current ml-0.5" />
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+
+                    {/* Top 4 Songs List */}
+                    <div className="lg:col-span-7 space-y-3">
+                      <h2 className="text-xl font-bold text-white tracking-tight">Songs</h2>
+                      <div className="space-y-1">
+                        {searchResults.slice(0, 4).map((t, idx) => {
+                          const isActive = currentTrackId === t.id;
+                          const isLiked = likedSongs.some((x) => isSameTrack(x, t));
+                          return (
+                            <div
+                              key={`top-song-${t.id}-${idx}`}
+                              onClick={() => onPlayQueue(searchResults, idx, `Search: ${activeQuery}`)}
+                              className="flex items-center gap-3 px-2.5 py-2 rounded-lg hover:bg-white/10 cursor-pointer group transition-colors"
+                            >
+                              <div className="relative w-10 h-10 rounded overflow-hidden shrink-0 bg-[#282828]">
+                                <img src={t.coverUrl || '/pwa-512x512.png'} alt={t.title} className="w-full h-full object-cover" />
+                                <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                                  <Play className="w-4 h-4 text-white fill-current" />
+                                </div>
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className={`text-sm font-semibold truncate ${isActive ? 'text-[#1ed760]' : 'text-white'}`}>
+                                  {t.title}
+                                </p>
+                                <p className="text-xs text-[#b3b3b3] truncate">{t.artist}</p>
+                              </div>
+                              <button
+                                type="button"
+                                aria-label={isLiked ? 'Saved in Liked Songs' : 'Save to Liked Songs'}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleLikeFromRow(t);
+                                }}
+                                className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-opacity ${
+                                  isLiked
+                                    ? 'bg-[#1ed760] text-black opacity-100'
+                                    : 'border border-[#b3b3b3] text-[#b3b3b3] hover:border-white hover:text-white opacity-0 group-hover:opacity-100'
+                                }`}
+                              >
+                                {isLiked ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : <Plus className="w-3.5 h-3.5" />}
+                              </button>
+                              <span className="text-xs text-[#b3b3b3] tabular-nums w-10 text-right shrink-0">
+                                {t.duration || '3:30'}
+                              </span>
+                              <button
+                                type="button"
+                                title="Add to My Playlist"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSaveTrackToFirstPlaylist(t);
+                                }}
+                                className="p-1.5 rounded-full text-[#b3b3b3] hover:text-white opacity-0 group-hover:opacity-100 cursor-pointer shrink-0"
+                              >
+                                <ListPlus className="w-4 h-4" />
+                              </button>
+                            </div>
+                          );
+                        })}
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <h3 className="font-semibold text-xs sm:text-sm line-clamp-2 whitespace-normal">{t.title}</h3>
-                        <p className="text-[11px] text-slate-400 truncate">{t.artist}</p>
-                      </div>
-                      {isActive && (
-                        <Disc
-                          className={`w-4 h-4 text-red-400 shrink-0 ${
-                            isPlaying ? 'animate-spin' : ''
-                          }`}
-                        />
-                      )}
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        title="Add to My Playlist"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleSaveTrackToFirstPlaylist(t);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.stopPropagation();
-                            handleSaveTrackToFirstPlaylist(t);
-                          }
-                        }}
-                        className="p-1.5 rounded-full text-slate-400 hover:text-cyan-300 hover:bg-white/10 shrink-0"
-                      >
-                        <ListPlus className="w-3.5 h-3.5" />
-                      </span>
-                    </button>
-                  );
-                })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Artists Section */}
+                {(searchFilter === 'all' || searchFilter === 'artists') && searchArtists.length > 0 && (
+                  <div className="space-y-3">
+                    <h2 className="text-xl font-bold text-white tracking-tight">Artists</h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                      {searchArtists.map((art) => (
+                        <button
+                          key={`sr-art-${art.id}`}
+                          type="button"
+                          onClick={() => openArtistProfile(art.id)}
+                          className="p-3 rounded-lg bg-[#181818] hover:bg-[#282828] text-left transition-colors group cursor-pointer"
+                        >
+                          <div className="relative w-full aspect-square rounded-full overflow-hidden mb-3 bg-[#282828] shadow-lg">
+                            <img
+                              src={art.coverUrl || '/pwa-512x512.png'}
+                              alt={art.name}
+                              className="w-full h-full object-cover"
+                            />
+                            <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
+                              <Play className="w-4 h-4 fill-current ml-0.5" />
+                            </span>
+                          </div>
+                          <p className="text-sm font-semibold text-white truncate">{art.name}</p>
+                          <p className="text-xs text-[#b3b3b3] truncate mt-0.5">Artist</p>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Full Songs List */}
+                {(searchFilter === 'all' || searchFilter === 'songs') && searchResults && searchResults.length > 0 && (
+                  <div className="space-y-3">
+                    <h2 className="text-xl font-bold text-white tracking-tight">
+                      {searchFilter === 'songs' ? 'Songs' : 'More songs'}
+                    </h2>
+                    <div className="space-y-1">
+                      {(searchFilter === 'songs' ? searchResults : searchResults.slice(4)).map((t, rawIdx) => {
+                        const idx = searchFilter === 'songs' ? rawIdx : rawIdx + 4;
+                        const isActive = currentTrackId === t.id;
+                        const isLiked = likedSongs.some((x) => isSameTrack(x, t));
+                        return (
+                          <div
+                            key={`sr-song-${t.id}-${idx}`}
+                            onClick={() => onPlayQueue(searchResults, idx, `Search: ${activeQuery}`)}
+                            className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-white/10 cursor-pointer group transition-colors"
+                          >
+                            <span className="w-5 text-xs text-[#b3b3b3] tabular-nums text-center hidden sm:inline">
+                              {idx + 1}
+                            </span>
+                            <div className="relative w-10 h-10 rounded overflow-hidden shrink-0 bg-[#282828]">
+                              <img src={t.coverUrl || '/pwa-512x512.png'} alt={t.title} className="w-full h-full object-cover" />
+                              <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                                <Play className="w-4 h-4 text-white fill-current" />
+                              </div>
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className={`text-sm font-semibold truncate ${isActive ? 'text-[#1ed760]' : 'text-white'}`}>
+                                {t.title}
+                              </p>
+                              <p className="text-xs text-[#b3b3b3] truncate">
+                                {t.artist} {t.album ? `• ${t.album}` : ''}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              aria-label={isLiked ? 'Saved in Liked Songs' : 'Save to Liked Songs'}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleLikeFromRow(t);
+                              }}
+                              className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-opacity ${
+                                isLiked
+                                  ? 'bg-[#1ed760] text-black opacity-100'
+                                  : 'border border-[#b3b3b3] text-[#b3b3b3] hover:border-white hover:text-white opacity-0 group-hover:opacity-100'
+                              }`}
+                            >
+                              {isLiked ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : <Plus className="w-3.5 h-3.5" />}
+                            </button>
+                            <span className="text-xs text-[#b3b3b3] tabular-nums w-10 text-right shrink-0">
+                              {t.duration || '3:30'}
+                            </span>
+                            <button
+                              type="button"
+                              title="Add to My Playlist"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleSaveTrackToFirstPlaylist(t);
+                              }}
+                              className="p-1.5 rounded-full text-[#b3b3b3] hover:text-white opacity-0 group-hover:opacity-100 cursor-pointer shrink-0"
+                            >
+                              <ListPlus className="w-4 h-4" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
-              <p className="text-sm text-slate-400 py-6 text-center font-mono">
-                No songs found matching &ldquo;{activeQuery}&rdquo;.
+              <p className="text-sm text-[#b3b3b3] py-12 text-center">
+                No results found for &ldquo;{activeQuery}&rdquo;.
               </p>
             )}
           </section>
         )}
 
+        {!activeQuery && (
+          <>
         {/* 1. Spotify-Style 2-Column Quick-Pick Grid */}
         <section className="space-y-2.5">
           <div className="grid grid-cols-2 gap-2">
@@ -2403,6 +2671,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             </div>
           )}
         </section>
+          </>
+        )}
       </div>
     </div>
 
