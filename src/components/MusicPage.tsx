@@ -201,12 +201,23 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         // Ignore
       }
     };
-    const syncPlaylists = () => {
+    const syncPlaylists = (e: Event) => {
       try {
         const raw = localStorage.getItem('travel_moods_custom_playlists');
         if (raw) setCustomPlaylists(JSON.parse(raw));
       } catch {
         // Ignore
+      }
+      const openPlaylistId = (e as CustomEvent<{ openPlaylistId?: string }>)?.detail?.openPlaylistId;
+      if (openPlaylistId) {
+        setSelectedArtist(null);
+        setSelectedCollection(null);
+        setSharedPlaylistView(null);
+        setShowLikedView(false);
+        setShowProfileView(false);
+        setShowAdminUsersView(false);
+        setExpandedShelf(null);
+        setActivePlaylistId(openPlaylistId);
       }
     };
     window.addEventListener('travel-moods-likes-updated', syncLikes);

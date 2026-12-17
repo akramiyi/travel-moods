@@ -157,7 +157,9 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
       setPlaylists(nextPlaylists);
       try {
         localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(nextPlaylists));
-        window.dispatchEvent(new CustomEvent('travel-moods-playlists-updated'));
+        window.dispatchEvent(
+          new CustomEvent('travel-moods-playlists-updated', { detail: { openPlaylistId: created.id } })
+        );
       } catch {
         // Ignore
       }
@@ -185,7 +187,9 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
       setPlaylists(nextPlaylists);
       try {
         localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(nextPlaylists));
-        window.dispatchEvent(new CustomEvent('travel-moods-playlists-updated'));
+        window.dispatchEvent(
+          new CustomEvent('travel-moods-playlists-updated', { detail: { openPlaylistId: created.id } })
+        );
       } catch {
         // Ignore
       }
