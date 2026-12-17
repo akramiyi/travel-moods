@@ -224,11 +224,13 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
     }
     onLikedChange(nextLiked);
     window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
-    onShowToast?.(
-      !currentlyLiked ? 'Added to Liked Songs.' : 'Removed from Liked Songs.',
-      track,
-      !currentlyLiked
-    );
+    if (typeof window !== 'undefined' && window.innerWidth >= 768) {
+      onShowToast?.(
+        !currentlyLiked ? 'Added to Liked Songs.' : 'Removed from Liked Songs.',
+        track,
+        !currentlyLiked
+      );
+    }
   };
 
   const handleInstantTogglePlaylist = async (pl: CustomPlaylist) => {

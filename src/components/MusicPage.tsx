@@ -646,13 +646,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       const next = exists ? prev.filter((t) => !isSameTrack(t, track)) : [track, ...prev];
       if (exists) removeLikedSongFromDb(user!.id, track.id);
       else upsertLikedSongInDb(user!.id, track);
+      const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
       try {
         localStorage.setItem('travel_moods_liked_songs', JSON.stringify(next));
         queueMicrotask(() => {
           window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
-          window.dispatchEvent(
-            new CustomEvent('travel-moods-like-toast', { detail: { track, added: !exists } })
-          );
+          if (isMobileViewport && !exists) {
+            window.dispatchEvent(new CustomEvent('travel-moods-open-save-picker', { detail: { track } }));
+          } else if (!isMobileViewport) {
+            window.dispatchEvent(
+              new CustomEvent('travel-moods-like-toast', { detail: { track, added: !exists } })
+            );
+          }
         });
       } catch {
         // Ignore

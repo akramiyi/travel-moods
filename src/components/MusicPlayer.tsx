@@ -344,6 +344,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         return;
       }
 
+      // On mobile (< 768px), always open the "Saved in" bottom sheet on Like too (after adding to Liked Songs)
+      const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+
       setLikedSongs((prev) => {
         const exists = prev.some((t) => isMatch(t, track));
         const next = exists ? prev.filter((t) => !isMatch(t, track)) : [track, ...prev];
@@ -353,7 +356,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           localStorage.setItem('travel_moods_liked_songs', JSON.stringify(next));
           queueMicrotask(() => {
             window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
-            if (!forceToggle) {
+            if (!forceToggle && isMobileViewport && !exists) {
+              setSavePickerTrack(track);
+            } else if (!forceToggle && !isMobileViewport) {
               window.dispatchEvent(
                 new CustomEvent('travel-moods-like-toast', { detail: { track, added: !exists } })
               );
@@ -2895,13 +2900,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           </div>
         </div>
       )}
-      {/* Spotify-Style Floating Liked Songs Toast with Change / Undo */}
+      {/* Spotify-Style Floating Liked Songs Toast (Desktop Only — Mobile uses "Saved in" bottom sheet) */}
       {likeToast && (
         <div
           key={likeToast.nonce}
           role="status"
           aria-live="polite"
-          className="fixed bottom-[128px] lg:bottom-[86px] left-1/2 -translate-x-1/2 z-[110] flex items-center gap-3 px-3.5 py-2.5 rounded-lg bg-white text-black shadow-[0_12px_36px_rgba(0,0,0,0.55)] max-w-[92vw] animate-fade-in"
+          className="hidden md:flex fixed bottom-[86px] left-1/2 -translate-x-1/2 z-[110] items-center gap-3 px-3.5 py-2.5 rounded-lg bg-white text-black shadow-[0_12px_36px_rgba(0,0,0,0.55)] max-w-[92vw] animate-fade-in"
         >
           <span
             className={`w-6 h-6 rounded flex items-center justify-center shrink-0 ${
