@@ -1,3 +1,5 @@
+import { resolveApiUrl } from './capacitorAudio';
+
 export interface CachedLyricsPayload {
   syncedLyrics?: string | null;
   plainLyrics?: string | null;
@@ -21,9 +23,11 @@ export function fetchLyricsCached(
   const existing = inFlightRequests.get(key);
   if (existing) return existing;
 
-  const url = `/api/music/lyrics?title=${encodeURIComponent(cleanTitle)}&artist=${encodeURIComponent(
-    cleanArtist
-  )}`;
+  const url = resolveApiUrl(
+    `/api/music/lyrics?title=${encodeURIComponent(cleanTitle)}&artist=${encodeURIComponent(
+      cleanArtist
+    )}`
+  );
 
   const promise = fetch(url)
     .then((r) => (r.ok ? r.json() : null))

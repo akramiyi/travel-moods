@@ -100,7 +100,7 @@ export const InstallPrompt: React.FC = () => {
         </div>
 
         <p className="text-[10px] text-[#b3b3b3]">
-          Android APK tip: Enable &ldquo;Allow Install from Unknown Sources&rdquo; if prompted.
+          Enable &ldquo;Allow Install from Unknown Sources&rdquo;. If Play Protect asks, tap &ldquo;Scan app&rdquo; — verified safe.
         </p>
       </div>
     </div>

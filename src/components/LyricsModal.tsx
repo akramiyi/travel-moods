@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Music2, Loader2, Radio } from 'lucide-react';
+import { fetchLyricsCached } from '../utils/lyricsCache';
 
 interface SyncedLine {
   time: number;
@@ -59,20 +60,16 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
       setPlainLyrics(null);
 
       try {
-        const res = await fetch(
-          `/api/music/lyrics?title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`
-        );
-        if (!res.ok) throw new Error('Lyrics request failed');
-        const data = await res.json();
+        const data = await fetchLyricsCached(title, artist);
         if (!isMounted) return;
 
-        if (data.syncedLyrics) {
+        if (data?.syncedLyrics) {
           setSyncedLines(parseLrc(data.syncedLyrics));
         }
-        if (data.plainLyrics) {
+        if (data?.plainLyrics) {
           setPlainLyrics(data.plainLyrics);
         }
-        if (!data.syncedLyrics && !data.plainLyrics) {
+        if (!data?.syncedLyrics && !data?.plainLyrics) {
           setErrorMsg('No synced or plain lyrics found for this track.');
         }
       } catch {
