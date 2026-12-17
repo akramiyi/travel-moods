@@ -116,6 +116,11 @@ export default function App() {
 
     const handlePopState = () => {
       setActiveTab(getTabFromPath());
+      const p = window.location.pathname.toLowerCase();
+      const isRoot = p === '/' || p === '/music' || p === '/moods';
+      if (!isRoot) {
+        return;
+      }
       const now = Date.now();
       if (now - lastBackPressAtRef.current < 2000) {
         setShowExitToast(false);

@@ -358,6 +358,129 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   } | null>(null);
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const skipNextUrlPushRef = React.useRef(false);
+
+  // Sync browser URL bar with current Spotify-style view (/playlist/:id, /collection/tracks, /album/:id, /artist/:id, /recents, /search/:q, /music)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (window.location.search.includes('song=') || window.location.search.includes('playlist=')) {
+      return;
+    }
+    if (window.location.pathname.toLowerCase().startsWith('/moods')) {
+      return;
+    }
+
+    let targetPath = '/music';
+    if (activePlaylistId) {
+      targetPath = `/playlist/${encodeURIComponent(activePlaylistId)}`;
+    } else if (showLikedView) {
+      targetPath = '/collection/tracks';
+    } else if (selectedCollection) {
+      targetPath = `/album/${encodeURIComponent(selectedCollection.id)}`;
+    } else if (selectedArtist) {
+      targetPath = `/artist/${encodeURIComponent(selectedArtist.id)}`;
+    } else if (expandedShelf === 'recent') {
+      targetPath = '/recents';
+    } else if (showProfileView) {
+      targetPath = '/profile';
+    } else if (showAdminUsersView) {
+      targetPath = '/admin/users';
+    } else if (activeQuery) {
+      targetPath = `/search/${encodeURIComponent(activeQuery)}`;
+    } else if (bottomNav === 'search') {
+      targetPath = '/search';
+    } else if (bottomNav === 'library') {
+      targetPath = '/collection';
+    }
+
+    if (skipNextUrlPushRef.current) {
+      skipNextUrlPushRef.current = false;
+      return;
+    }
+
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({ tmMusicRoute: true }, '', targetPath);
+    }
+  }, [
+    activePlaylistId,
+    showLikedView,
+    selectedCollection?.id,
+    selectedArtist?.id,
+    expandedShelf,
+    showProfileView,
+    showAdminUsersView,
+    activeQuery,
+    bottomNav,
+  ]);
+
+  // Handle initial deep route & browser Back/Forward navigation
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const applyRouteFromLocation = (isPopState: boolean) => {
+      const path = window.location.pathname;
+      const lower = path.toLowerCase();
+      if (lower.startsWith('/moods')) return;
+      if (isPopState) {
+        skipNextUrlPushRef.current = true;
+      }
+
+      if (lower.startsWith('/playlist/')) {
+        const rawId = decodeURIComponent(path.slice('/playlist/'.length)).split('/')[0];
+        if (rawId) {
+          setShowLikedView(false);
+          setSelectedArtist(null);
+          setSelectedCollection(null);
+          setExpandedShelf(null);
+          setShowProfileView(false);
+          setActivePlaylistId(rawId);
+        }
+      } else if (lower === '/collection/tracks') {
+        setActivePlaylistId(null);
+        setSelectedArtist(null);
+        setSelectedCollection(null);
+        setExpandedShelf(null);
+        setShowLikedView(true);
+      } else if (lower === '/recents') {
+        setActivePlaylistId(null);
+        setShowLikedView(false);
+        setSelectedArtist(null);
+        setSelectedCollection(null);
+        setExpandedShelf('recent');
+      } else if (lower === '/profile') {
+        setActivePlaylistId(null);
+        setShowLikedView(false);
+        setSelectedArtist(null);
+        setSelectedCollection(null);
+        setExpandedShelf(null);
+        setShowProfileView(true);
+      } else if (lower.startsWith('/album/')) {
+        const albId = decodeURIComponent(path.slice('/album/'.length)).split('/')[0];
+        if (albId) openAlbumDetails(albId);
+      } else if (lower.startsWith('/artist/')) {
+        const artId = decodeURIComponent(path.slice('/artist/'.length)).split('/')[0];
+        if (artId) openArtistProfile(artId);
+      } else if (lower.startsWith('/search/')) {
+        const q = decodeURIComponent(path.slice('/search/'.length));
+        if (q) setSearchInput(q);
+      } else if (lower === '/music' || lower === '/') {
+        if (isPopState) {
+          setActivePlaylistId(null);
+          setShowLikedView(false);
+          setSelectedArtist(null);
+          setSelectedCollection(null);
+          setExpandedShelf(null);
+          setShowProfileView(false);
+          setShowAdminUsersView(false);
+          setBottomNav('home');
+        }
+      }
+    };
+
+    applyRouteFromLocation(false);
+    const onPop = () => applyRouteFromLocation(true);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   useEffect(() => {
     if (!user) {
