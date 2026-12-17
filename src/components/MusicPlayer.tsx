@@ -355,6 +355,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const resolveTokenRef = useRef<number>(0);
   const retryCountRef = useRef<number>(0);
   const streamExpiredRetriedRef = useRef<boolean>(false);
+  const streamSameUrlRetriedRef = useRef<boolean>(false);
   const handleKeyDownRef = useRef<any>(null);
   const handleNextRef = useRef<() => void>(() => {});
   const handlePrevRef = useRef<() => void>(() => {});
@@ -366,6 +367,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const plannedNextIdxRef = useRef<number | null>(null);
   const preResolvedForTrackRef = useRef<string | null>(null);
   const preResolveInFlightRef = useRef<boolean>(false);
+  const lastAudioUrlRef = useRef<string>('');
+  const lastWatchdogPosRef = useRef<{ time: number; wallAt: number }>({ time: 0, wallAt: 0 });
+  const lastStallRecoveryAtRef = useRef<number>(0);
   const playHistoryRef = useRef<number[]>([]);
   const currentTimeRef = useRef<number>(restoredState?.savedTime ?? 0);
   const durationRef = useRef<number>(restoredState?.savedDuration ?? 0);
@@ -573,13 +577,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           : 'none'
         : 'paused';
     updateMediaSessionPlaybackState(effectivePlaybackState);
-    // Only run silent keep-alive for YouTube iframe tracks; native <audio> owns its OS session during playback
-    // (syncSilentKeepAlive(true) is activated manually during track transitions to prevent OS suspension)
-    if (isNativeAudioTrack && isPlaying && !isBuffering) {
-      syncSilentKeepAlive(false);
-    } else if (!isNativeAudioTrack) {
-      syncSilentKeepAlive(isPlaying);
-    }
+    // Only keep silent audio active for YouTube iframe tracks; when native <audio> owns playback, keep silentAudioRef paused so OS audio focus never conflicts
+    syncSilentKeepAlive(isPlaying && !isNativeAudioTrack);
 
     if (user && currentTrack && currentTrack.id !== 'placeholder') {
       let recentList: Track[] = [];
@@ -619,16 +618,63 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   }, []);
 
+  const recoverStalledStream = useCallback((forceReload = false) => {
+    const na = nativeAudioRef.current;
+    if (!na || !isPlayingRef.current || userPausedRef.current) return;
+    const now = Date.now();
+    if (now - lastStallRecoveryAtRef.current < 3000) return;
+    lastStallRecoveryAtRef.current = now;
+
+    ensurePlaybackAudioSession();
+    syncSilentKeepAlive(false);
+    updateMediaSessionPlaybackState('playing');
+
+    const url = lastAudioUrlRef.current || na.src;
+    const lastKnownTime = currentTimeRef.current || na.currentTime || 0;
+
+    if (!forceReload && na.readyState >= 2 && url && na.src === url) {
+      equalizerRef.current.attach(na);
+      na.play().catch(() => {});
+      return;
+    }
+
+    if (url) {
+      trackSwitchTimeRef.current = now;
+      na.volume = isMutedRef.current ? 0 : volumeRef.current;
+      na.src = url;
+      na.playbackRate = playbackSpeed;
+      if (lastKnownTime > 0.5) {
+        const restorePos = () => {
+          if (Number.isFinite(na.duration) && na.duration > 0) {
+            na.currentTime = Math.min(lastKnownTime, Math.max(0, na.duration - 1));
+          }
+        };
+        na.addEventListener('loadedmetadata', restorePos, { once: true });
+      }
+      equalizerRef.current.attach(na);
+      na.play().catch(() => {});
+    }
+  }, [playbackSpeed, syncSilentKeepAlive]);
+
   const startNativeAudio = useCallback((audioUrl: string, autoplay: boolean, resumeAt = 0) => {
     const na = nativeAudioRef.current;
     if (!na) return;
 
     ensurePlaybackAudioSession();
+    syncSilentKeepAlive(false);
+    lastAudioUrlRef.current = audioUrl;
+    lastWatchdogPosRef.current = { time: resumeAt || 0, wallAt: Date.now() };
 
     na.volume = isMutedRef.current ? 0 : volumeRef.current;
     na.src = audioUrl;
     na.playbackRate = playbackSpeed;
-    na.load();
+
+    // Strict rule: never call pause() or load() while hidden/locked or auto-transitioning
+    const isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    if (!autoplay && userPausedRef.current && !isHidden) {
+      na.pause();
+      na.load();
+    }
 
     if (resumeAt > 0) {
       const applyResume = () => {
@@ -661,11 +707,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         }
       });
     } else {
-      na.pause();
       setIsPlaying(false);
       setIsBuffering(false);
     }
-  }, [playbackSpeed]);
+  }, [playbackSpeed, syncSilentKeepAlive]);
 
   const playTrackItem = useCallback(
     async (
@@ -677,6 +722,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       const token = ++resolveTokenRef.current;
       setBgStatusBanner(null);
       streamExpiredRetriedRef.current = false;
+      streamSameUrlRetriedRef.current = false;
       const resumeAt =
         pendingResumeRef.current && pendingResumeRef.current.trackId === targetTrack?.id
           ? pendingResumeRef.current.time
@@ -717,9 +763,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           startNativeAudio(resolvedTrack.audioUrl!, autoplay, resumeAt);
           return;
         }
-        if (!autoplay && nativeAudioRef.current) nativeAudioRef.current.pause();
+        if (!autoplay && userPausedRef.current && document.visibilityState !== 'hidden' && nativeAudioRef.current) {
+          nativeAudioRef.current.pause();
+        }
         if (autoplay) {
-          syncSilentKeepAlive(true);
+          syncSilentKeepAlive(false);
           updateMediaSessionPlaybackState('playing');
           ensurePlaybackAudioSession();
         }
@@ -883,7 +931,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       }
 
       if (autoplay) {
-        syncSilentKeepAlive(true);
+        syncSilentKeepAlive(false);
       }
 
       setCurrentTrackIndex(nextIdx);
@@ -995,8 +1043,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   }, []);
 
   const handleTrackCompleted = useCallback(() => {
-    // Keep silent audio alive during transition gap so OS never suspends MediaSession
-    syncSilentKeepAlive(true);
+    syncSilentKeepAlive(false);
     if (repeatModeRef.current === 'one') {
       if (isNativeAudioTrack && nativeAudioRef.current) {
         userPausedRef.current = false;
@@ -1099,6 +1146,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             const na = nativeAudioRef.current;
             const current = na.currentTime || 0;
             const total = na.duration || 0;
+            const now = Date.now();
+            if (Math.abs(current - lastWatchdogPosRef.current.time) > 0.05) {
+              lastWatchdogPosRef.current = { time: current, wallAt: now };
+            } else if (
+              isPlayingRef.current &&
+              !userPausedRef.current &&
+              now - trackSwitchTimeRef.current >= 2500 &&
+              now - lastWatchdogPosRef.current.wallAt >= 1500 &&
+              (na.paused || na.readyState < 3)
+            ) {
+              // Watchdog: stalled or OS-paused > 1.5s without user pause -> recover stream & resume
+              recoverStalledStream(na.readyState < 2 || na.networkState === 3);
+            }
             currentTimeRef.current = current;
             if (Number.isFinite(total) && total > 0) {
               durationRef.current = total;
@@ -1113,7 +1173,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 preResolveUpcomingTrack();
               }
             }
-            const now = Date.now();
             if (now - lastSavedPosAtRef.current >= 2500) {
               lastSavedPosAtRef.current = now;
               savePlaybackPosition(current, total);
@@ -1142,7 +1201,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     return () => {
       if (progressIntervalRef.current) window.clearInterval(progressIntervalRef.current);
     };
-  }, [isPlaying, isNativeAudioTrack, savePlaybackPosition, showNowPlaying, showLyrics, preResolveUpcomingTrack]);
+  }, [isPlaying, isNativeAudioTrack, savePlaybackPosition, showNowPlaying, showLyrics, preResolveUpcomingTrack, recoverStalledStream]);
 
   // Sleep Timer Logic
   const startSleepTimer = (minutes: number) => {
@@ -1508,6 +1567,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       {/* Native HTML5 Audio Engine (same-origin /api/music/stream -> 100% lock-screen & minimize background play!) */}
       <audio
         ref={nativeAudioRef}
+        preload="auto"
         playsInline
         onLoadedMetadata={() => {
           const d = nativeAudioRef.current?.duration || 0;
@@ -1516,6 +1576,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         onPlaying={() => {
           if (nativeAudioRef.current) {
             nativeAudioRef.current.volume = isMutedRef.current ? 0 : volumeRef.current;
+            lastWatchdogPosRef.current = {
+              time: nativeAudioRef.current.currentTime || 0,
+              wallAt: Date.now(),
+            };
           }
           ensurePlaybackAudioSession();
           updateMediaSessionMetadata(activeAudioOverride || currentPlaylistRef.current[currentTrackIndexRef.current]);
@@ -1524,6 +1588,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           setIsPlaying(true);
           setIsBuffering(false);
           pausedWhileHiddenRef.current = false;
+          streamSameUrlRetriedRef.current = false;
+          streamExpiredRetriedRef.current = false;
 
           // Pre-resolve upcoming track 5s after playback starts (and again at 70% if needed)
           const activeItem = currentPlaylistRef.current[currentTrackIndexRef.current];
@@ -1533,9 +1599,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         }}
         onWaiting={() => setIsBuffering(true)}
         onStalled={() => {
-          if (isPlayingRef.current && !userPausedRef.current && nativeAudioRef.current) {
-            ensurePlaybackAudioSession();
-            nativeAudioRef.current.play().catch(() => {});
+          if (isPlayingRef.current && !userPausedRef.current) {
+            recoverStalledStream(true);
           }
         }}
         onPause={() => {
@@ -1549,12 +1614,22 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           handleTrackCompleted();
         }}
         onError={async () => {
-          // Strict rule: keep silent anchor + session active ('playing') and never pause while recovering stream or advancing to next track
-          syncSilentKeepAlive(true);
+          // Strict rule: keep only single native stream active, keep session 'playing', never pause while recovering/advancing
+          syncSilentKeepAlive(false);
           userPausedRef.current = false;
           trackSwitchTimeRef.current = Date.now();
           ensurePlaybackAudioSession();
           updateMediaSessionPlaybackState('playing');
+
+          // 1st retry: re-assign current stream URL cleanly (e.g. after 60s Vercel timeout / network switch)
+          if (lastAudioUrlRef.current && !streamSameUrlRetriedRef.current) {
+            streamSameUrlRetriedRef.current = true;
+            lastStallRecoveryAtRef.current = 0;
+            recoverStalledStream(true);
+            return;
+          }
+
+          // 2nd retry: re-resolve fresh stream URL from backend without pausing session
 
           if (!currentTrack?.stream_url && !streamExpiredRetriedRef.current && (currentTrack?.track_id || currentTrack?.title)) {
             streamExpiredRetriedRef.current = true;

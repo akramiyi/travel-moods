@@ -105,7 +105,7 @@ export function updateMediaSessionPosition(duration: number, position: number) {
   ) {
     return;
   }
-  if (!Number.isFinite(duration) || duration <= 0) return;
+  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(position) || position < 0) return;
   const safePos = Math.max(0, Math.min(position, duration));
 
   try {
