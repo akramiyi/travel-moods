@@ -13,6 +13,7 @@ import {
   CatalogArtist,
   ArtistProfileData,
   CollectionDetailsData,
+  SearchArtistItem,
 } from '../utils/musicApi';
 import {
   Search,
@@ -160,6 +161,100 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       return [];
     }
   });
+  const [searchArtists, setSearchArtists] = useState<SearchArtistItem[]>([]);
+  const [showSearchDropdown, setShowSearchDropdown] = useState(false);
+  const searchContainerRef = React.useRef<HTMLFormElement | null>(null);
+  const [recentSearchItems, setRecentSearchItems] = useState<
+    Array<{
+      id: string;
+      type: 'song' | 'artist' | 'query';
+      title: string;
+      subtitle: string;
+      coverUrl?: string;
+      track?: Track;
+      artistId?: string;
+      query?: string;
+    }>
+  >(() => {
+    try {
+      const raw = localStorage.getItem('travel_moods_recent_searches_v2');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+      const legacyRaw = localStorage.getItem('travel_moods_search_history');
+      const legacy: string[] = legacyRaw ? JSON.parse(legacyRaw) : [];
+      return Array.isArray(legacy)
+        ? legacy.slice(0, 6).map((term) => ({
+            id: `query::${term.toLowerCase()}`,
+            type: 'query' as const,
+            title: term,
+            subtitle: 'Recent search',
+            query: term,
+          }))
+        : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const saveRecentSearchItem = useCallback(
+    (entry: {
+      id: string;
+      type: 'song' | 'artist' | 'query';
+      title: string;
+      subtitle: string;
+      coverUrl?: string;
+      track?: Track;
+      artistId?: string;
+      query?: string;
+    }) => {
+      setRecentSearchItems((prev) => {
+        const next = [entry, ...prev.filter((x) => x.id !== entry.id)].slice(0, 8);
+        try {
+          localStorage.setItem('travel_moods_recent_searches_v2', JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const removeRecentSearchItem = useCallback((id: string) => {
+    setRecentSearchItems((prev) => {
+      const next = prev.filter((x) => x.id !== id);
+      try {
+        localStorage.setItem('travel_moods_recent_searches_v2', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const clearAllRecentSearches = useCallback(() => {
+    setRecentSearchItems([]);
+    setSearchHistory([]);
+    try {
+      localStorage.removeItem('travel_moods_recent_searches_v2');
+      localStorage.removeItem('travel_moods_search_history');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!showSearchDropdown) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target as Node)) {
+        setShowSearchDropdown(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [showSearchDropdown]);
   const [likedSongs, setLikedSongs] = useState<Track[]>(() => {
     try {
       const raw = localStorage.getItem('travel_moods_liked_songs');
@@ -1058,6 +1153,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setActiveQuery(q);
     if (!q) {
       setSearchResults(null);
+      setSearchArtists([]);
       return;
     }
 
@@ -1084,6 +1180,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setSharedPlaylistView(null);
     try {
       const res = await searchMusicTracks(q, 20);
+      setSearchArtists(Array.isArray(res.artists) ? res.artists : []);
       const localMatches = [...TRACK_LIST, ...xaliSeedTracks].filter((t) =>
         `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(q.toLowerCase())
       );
@@ -1098,15 +1195,37 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         }
       }
       setSearchResults(merged);
+      if (saveHistory) {
+        if (merged.length > 0 && merged[0].title.toLowerCase().includes(q.toLowerCase())) {
+          const top = merged[0];
+          saveRecentSearchItem({
+            id: `song::${top.track_id || top.id}`,
+            type: 'song',
+            title: top.title,
+            subtitle: `Song • ${top.artist}`,
+            coverUrl: top.coverUrl,
+            track: top,
+          });
+        } else {
+          saveRecentSearchItem({
+            id: `query::${q.toLowerCase()}`,
+            type: 'query',
+            title: q,
+            subtitle: 'Recent search',
+            query: q,
+          });
+        }
+      }
     } catch {
       const localMatches = [...TRACK_LIST, ...xaliSeedTracks].filter((t) =>
         `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(q.toLowerCase())
       );
       setSearchResults(localMatches);
+      setSearchArtists([]);
     } finally {
       setIsSearching(false);
     }
-  }, []);
+  }, [saveRecentSearchItem]);
 
   useEffect(() => {
     const q = searchInput.trim();
@@ -1125,6 +1244,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     e.preventDefault();
     const q = searchInput.trim();
     if (!q) return;
+    setShowSearchDropdown(false);
     if (activeQuery === q && searchResults !== null) {
       setActivePlaylistId(null);
       setShowLikedView(false);
@@ -1143,6 +1263,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         }
         return next;
       });
+      saveRecentSearchItem({
+        id: `query::${q.toLowerCase()}`,
+        type: 'query',
+        title: q,
+        subtitle: 'Recent search',
+        query: q,
+      });
       return;
     }
     runSearch(q, true);
@@ -1152,6 +1279,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setSearchInput('');
     setActiveQuery('');
     setSearchResults(null);
+    setSearchArtists([]);
   };
 
   const popularSongs = useMemo(() => {
@@ -1299,14 +1427,23 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             <Home className="w-5 h-5 text-white" />
           </button>
 
-          <form onSubmit={handleSearch} className="relative flex-1 max-w-[474px]">
+          <form ref={searchContainerRef} onSubmit={handleSearch} className="relative flex-1 max-w-[474px]">
             <Search className="w-5 h-5 text-[#b3b3b3] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               id="spotify-search-input"
               name="search"
               type="text"
+              autoComplete="off"
+              spellCheck={false}
               value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
+              onFocus={() => setShowSearchDropdown(true)}
+              onChange={(e) => {
+                setSearchInput(e.target.value);
+                setShowSearchDropdown(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setShowSearchDropdown(false);
+              }}
               placeholder="What do you want to play?"
               className="w-full h-12 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] focus:bg-[#242424] border border-transparent focus:border-white/40 pl-12 pr-10 text-sm text-white placeholder:text-[#b3b3b3] focus:outline-none transition-colors"
             />
@@ -1314,11 +1451,226 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               <button
                 type="button"
                 aria-label="Clear search"
-                onClick={clearSearch}
+                onClick={() => {
+                  clearSearch();
+                  setShowSearchDropdown(true);
+                }}
                 className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#b3b3b3] hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
+            )}
+
+            {/* Spotify-Style Solid Opaque Search Dropdown */}
+            {showSearchDropdown && (
+              <div
+                data-testid="spotify-search-dropdown"
+                className="absolute left-0 right-0 top-[calc(100%+8px)] bg-[#242424] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.88)] border border-white/10 z-50 overflow-hidden"
+              >
+                {!searchInput.trim() ? (
+                  <div className="p-2">
+                    <div className="flex items-center justify-between px-3 py-2">
+                      <span className="text-sm font-bold text-white">Recent searches</span>
+                      {recentSearchItems.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={clearAllRecentSearches}
+                          className="text-xs font-semibold text-[#b3b3b3] hover:text-white cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    {recentSearchItems.length > 0 ? (
+                      <div className="max-h-[380px] overflow-y-auto space-y-0.5">
+                        {recentSearchItems.map((entry) => (
+                          <div
+                            key={entry.id}
+                            onClick={() => {
+                              setShowSearchDropdown(false);
+                              if (entry.type === 'song' && entry.track) {
+                                saveRecentSearchItem(entry);
+                                onPlayQueue([entry.track], 0, 'Recent search');
+                              } else if (entry.type === 'artist' && entry.artistId) {
+                                saveRecentSearchItem(entry);
+                                openArtistProfile(entry.artistId);
+                              } else if (entry.query || entry.title) {
+                                const term = entry.query || entry.title;
+                                setSearchInput(term);
+                                runSearch(term, true);
+                              }
+                            }}
+                            className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-[#333333] cursor-pointer group transition-colors"
+                          >
+                            {entry.type === 'query' ? (
+                              <div className="w-11 h-11 rounded-full bg-[#333333] flex items-center justify-center shrink-0">
+                                <Search className="w-4 h-4 text-[#b3b3b3]" />
+                              </div>
+                            ) : (
+                              <div
+                                className={`relative w-11 h-11 overflow-hidden shrink-0 bg-[#333333] ${
+                                  entry.type === 'artist' ? 'rounded-full' : 'rounded-md'
+                                }`}
+                              >
+                                <img
+                                  src={entry.coverUrl || '/pwa-512x512.png'}
+                                  alt={entry.title}
+                                  className="w-full h-full object-cover"
+                                />
+                                {entry.type === 'song' && (
+                                  <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                                    <Play className="w-4 h-4 text-white fill-current" />
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-semibold text-white truncate">{entry.title}</p>
+                              <p className="text-xs text-[#b3b3b3] truncate">{entry.subtitle}</p>
+                            </div>
+                            <button
+                              type="button"
+                              aria-label={`Remove ${entry.title}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                removeRecentSearchItem(entry.id);
+                              }}
+                              className="p-1.5 rounded-full text-[#b3b3b3] hover:text-white hover:bg-white/10 opacity-70 group-hover:opacity-100 cursor-pointer shrink-0"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="px-3 py-6 text-xs text-[#b3b3b3] text-center">
+                        Search for songs, artists, or albums.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="p-2 max-h-[440px] overflow-y-auto space-y-0.5">
+                    {/* Quick query suggestion row */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const q = searchInput.trim();
+                        setShowSearchDropdown(false);
+                        if (q) runSearch(q, true);
+                      }}
+                      className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-[#333333] text-left cursor-pointer transition-colors"
+                    >
+                      <Search className="w-4 h-4 text-[#b3b3b3] shrink-0" />
+                      <span className="text-sm font-medium text-white truncate">{searchInput.trim()}</span>
+                    </button>
+
+                    {/* Matching Artists */}
+                    {searchArtists.slice(0, 2).map((art) => (
+                      <div
+                        key={`dd-art-${art.id}`}
+                        onClick={() => {
+                          saveRecentSearchItem({
+                            id: `artist::${art.id}`,
+                            type: 'artist',
+                            title: art.name,
+                            subtitle: 'Artist',
+                            coverUrl: art.coverUrl,
+                            artistId: art.id,
+                          });
+                          setShowSearchDropdown(false);
+                          openArtistProfile(art.id);
+                        }}
+                        className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-[#333333] cursor-pointer transition-colors"
+                      >
+                        <img
+                          src={art.coverUrl || '/pwa-512x512.png'}
+                          alt={art.name}
+                          className="w-11 h-11 rounded-full object-cover shrink-0 bg-[#333333]"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-white truncate">{art.name}</p>
+                          <p className="text-xs text-[#b3b3b3] truncate">Artist</p>
+                        </div>
+                      </div>
+                    ))}
+
+                    {/* Live Matching Songs with + / green Check */}
+                    {isSearching && (!searchResults || searchResults.length === 0) ? (
+                      <div className="space-y-1.5 px-3 py-2">
+                        {[0, 1, 2].map((i) => (
+                          <div key={i} className="flex items-center gap-3 animate-pulse">
+                            <div className="w-11 h-11 rounded-md bg-[#333333] shrink-0" />
+                            <div className="flex-1 space-y-1.5">
+                              <div className="h-3.5 w-2/3 rounded bg-[#333333]" />
+                              <div className="h-3 w-1/2 rounded bg-[#333333]" />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : searchResults && searchResults.length > 0 ? (
+                      searchResults.slice(0, 6).map((t) => {
+                        const isLiked = likedSongs.some((x) => isSameTrack(x, t));
+                        const isCurrent = currentTrackId === t.id;
+                        return (
+                          <div
+                            key={`dd-song-${t.id}`}
+                            onClick={() => {
+                              saveRecentSearchItem({
+                                id: `song::${t.track_id || t.id}`,
+                                type: 'song',
+                                title: t.title,
+                                subtitle: `Song • ${t.artist}`,
+                                coverUrl: t.coverUrl,
+                                track: t,
+                              });
+                              setShowSearchDropdown(false);
+                              const rest = (searchResults || []).filter((x) => x.id !== t.id);
+                              onPlayQueue([t, ...rest], 0, `Search: ${searchInput.trim()}`);
+                            }}
+                            className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-[#333333] cursor-pointer group transition-colors"
+                          >
+                            <div className="relative w-11 h-11 rounded-md overflow-hidden shrink-0 bg-[#333333]">
+                              <img
+                                src={t.coverUrl || '/pwa-512x512.png'}
+                                alt={t.title}
+                                className="w-full h-full object-cover"
+                              />
+                              <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                                <Play className="w-4 h-4 text-white fill-current" />
+                              </div>
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className={`text-sm font-semibold truncate ${isCurrent ? 'text-[#1ed760]' : 'text-white'}`}>
+                                {t.title}
+                              </p>
+                              <p className="text-xs text-[#b3b3b3] truncate">Song • {t.artist}</p>
+                            </div>
+                            <button
+                              type="button"
+                              aria-label={isLiked ? 'Saved in Liked Songs' : 'Save to Liked Songs'}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleLikeFromRow(t);
+                              }}
+                              className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-transform hover:scale-105 ${
+                                isLiked
+                                  ? 'bg-[#1ed760] text-black'
+                                  : 'border border-[#b3b3b3] text-[#b3b3b3] hover:border-white hover:text-white'
+                              }`}
+                            >
+                              {isLiked ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : <Plus className="w-3.5 h-3.5" />}
+                            </button>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <p className="px-3 py-4 text-xs text-[#b3b3b3] text-center">
+                        No matches for &ldquo;{searchInput.trim()}&rdquo;
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
           </form>
         </div>
@@ -2367,6 +2719,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 id="music-page-search"
                 name="musicSearch"
                 type="text"
+                autoComplete="off"
+                spellCheck={false}
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="What do you want to listen to?"
@@ -2430,22 +2784,68 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               </div>
             ) : (
               <>
-                {searchHistory.length > 0 && (
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[11px] font-mono text-slate-400">Recent:</span>
-                    {searchHistory.map((term) => (
+                {recentSearchItems.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-bold text-white">Recent searches</span>
                       <button
-                        key={term}
                         type="button"
-                        onClick={() => {
-                          setSearchInput(term);
-                          runSearch(term);
-                        }}
-                        className="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] text-white cursor-pointer"
+                        onClick={clearAllRecentSearches}
+                        className="text-xs text-[#b3b3b3] hover:text-white cursor-pointer"
                       >
-                        {term}
+                        Clear
                       </button>
-                    ))}
+                    </div>
+                    <div className="space-y-1">
+                      {recentSearchItems.slice(0, 5).map((entry) => (
+                        <div
+                          key={`mob-${entry.id}`}
+                          onClick={() => {
+                            if (entry.type === 'song' && entry.track) {
+                              saveRecentSearchItem(entry);
+                              onPlayQueue([entry.track], 0, 'Recent search');
+                            } else if (entry.type === 'artist' && entry.artistId) {
+                              saveRecentSearchItem(entry);
+                              openArtistProfile(entry.artistId);
+                            } else if (entry.query || entry.title) {
+                              const term = entry.query || entry.title;
+                              setSearchInput(term);
+                              runSearch(term, true);
+                            }
+                          }}
+                          className="flex items-center gap-3 p-2 rounded-lg bg-[#1f1f1f] hover:bg-[#2a2a2a] cursor-pointer"
+                        >
+                          {entry.type === 'query' ? (
+                            <div className="w-10 h-10 rounded-full bg-[#2a2a2a] flex items-center justify-center shrink-0">
+                              <Search className="w-4 h-4 text-[#b3b3b3]" />
+                            </div>
+                          ) : (
+                            <img
+                              src={entry.coverUrl || '/pwa-512x512.png'}
+                              alt={entry.title}
+                              className={`w-10 h-10 object-cover shrink-0 ${
+                                entry.type === 'artist' ? 'rounded-full' : 'rounded-md'
+                              }`}
+                            />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-white truncate">{entry.title}</p>
+                            <p className="text-[11px] text-[#b3b3b3] truncate">{entry.subtitle}</p>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${entry.title}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeRecentSearchItem(entry.id);
+                            }}
+                            className="p-1 text-[#b3b3b3] hover:text-white cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
 

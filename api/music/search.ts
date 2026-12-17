@@ -87,20 +87,70 @@ export default async function handler(req: any, res: any) {
 
     if (query) {
       const apiBase = (process.env.MUSIC_SEARCH_API_BASE || DEFAULT_SEARCH_API_BASE).replace(/\/+$/, '');
+      const artistApiBase = apiBase.replace(/\/songs$/i, '/artists');
       const upstreamLimit = Math.min(40, Math.max(limit * 2, 30));
       try {
-        const upstreamRes = await fetch(
-          `${apiBase}?query=${encodeURIComponent(query)}&limit=${upstreamLimit}`,
-          { headers: { Accept: 'application/json' } }
-        );
+        const [upstreamRes, artistRes] = await Promise.all([
+          fetch(`${apiBase}?query=${encodeURIComponent(query)}&limit=${upstreamLimit}`, {
+            headers: { Accept: 'application/json' },
+          }),
+          fetch(`${artistApiBase}?query=${encodeURIComponent(query)}&limit=3`, {
+            headers: { Accept: 'application/json' },
+          }).catch(() => null),
+        ]);
+
+        let artists: Array<{ id: string; name: string; coverUrl: string; role: string }> = [];
+        if (artistRes && artistRes.ok) {
+          try {
+            const artistData = await artistRes.json();
+            const rawArtists = Array.isArray(artistData?.data?.results) ? artistData.data.results : [];
+            artists = rawArtists
+              .filter((a: any) => a?.id && a?.name)
+              .slice(0, 3)
+              .map((a: any) => {
+                const imgs = Array.isArray(a?.image) ? a.image : [];
+                const img = imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || (typeof a?.image === 'string' ? a.image : '');
+                return {
+                  id: String(a.id),
+                  name: decodeHtmlEntities(String(a.name)),
+                  coverUrl: img || '',
+                  role: String(a?.role || 'Artist'),
+                };
+              });
+          } catch {
+            // ignore artist parse failures
+          }
+        }
 
         if (upstreamRes.ok) {
           const data = await upstreamRes.json();
-          const results = Array.isArray(data?.data?.results)
+          let results = Array.isArray(data?.data?.results)
             ? data.data.results
             : Array.isArray(data?.results)
             ? data.results
             : [];
+
+          // Phonetic Hindi fallback: e.g. "tum hi rab" -> "tu hi rab" when primary results have no Hindi match
+          if (/\btum\s+hi\b/i.test(query)) {
+            const hasHindiMatch = results.some((item: any) => String(item?.language || '').toLowerCase() === 'hindi');
+            if (!hasHindiMatch) {
+              try {
+                const altQuery = query.replace(/\btum\s+hi\b/gi, 'tu hi');
+                const altRes = await fetch(`${apiBase}?query=${encodeURIComponent(altQuery)}&limit=15`, {
+                  headers: { Accept: 'application/json' },
+                });
+                if (altRes.ok) {
+                  const altData = await altRes.json();
+                  const altResults = Array.isArray(altData?.data?.results) ? altData.data.results : [];
+                  if (altResults.length > 0) {
+                    results = [...altResults, ...results];
+                  }
+                }
+              } catch {
+                // ignore fallback error
+              }
+            }
+          }
 
           if (results.length > 0) {
             const mapped = results.map((item: any) => {
@@ -168,6 +218,7 @@ export default async function handler(req: any, res: any) {
 
             return res.status(200).json({
               tracks: ranked,
+              artists,
               provider: 'jiosaavn-mirror',
               hasJamendoKey: Boolean(process.env.JAMENDO_CLIENT_ID),
             });
@@ -182,6 +233,7 @@ export default async function handler(req: any, res: any) {
 
     return res.status(200).json({
       tracks: [],
+      artists: [],
       provider: 'none',
       hasJamendoKey: Boolean(process.env.JAMENDO_CLIENT_ID),
     });

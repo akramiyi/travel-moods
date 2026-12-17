@@ -4,8 +4,16 @@
 import { Track } from '../types';
 import { SEARCH_TRACKS } from '../data/searchTracks';
 
+export interface SearchArtistItem {
+  id: string;
+  name: string;
+  coverUrl: string;
+  role: string;
+}
+
 export interface MusicFetchResult {
   tracks: Track[];
+  artists?: SearchArtistItem[];
   provider: string;
   hasJamendoKey: boolean;
 }
@@ -54,9 +62,11 @@ export async function searchMusicTracks(query: string, limit: number = 16): Prom
     if (res.ok) {
       const data = await res.json();
       const tracks: Track[] = Array.isArray(data?.tracks) ? data.tracks : [];
-      if (tracks.length > 0) {
+      const artists: SearchArtistItem[] = Array.isArray(data?.artists) ? data.artists : [];
+      if (tracks.length > 0 || artists.length > 0) {
         return {
           tracks,
+          artists,
           provider: data?.provider || 'jiosaavn-mirror',
           hasJamendoKey: Boolean(data?.hasJamendoKey),
         };
