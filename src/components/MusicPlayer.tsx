@@ -165,6 +165,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     playlistName: string;
     savedTime: number;
     savedDuration: number;
+    userPaused: boolean;
   } | null>(() => {
     try {
       const raw = localStorage.getItem('travel_moods_last_played_state');
@@ -176,12 +177,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         if (t && t.id !== 'placeholder') {
           const savedTime = typeof parsed.currentTime === 'number' && Number.isFinite(parsed.currentTime) && parsed.currentTime > 0 ? parsed.currentTime : 0;
           const savedDuration = typeof parsed.duration === 'number' && Number.isFinite(parsed.duration) && parsed.duration > 0 ? parsed.duration : 0;
+          const userPaused = typeof parsed.userPaused === 'boolean' ? parsed.userPaused : true;
           return {
             playlist: parsed.playlist,
             index: idx,
             playlistName: parsed.playlistName || 'bgradio',
             savedTime,
             savedDuration,
+            userPaused,
           };
         }
       }
@@ -321,6 +324,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           playlistName: currentPlaylistName,
           currentTime: Math.floor(currentTimeRef.current || 0),
           duration: Math.floor(durationRef.current || 0),
+          userPaused: userPausedRef.current,
         })
       );
     } catch {
@@ -425,7 +429,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handleMediaPauseRef = useRef<() => void>(() => {});
   const handleSeekSecondsRef = useRef<(sec: number) => void>(() => {});
   const resolvedUrlCacheRef = useRef<Map<string, { audioUrl: string; rawAudioUrl?: string; coverUrl?: string; fetchedAt: number }>>(new Map());
-  const nextTrackPreResolvedRef = useRef<{ trackId: string; audioUrl: string; rawAudioUrl?: string; coverUrl?: string } | null>(null);
+  const nextTrackPreResolvedRef = useRef<{ trackId: string; audioUrl: string; rawAudioUrl?: string; coverUrl?: string; resolvedAt: number } | null>(null);
   const plannedNextIdxRef = useRef<number | null>(null);
   const preResolvedForTrackRef = useRef<string | null>(null);
   const preResolveInFlightRef = useRef<boolean>(false);
@@ -674,6 +678,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (Number.isFinite(total) && total > 0) {
         parsed.duration = Math.floor(total);
       }
+      parsed.userPaused = userPausedRef.current;
       localStorage.setItem('travel_moods_last_played_state', JSON.stringify(parsed));
     } catch {
       // Ignore storage errors
@@ -842,11 +847,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       // 2. Resolve fresh audioUrl via /api/music/resolve?id=<track_id> (use pre-resolved cache FIRST for zero-gap lock-screen transition!)
       if (targetTrack.track_id) {
         const cached = resolvedUrlCacheRef.current.get(targetTrack.track_id);
-        const freshCached = cached && Date.now() - cached.fetchedAt < 600_000 ? cached : undefined;
-        const directPre =
-          nextTrackPreResolvedRef.current?.trackId === targetTrack.track_id
-            ? nextTrackPreResolvedRef.current
-            : freshCached;
+        const freshCached = cached && Date.now() - cached.fetchedAt < 8 * 60 * 1000 ? cached : undefined;
+        const pre = nextTrackPreResolvedRef.current;
+        const freshPre =
+          pre && pre.trackId === targetTrack.track_id && Date.now() - pre.resolvedAt < 8 * 60 * 1000
+            ? pre
+            : undefined;
+        if (pre && Date.now() - pre.resolvedAt >= 8 * 60 * 1000) {
+          nextTrackPreResolvedRef.current = null;
+        }
+        const directPre = freshPre || freshCached;
         if (directPre?.audioUrl) {
           retryCountRef.current = 0;
           const resolvedTrack: Track = {
@@ -975,6 +985,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     },
     [startNativeAudio]
   );
+
+  const autoResumedAfterOsKillRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (autoResumedAfterOsKillRef.current) return;
+    autoResumedAfterOsKillRef.current = true;
+    if (externalPlayRequest) return;
+    if (restoredState && restoredState.userPaused === false) {
+      const target = restoredState.playlist[restoredState.index];
+      if (target && target.id !== 'placeholder') {
+        playTrackItem(target, restoredState.playlistName, true);
+      }
+    }
+  }, [externalPlayRequest, playTrackItem, restoredState]);
 
   const goToTrack = useCallback(
     (direction: 'next' | 'prev' | number, autoplay: boolean = true) => {
@@ -1113,8 +1136,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (!nextCandidate?.track_id) return;
 
       const existing = resolvedUrlCacheRef.current.get(nextCandidate.track_id);
-      if (existing?.audioUrl && Date.now() - existing.fetchedAt < 600_000) {
-        nextTrackPreResolvedRef.current = { trackId: nextCandidate.track_id, ...existing };
+      if (existing?.audioUrl && Date.now() - existing.fetchedAt < 8 * 60 * 1000) {
+        nextTrackPreResolvedRef.current = {
+          trackId: nextCandidate.track_id,
+          ...existing,
+          resolvedAt: existing.fetchedAt,
+        };
         preResolvedForTrackRef.current = active.id;
         return;
       }
@@ -1123,14 +1150,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (!res.ok) return;
       const d = await res.json();
       if (d?.track?.audioUrl) {
+        const nowTs = Date.now();
         const entry = {
           audioUrl: d.track.audioUrl as string,
           rawAudioUrl: d.track.rawAudioUrl as string | undefined,
           coverUrl: d.track.coverUrl as string | undefined,
-          fetchedAt: Date.now(),
+          fetchedAt: nowTs,
         };
         resolvedUrlCacheRef.current.set(nextCandidate.track_id, entry);
-        nextTrackPreResolvedRef.current = { trackId: nextCandidate.track_id, ...entry };
+        nextTrackPreResolvedRef.current = { trackId: nextCandidate.track_id, ...entry, resolvedAt: nowTs };
         preResolvedForTrackRef.current = active.id;
       }
     } catch {
@@ -1261,18 +1289,25 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             const current = na.currentTime || 0;
             const total = na.duration || 0;
             const now = Date.now();
-            if (Math.abs(current - lastWatchdogPosRef.current.time) > 0.05) {
+            if (current - lastWatchdogPosRef.current.time >= 0.25 || current < lastWatchdogPosRef.current.time) {
               lastWatchdogPosRef.current = { time: current, wallAt: now };
             } else if (
               isPlayingRef.current &&
               !userPausedRef.current &&
-              now - trackSwitchTimeRef.current >= 4000 &&
-              now - lastWatchdogPosRef.current.wallAt >= 3000
+              !na.ended &&
+              now - trackSwitchTimeRef.current >= 3500 &&
+              now - lastWatchdogPosRef.current.wallAt >= 2800
             ) {
-              // Watchdog: only resume if OS unexpectedly paused, or reload ONLY if buffer truly ran dry for >=3s
+              // Silent stall watchdog: silently recover without ever sending 'paused' or setIsPlaying(false)
+              ensurePlaybackAudioSession();
               if (na.paused) {
                 recoverStalledStream(false);
-              } else if (!hasBufferedAhead(na, 0.5) && (na.readyState < 2 || na.networkState === 3)) {
+              } else if (
+                !hasBufferedAhead(na, 0.5) ||
+                na.readyState < 2 ||
+                na.networkState === 3 ||
+                now - lastWatchdogPosRef.current.wallAt >= 4500
+              ) {
                 recoverStalledStream(true);
               }
             }
