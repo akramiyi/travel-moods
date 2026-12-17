@@ -1,5 +1,8 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
+import { App as CapApp } from '@capacitor/app';
+import { Browser } from '@capacitor/browser';
 import { Track } from '../types';
+import { isNativeCapacitor } from './capacitorAudio';
 
 const supabaseUrl =
   (import.meta.env.VITE_SUPABASE_URL as string | undefined) ||
@@ -10,6 +13,37 @@ const supabaseAnonKey =
 
 export const supabase: SupabaseClient | null =
   supabaseUrl && supabaseAnonKey ? createClient(supabaseUrl, supabaseAnonKey) : null;
+
+// Handle OAuth deep-link callback (com.travelmoods.app://auth-callback) inside Capacitor Android APK
+if (typeof window !== 'undefined' && isNativeCapacitor() && supabase) {
+  CapApp.addListener('appUrlOpen', async ({ url }) => {
+    if (!url || !url.startsWith('com.travelmoods.app://auth-callback')) return;
+    try {
+      await Browser.close();
+    } catch {
+      // Ignore if already closed
+    }
+    try {
+      const parsed = new URL(url.replace('com.travelmoods.app://', 'https://localhost/'));
+      const code = parsed.searchParams.get('code');
+      if (code) {
+        await supabase.auth.exchangeCodeForSession(code);
+        return;
+      }
+      const hashStr = url.includes('#') ? url.split('#')[1] : '';
+      if (hashStr) {
+        const hashParams = new URLSearchParams(hashStr);
+        const access_token = hashParams.get('access_token');
+        const refresh_token = hashParams.get('refresh_token');
+        if (access_token && refresh_token) {
+          await supabase.auth.setSession({ access_token, refresh_token });
+        }
+      }
+    } catch (err) {
+      console.error('[Capacitor OAuth Callback Error]', err);
+    }
+  });
+}
 
 export interface CustomPlaylist {
   id: string;
@@ -22,6 +56,20 @@ export interface CustomPlaylist {
 
 export async function signInWithGoogle() {
   if (!supabase) throw new Error('Supabase is not configured');
+  if (isNativeCapacitor()) {
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: 'com.travelmoods.app://auth-callback',
+        skipBrowserRedirect: true,
+      },
+    });
+    if (error) throw error;
+    if (data?.url) {
+      await Browser.open({ url: data.url });
+    }
+    return;
+  }
   const { error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
