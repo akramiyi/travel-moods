@@ -3,6 +3,7 @@
 
 import { Track } from '../types';
 import { SEARCH_TRACKS } from '../data/searchTracks';
+import { resolveApiUrl } from './capacitorAudio';
 
 export interface SearchArtistItem {
   id: string;
@@ -25,7 +26,7 @@ export interface MusicFetchResult {
 export function buildProxyStreamUrl(streamUrl?: string): string | undefined {
   const trimmed = streamUrl?.trim();
   if (!trimmed) return undefined;
-  return `/api/music/stream?url=${encodeURIComponent(trimmed)}`;
+  return resolveApiUrl(`/api/music/stream?url=${encodeURIComponent(trimmed)}`);
 }
 
 export async function fetchMusicTracks(options?: {
@@ -38,7 +39,7 @@ export async function fetchMusicTracks(options?: {
   const tag = options?.tag ?? 'all';
 
   const res = await fetch(
-    `/api/music/tracks?limit=${limit}&offset=${offset}&tag=${encodeURIComponent(tag)}`
+    resolveApiUrl(`/api/music/tracks?limit=${limit}&offset=${offset}&tag=${encodeURIComponent(tag)}`)
   );
   if (!res.ok) {
     throw new Error(`Tracks request failed (${res.status})`);
@@ -57,7 +58,7 @@ export async function searchMusicTracks(query: string, limit: number = 16): Prom
 
   try {
     const res = await fetch(
-      `/api/music/search?q=${encodeURIComponent(trimmed)}&limit=${limit}`
+      resolveApiUrl(`/api/music/search?q=${encodeURIComponent(trimmed)}&limit=${limit}`)
     );
     if (res.ok) {
       const data = await res.json();
@@ -153,7 +154,7 @@ export interface CollectionDetailsData {
 
 export async function fetchCatalogAlbums(q: string = 'hindi top', limit: number = 12): Promise<CatalogAlbum[]> {
   try {
-    const res = await fetch(`/api/music/catalog?type=albums&q=${encodeURIComponent(q)}&limit=${limit}`);
+    const res = await fetch(resolveApiUrl(`/api/music/catalog?type=albums&q=${encodeURIComponent(q)}&limit=${limit}`));
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data?.items) ? data.items : [];
@@ -164,7 +165,7 @@ export async function fetchCatalogAlbums(q: string = 'hindi top', limit: number 
 
 export async function fetchCatalogPlaylists(q: string = 'hindi top', limit: number = 12): Promise<CatalogPlaylist[]> {
   try {
-    const res = await fetch(`/api/music/catalog?type=playlists&q=${encodeURIComponent(q)}&limit=${limit}`);
+    const res = await fetch(resolveApiUrl(`/api/music/catalog?type=playlists&q=${encodeURIComponent(q)}&limit=${limit}`));
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data?.items) ? data.items : [];
@@ -175,7 +176,7 @@ export async function fetchCatalogPlaylists(q: string = 'hindi top', limit: numb
 
 export async function fetchCatalogArtists(q: string = 'arijit', limit: number = 12): Promise<CatalogArtist[]> {
   try {
-    const res = await fetch(`/api/music/catalog?type=artists&q=${encodeURIComponent(q)}&limit=${limit}`);
+    const res = await fetch(resolveApiUrl(`/api/music/catalog?type=artists&q=${encodeURIComponent(q)}&limit=${limit}`));
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data?.items) ? data.items : [];
@@ -186,7 +187,7 @@ export async function fetchCatalogArtists(q: string = 'arijit', limit: number = 
 
 export async function fetchCollectionDetails(type: 'album' | 'playlist', id: string): Promise<CollectionDetailsData | null> {
   try {
-    const res = await fetch(`/api/music/catalog?type=${type}&id=${encodeURIComponent(id)}`);
+    const res = await fetch(resolveApiUrl(`/api/music/catalog?type=${type}&id=${encodeURIComponent(id)}`));
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -196,7 +197,7 @@ export async function fetchCollectionDetails(type: 'album' | 'playlist', id: str
 
 export async function fetchArtistDetails(id: string): Promise<ArtistProfileData | null> {
   try {
-    const res = await fetch(`/api/music/catalog?type=artist&id=${encodeURIComponent(id)}`);
+    const res = await fetch(resolveApiUrl(`/api/music/catalog?type=artist&id=${encodeURIComponent(id)}`));
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -290,7 +291,7 @@ export async function fetchSongSuggestions(
   const fetchSuggestionsBucket = async (): Promise<Track[]> => {
     try {
       const res = await fetch(
-        `/api/music/catalog?type=suggestions&id=${encodeURIComponent(trackId)}&limit=${limit + 8}`
+        resolveApiUrl(`/api/music/catalog?type=suggestions&id=${encodeURIComponent(trackId)}&limit=${limit + 8}`)
       );
       if (!res.ok) return [];
       const data = await res.json();

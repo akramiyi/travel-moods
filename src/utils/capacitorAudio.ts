@@ -1,0 +1,205 @@
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
+import { NativeAudio } from '@capgo/capacitor-native-audio';
+
+const PRODUCTION_API_ORIGIN = 'https://travel-moods.vercel.app';
+
+export function isNativeCapacitor(): boolean {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
+export function resolveApiUrl(path: string): string {
+  if (!path) return path;
+  if (isNativeCapacitor() && path.startsWith('/')) {
+    return `${PRODUCTION_API_ORIGIN}${path}`;
+  }
+  return path;
+}
+
+let configured = false;
+let currentAssetId: string | null = null;
+let listenersAttached = false;
+let completeHandle: PluginListenerHandle | null = null;
+let timeHandle: PluginListenerHandle | null = null;
+let stateHandle: PluginListenerHandle | null = null;
+
+type NativeCallbacks = {
+  onComplete?: () => void;
+  onTimeUpdate?: (currentTime: number, duration: number) => void;
+  onPlaybackState?: (state: 'playing' | 'paused' | 'stopped') => void;
+};
+
+const activeCallbacks: NativeCallbacks = {};
+
+export async function configureNativeAudio(): Promise<void> {
+  if (!isNativeCapacitor() || configured) return;
+  configured = true;
+  try {
+    await NativeAudio.configure({
+      focus: true,
+      background: true,
+      backgroundPlayback: true,
+      showNotification: true,
+      progressInterval: 0.5,
+      seekBackwardSeconds: 10,
+      seekForwardSeconds: 10,
+    });
+  } catch (err) {
+    console.warn('[Capacitor NativeAudio] configure failed:', err);
+  }
+}
+
+async function ensureListeners(): Promise<void> {
+  if (!isNativeCapacitor() || listenersAttached) return;
+  listenersAttached = true;
+
+  completeHandle = await NativeAudio.addListener('complete', (ev) => {
+    if (!currentAssetId || ev.assetId === currentAssetId) {
+      activeCallbacks.onComplete?.();
+    }
+  });
+
+  timeHandle = await NativeAudio.addListener('currentTime', async (ev) => {
+    if (!currentAssetId || ev.assetId !== currentAssetId) return;
+    let total = 0;
+    try {
+      const dur = await NativeAudio.getDuration({ assetId: currentAssetId });
+      total = Number(dur?.duration || 0);
+    } catch {
+      // Ignore duration lookup failure
+    }
+    activeCallbacks.onTimeUpdate?.(Number(ev.currentTime || 0), total);
+  });
+
+  stateHandle = await NativeAudio.addListener('playbackState', (ev) => {
+    if (!currentAssetId || ev.assetId !== currentAssetId) return;
+    activeCallbacks.onPlaybackState?.(ev.state);
+  });
+}
+
+export async function playNativeCapTrack(params: {
+  assetId: string;
+  url: string;
+  title: string;
+  artist: string;
+  album?: string;
+  artworkUrl?: string;
+  volume?: number;
+  resumeAt?: number;
+  autoplay?: boolean;
+  onComplete?: () => void;
+  onTimeUpdate?: (currentTime: number, duration: number) => void;
+  onPlaybackState?: (state: 'playing' | 'paused' | 'stopped') => void;
+}): Promise<boolean> {
+  if (!isNativeCapacitor()) return false;
+
+  activeCallbacks.onComplete = params.onComplete;
+  activeCallbacks.onTimeUpdate = params.onTimeUpdate;
+  activeCallbacks.onPlaybackState = params.onPlaybackState;
+
+  await configureNativeAudio();
+  await ensureListeners();
+
+  const nextId = `tm_${params.assetId}`;
+  const prevId = currentAssetId;
+  currentAssetId = nextId;
+
+  if (prevId) {
+    try {
+      await NativeAudio.stop({ assetId: prevId, deactivateAudioSession: false });
+    } catch {
+      // Ignore
+    }
+    try {
+      await NativeAudio.unload({ assetId: prevId });
+    } catch {
+      // Ignore
+    }
+  }
+
+  const vol = Math.max(0.1, Math.min(1.0, params.volume ?? 1.0));
+  const resolvedUrl = resolveApiUrl(params.url);
+
+  await NativeAudio.preload({
+    assetId: nextId,
+    assetPath: resolvedUrl,
+    isUrl: true,
+    volume: vol,
+    notificationMetadata: {
+      title: params.title,
+      artist: params.artist,
+      album: params.album || 'Travel Moods',
+      artworkUrl: params.artworkUrl,
+    },
+  });
+
+  if (params.autoplay !== false) {
+    await NativeAudio.play({
+      assetId: nextId,
+      time: params.resumeAt && params.resumeAt > 0 ? params.resumeAt : undefined,
+      volume: vol,
+    });
+  }
+  return true;
+}
+
+export async function pauseNativeCapAudio(): Promise<void> {
+  if (!isNativeCapacitor() || !currentAssetId) return;
+  try {
+    await NativeAudio.pause({ assetId: currentAssetId });
+  } catch {
+    // Ignore
+  }
+}
+
+export async function resumeNativeCapAudio(): Promise<void> {
+  if (!isNativeCapacitor() || !currentAssetId) return;
+  try {
+    await NativeAudio.resume({ assetId: currentAssetId });
+  } catch {
+    // Ignore
+  }
+}
+
+export async function seekNativeCapAudio(timeSec: number): Promise<void> {
+  if (!isNativeCapacitor() || !currentAssetId) return;
+  try {
+    await NativeAudio.setCurrentTime({ assetId: currentAssetId, time: Math.max(0, timeSec) });
+  } catch {
+    // Ignore
+  }
+}
+
+export async function setNativeCapVolume(volume: number): Promise<void> {
+  if (!isNativeCapacitor() || !currentAssetId) return;
+  try {
+    await NativeAudio.setVolume({
+      assetId: currentAssetId,
+      volume: Math.max(0.1, Math.min(1.0, volume)),
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+export async function setNativeCapRate(rate: number): Promise<void> {
+  if (!isNativeCapacitor() || !currentAssetId) return;
+  try {
+    await NativeAudio.setRate({ assetId: currentAssetId, rate });
+  } catch {
+    // Ignore
+  }
+}
+
+export async function cleanupNativeCapListeners(): Promise<void> {
+  await completeHandle?.remove();
+  await timeHandle?.remove();
+  await stateHandle?.remove();
+  completeHandle = null;
+  timeHandle = null;
+  stateHandle = null;
+  listenersAttached = false;
+}

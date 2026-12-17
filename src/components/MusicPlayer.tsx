@@ -44,6 +44,14 @@ import {
   EQ_PRESETS,
   EqPresetKey,
 } from '../utils/backgroundAudio';
+import {
+  isNativeCapacitor,
+  resolveApiUrl,
+  playNativeCapTrack,
+  pauseNativeCapAudio,
+  resumeNativeCapAudio,
+  seekNativeCapAudio,
+} from '../utils/capacitorAudio';
 import { xaliPlaylist } from '../data/xaliPlaylist';
 import { MoodMixSelector } from './MoodMixSelector';
 import { BackgroundRadioTab } from './BackgroundRadioTab';
@@ -428,6 +436,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handleMediaPlayRef = useRef<() => void>(() => {});
   const handleMediaPauseRef = useRef<() => void>(() => {});
   const handleSeekSecondsRef = useRef<(sec: number) => void>(() => {});
+  const handleTrackCompletedRef = useRef<() => void>(() => {});
   const resolvedUrlCacheRef = useRef<Map<string, { audioUrl: string; rawAudioUrl?: string; coverUrl?: string; fetchedAt: number }>>(new Map());
   const nextTrackPreResolvedRef = useRef<{ trackId: string; audioUrl: string; rawAudioUrl?: string; coverUrl?: string; resolvedAt: number } | null>(null);
   const plannedNextIdxRef = useRef<number | null>(null);
@@ -747,6 +756,50 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   }, [maybeAttachEq, playbackSpeed, syncSilentKeepAlive]);
 
   const startNativeAudio = useCallback((audioUrl: string, autoplay: boolean, resumeAt = 0) => {
+    if (isNativeCapacitor()) {
+      const active = currentPlaylistRef.current[currentTrackIndexRef.current];
+      const nativeUrl = active?.rawAudioUrl || resolveApiUrl(audioUrl);
+      lastAudioUrlRef.current = nativeUrl;
+      userPausedRef.current = !autoplay;
+      trackSwitchTimeRef.current = Date.now();
+      setIsBuffering(false);
+      setIsPlaying(autoplay);
+      playNativeCapTrack({
+        assetId: active?.track_id || active?.id || 'track',
+        url: nativeUrl,
+        title: active?.title || 'Travel Moods',
+        artist: active?.artist || 'Travel Moods',
+        album: active?.album || 'Travel Moods',
+        artworkUrl: active?.coverUrl,
+        volume: isMutedRef.current ? 0 : volumeRef.current,
+        resumeAt,
+        autoplay,
+        onComplete: () => handleTrackCompletedRef.current(),
+        onTimeUpdate: (cur, dur) => {
+          currentTimeRef.current = cur;
+          if (dur > 0) durationRef.current = dur;
+          if (document.visibilityState === 'visible') {
+            setCurrentTime(cur);
+            if (dur > 0) {
+              setDuration(dur);
+              setProgress((cur / dur) * 100);
+            }
+          }
+          if (Date.now() - lastSavedPosAtRef.current >= 2500) {
+            lastSavedPosAtRef.current = Date.now();
+            savePlaybackPosition(cur, dur);
+          }
+        },
+        onPlaybackState: (st) => {
+          if (st === 'paused') setIsPlaying(false);
+          else if (st === 'playing') setIsPlaying(true);
+        },
+      }).catch((err) => {
+        console.warn('[Capacitor NativeAudio play error]', err);
+      });
+      return;
+    }
+
     const na = nativeAudioRef.current;
     if (!na) return;
 
@@ -882,7 +935,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
         try {
           const res = await fetch(
-            `/api/music/resolve?id=${encodeURIComponent(targetTrack.track_id)}`
+            resolveApiUrl(`/api/music/resolve?id=${encodeURIComponent(targetTrack.track_id)}`)
           );
           if (token !== resolveTokenRef.current) return;
 
@@ -936,9 +989,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       try {
         const res = await fetch(
-          `/api/music/resolve?title=${encodeURIComponent(
+          resolveApiUrl(`/api/music/resolve?title=${encodeURIComponent(
             targetTrack.title
-          )}&artist=${encodeURIComponent(targetTrack.artist)}`
+          )}&artist=${encodeURIComponent(targetTrack.artist)}`)
         );
         if (token !== resolveTokenRef.current) return;
 
@@ -1146,7 +1199,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         return;
       }
 
-      const res = await fetch(`/api/music/resolve?id=${encodeURIComponent(nextCandidate.track_id)}`);
+      const res = await fetch(resolveApiUrl(`/api/music/resolve?id=${encodeURIComponent(nextCandidate.track_id)}`));
       if (!res.ok) return;
       const d = await res.json();
       if (d?.track?.audioUrl) {
@@ -1456,6 +1509,27 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         return;
       }
 
+      if (isNativeCapacitor()) {
+        if (!lastAudioUrlRef.current) {
+          userPausedRef.current = false;
+          if (currentTrack) {
+            playTrackItem(currentTrack, currentPlaylistNameRef.current, true);
+          }
+          return;
+        }
+        if (isPlayingRef.current) {
+          userPausedRef.current = true;
+          pauseNativeCapAudio();
+          savePlaybackPosition(currentTimeRef.current || 0, durationRef.current || 0);
+          setIsPlaying(false);
+        } else {
+          userPausedRef.current = false;
+          resumeNativeCapAudio();
+          setIsPlaying(true);
+        }
+        return;
+      }
+
       if (isNativeAudioTrack && nativeAudioRef.current) {
         const na = nativeAudioRef.current;
         if (!na.src || na.src === window.location.href) {
@@ -1538,6 +1612,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   const handleSeekSeconds = useCallback(
     (seconds: number) => {
+      if (isNativeCapacitor()) {
+        const total = durationRef.current || 0;
+        const clamped = total > 0 ? Math.max(0, Math.min(seconds, total)) : Math.max(0, seconds);
+        seekNativeCapAudio(clamped);
+        currentTimeRef.current = clamped;
+        setCurrentTime(clamped);
+        if (total > 0) setProgress((clamped / total) * 100);
+        savePlaybackPosition(clamped, total);
+        return;
+      }
       if (isNativeAudioTrack && nativeAudioRef.current) {
         const na = nativeAudioRef.current;
         if (!na.src || na.src === window.location.href) {
@@ -1575,6 +1659,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   handleNextRef.current = () => handleNext();
   handlePrevRef.current = () => handlePrev();
   handleSeekSecondsRef.current = (sec: number) => handleSeekSeconds(sec);
+  handleTrackCompletedRef.current = () => handleTrackCompleted();
   handleMediaPlayRef.current = () => {
     userPausedRef.current = false;
     ensurePlaybackAudioSession();
