@@ -5,7 +5,14 @@ const config: CapacitorConfig = {
   appName: 'Travel Moods',
   webDir: 'dist',
   server: {
+    url: 'https://travel-moods.vercel.app',
     androidScheme: 'https',
+    allowNavigation: [
+      'travel-moods.vercel.app',
+      '*.supabase.co',
+      'accounts.google.com',
+      '*.googleusercontent.com',
+    ],
   },
 };
 
