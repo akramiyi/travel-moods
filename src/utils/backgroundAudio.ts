@@ -76,6 +76,18 @@ export function updateMediaSessionMetadata(track: Track | undefined) {
   }
 }
 
+export function ensurePlaybackAudioSession() {
+  if (typeof navigator === 'undefined') return;
+  try {
+    const nav = navigator as unknown as { audioSession?: { type: string } };
+    if (nav?.audioSession && nav.audioSession.type !== 'playback') {
+      nav.audioSession.type = 'playback';
+    }
+  } catch {
+    // Ignore on browsers without AudioSession API
+  }
+}
+
 export function updateMediaSessionPlaybackState(state: 'playing' | 'paused' | 'none') {
   if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
   try {

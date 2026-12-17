@@ -34,6 +34,7 @@ import {
 import { retroAudio } from '../utils/audio';
 import {
   createSilentAudioUrl,
+  ensurePlaybackAudioSession,
   updateMediaSessionMetadata,
   updateMediaSessionPlaybackState,
   updateMediaSessionPosition,
@@ -558,7 +559,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   // Sync MediaSession playback state & cloud user activity for Admin live status
   const lastActivitySyncRef = useRef<number>(0);
   useEffect(() => {
-    updateMediaSessionPlaybackState(isPlaying ? 'playing' : 'paused');
+    // Never emit 'paused' during track transitions/ended/buffering unless user explicitly paused (or placeholder idle)
+    const effectivePlaybackState =
+      isPlaying || isBuffering || !userPausedRef.current
+        ? currentTrack && currentTrack.id !== 'placeholder'
+          ? 'playing'
+          : 'none'
+        : 'paused';
+    updateMediaSessionPlaybackState(effectivePlaybackState);
     // Only run silent keep-alive for YouTube iframe tracks; native <audio> owns its OS session
     syncSilentKeepAlive(isPlaying && !isNativeAudioTrack);
 
@@ -604,22 +612,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const na = nativeAudioRef.current;
     if (!na) return;
 
-    try {
-      const nav = navigator as any;
-      if (nav?.audioSession) {
-        nav.audioSession.type = 'playback';
-      }
-    } catch {
-      // Ignore on browsers without AudioSession API
-    }
+    ensurePlaybackAudioSession();
 
     na.volume = isMutedRef.current ? 0 : volumeRef.current;
     na.src = audioUrl;
     na.playbackRate = playbackSpeed;
-    if (!autoplay) {
-      na.pause();
-      na.load();
-    }
+    na.load();
 
     if (resumeAt > 0) {
       const applyResume = () => {
@@ -637,6 +635,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
 
     if (autoplay) {
+      userPausedRef.current = false;
+      trackSwitchTimeRef.current = Date.now();
+      updateMediaSessionPlaybackState('playing');
       setIsBuffering(true);
       setIsPlaying(true);
       equalizerRef.current.attach(na);
@@ -644,13 +645,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         if (err?.name === 'AbortError') return;
         console.warn('[Native Audio Play Error]', err);
         setIsBuffering(false);
-        setIsPlaying(false);
+        if (userPausedRef.current) {
+          setIsPlaying(false);
+        }
       });
     } else {
+      na.pause();
       setIsPlaying(false);
       setIsBuffering(false);
     }
-  }, []);
+  }, [playbackSpeed]);
 
   const playTrackItem = useCallback(
     async (
@@ -672,7 +676,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       // 1. Strict track_id check: no track plays without track_id
       if (!targetTrack?.track_id) {
-        if (nativeAudioRef.current) nativeAudioRef.current.pause();
+        if (!autoplay && nativeAudioRef.current) nativeAudioRef.current.pause();
         if (onMiss && retryCountRef.current < 5) {
           retryCountRef.current += 1;
           setBgStatusBanner(`Skipping "${targetTrack?.title || 'track'}" (missing track_id)...`);
@@ -680,7 +684,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           return;
         }
         setIsBuffering(false);
-        setIsPlaying(false);
+        if (!autoplay) setIsPlaying(false);
         return;
       }
 
@@ -700,6 +704,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           return;
         }
         if (!autoplay && nativeAudioRef.current) nativeAudioRef.current.pause();
+        if (autoplay) {
+          updateMediaSessionPlaybackState('playing');
+          ensurePlaybackAudioSession();
+        }
         setIsBuffering(true);
         setIsPlaying(autoplay);
 
@@ -747,7 +755,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       }
 
       // 2. Resolve track via /api/music/resolve (Jamendo API -> fallback 30s official iTunes preview)
-      if (nativeAudioRef.current) nativeAudioRef.current.pause();
+      if (!autoplay && nativeAudioRef.current) nativeAudioRef.current.pause();
+      if (autoplay) {
+        updateMediaSessionPlaybackState('playing');
+        ensurePlaybackAudioSession();
+      }
 
       setIsBuffering(true);
       setIsPlaying(autoplay);
@@ -879,12 +891,23 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handleTrackCompleted = useCallback(() => {
     if (repeatModeRef.current === 'one') {
       if (isNativeAudioTrack && nativeAudioRef.current) {
+        userPausedRef.current = false;
+        trackSwitchTimeRef.current = Date.now();
+        ensurePlaybackAudioSession();
+        updateMediaSessionPlaybackState('playing');
         nativeAudioRef.current.currentTime = 0;
         nativeAudioRef.current.play().catch(() => {});
         setIsPlaying(true);
       }
       return;
     }
+
+    // Strict rule: keep playbackState = 'playing' & never pause during track transition on ended
+    userPausedRef.current = false;
+    trackSwitchTimeRef.current = Date.now();
+    ensurePlaybackAudioSession();
+    updateMediaSessionPlaybackState('playing');
+    setIsPlaying(true);
 
     if (onSongEndedRef.current) {
       onSongEndedRef.current();
@@ -910,7 +933,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     goToTrack('next', true);
   }, [goToTrack, isNativeAudioTrack]);
 
-  // Visibility & Focus handler
+  // Visibility & Focus handler: NEVER pause audio when tab hides or phone locks; only throttle/save position
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
@@ -924,9 +947,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         if (isPlayingRef.current && keepScreenAwake) {
           requestWakeLock();
         }
-        if (pausedWhileHiddenRef.current && !userPausedRef.current) {
+        if (isPlayingRef.current && !userPausedRef.current && nativeAudioRef.current) {
           pausedWhileHiddenRef.current = false;
-          if (nativeAudioRef.current) {
+          if (nativeAudioRef.current.paused) {
+            ensurePlaybackAudioSession();
             equalizerRef.current.resume();
             nativeAudioRef.current.play().catch(() => {});
           }
@@ -948,37 +972,49 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     };
   }, [keepScreenAwake, requestWakeLock, savePlaybackPosition]);
 
-  // Poll progress and sync MediaSession position state
+  // Poll progress (throttled when hidden/locked so background playback never stutters)
   useEffect(() => {
     if (progressIntervalRef.current) window.clearInterval(progressIntervalRef.current);
 
     if (isPlaying && isNativeAudioTrack) {
-      const pollMs = showNowPlaying || showLyrics ? 250 : 500;
-      progressIntervalRef.current = window.setInterval(() => {
-        if (nativeAudioRef.current) {
-          const na = nativeAudioRef.current;
-          const current = na.currentTime || 0;
-          const total = na.duration || 0;
-          currentTimeRef.current = current;
-          if (Number.isFinite(total) && total > 0) {
-            durationRef.current = total;
-            updateMediaSessionPosition(total, current);
-          }
-          const now = Date.now();
-          if (now - lastSavedPosAtRef.current >= 2500) {
-            lastSavedPosAtRef.current = now;
-            savePlaybackPosition(current, total);
-          }
-          // Skip React UI state re-renders while screen is locked / tab is hidden
-          if (document.visibilityState === 'visible') {
-            setCurrentTime(current);
+      const startTimer = () => {
+        if (progressIntervalRef.current) window.clearInterval(progressIntervalRef.current);
+        const isHidden = document.visibilityState === 'hidden';
+        const pollMs = isHidden ? 1500 : showNowPlaying || showLyrics ? 250 : 500;
+        progressIntervalRef.current = window.setInterval(() => {
+          if (nativeAudioRef.current) {
+            const na = nativeAudioRef.current;
+            const current = na.currentTime || 0;
+            const total = na.duration || 0;
+            currentTimeRef.current = current;
             if (Number.isFinite(total) && total > 0) {
-              setDuration(total);
-              setProgress((current / total) * 100);
+              durationRef.current = total;
+              updateMediaSessionPosition(total, current);
+            }
+            const now = Date.now();
+            if (now - lastSavedPosAtRef.current >= 2500) {
+              lastSavedPosAtRef.current = now;
+              savePlaybackPosition(current, total);
+            }
+            // Skip React UI state re-renders while screen is locked / tab is hidden
+            if (document.visibilityState === 'visible') {
+              setCurrentTime(current);
+              if (Number.isFinite(total) && total > 0) {
+                setDuration(total);
+                setProgress((current / total) * 100);
+              }
             }
           }
-        }
-      }, pollMs);
+        }, pollMs);
+      };
+
+      startTimer();
+      const onVis = () => startTimer();
+      document.addEventListener('visibilitychange', onVis);
+      return () => {
+        document.removeEventListener('visibilitychange', onVis);
+        if (progressIntervalRef.current) window.clearInterval(progressIntervalRef.current);
+      };
     }
 
     return () => {
@@ -1096,6 +1132,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         }
         if (na.paused) {
           userPausedRef.current = false;
+          ensurePlaybackAudioSession();
+          updateMediaSessionPlaybackState('playing');
           equalizerRef.current.attach(na);
           na.play().catch(() => {});
           setIsPlaying(true);
@@ -1104,6 +1142,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           na.pause();
           savePlaybackPosition(na.currentTime || 0, na.duration || 0);
           setIsPlaying(false);
+          updateMediaSessionPlaybackState('paused');
         }
         return;
       }
@@ -1203,6 +1242,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   handleSeekSecondsRef.current = (sec: number) => handleSeekSeconds(sec);
   handleMediaPlayRef.current = () => {
     userPausedRef.current = false;
+    ensurePlaybackAudioSession();
     const na = nativeAudioRef.current;
     if (na && na.src && na.src !== window.location.href) {
       equalizerRef.current.attach(na);
@@ -1229,7 +1269,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     updateMediaSessionPlaybackState('paused');
   };
 
-  const syncMediaSessionActions = useCallback(() => {
+  // Register Lock Screen / Hardware Media Controls ONCE on mount [] using stable refs (never tear down!)
+  useEffect(() => {
     return registerMediaSessionHandlers({
       onPlay: () => handleMediaPlayRef.current(),
       onPause: () => handleMediaPauseRef.current(),
@@ -1242,11 +1283,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       },
     });
   }, []);
-
-  // Register Lock Screen / Hardware Media Controls ONCE on mount using stable refs (never tear down mid-playback!)
-  useEffect(() => {
-    return syncMediaSessionActions();
-  }, [syncMediaSessionActions]);
 
   // Keyboard shortcuts
   handleKeyDownRef.current = (e: KeyboardEvent) => {
@@ -1357,9 +1393,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           if (nativeAudioRef.current) {
             nativeAudioRef.current.volume = isMutedRef.current ? 0 : volumeRef.current;
           }
+          ensurePlaybackAudioSession();
           updateMediaSessionMetadata(activeAudioOverride || currentPlaylistRef.current[currentTrackIndexRef.current]);
           updateMediaSessionPlaybackState('playing');
-          syncMediaSessionActions();
           setIsPlaying(true);
           setIsBuffering(false);
           pausedWhileHiddenRef.current = false;
@@ -1388,27 +1424,36 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         onWaiting={() => setIsBuffering(true)}
         onStalled={() => {
           if (isPlayingRef.current && !userPausedRef.current && nativeAudioRef.current) {
+            ensurePlaybackAudioSession();
             nativeAudioRef.current.play().catch(() => {});
           }
         }}
         onPause={() => {
-          if (!userPausedRef.current && Date.now() - trackSwitchTimeRef.current < 1000) return;
+          // Strict rule: never emit 'paused' automatically on track end/switch/background glitch; only when user explicitly paused
+          if (!userPausedRef.current) return;
           setIsPlaying(false);
+          updateMediaSessionPlaybackState('paused');
         }}
         onEnded={() => {
           setIsBuffering(false);
           handleTrackCompleted();
         }}
         onError={async () => {
-          // Only re-fetch via /api/music/resolve if track did NOT provide a direct stream_url
-          if (!currentTrack?.stream_url && !streamExpiredRetriedRef.current && currentTrack?.title) {
+          // Strict rule: keep session active ('playing') and never pause while recovering stream or advancing to next track
+          userPausedRef.current = false;
+          trackSwitchTimeRef.current = Date.now();
+          ensurePlaybackAudioSession();
+          updateMediaSessionPlaybackState('playing');
+
+          if (!currentTrack?.stream_url && !streamExpiredRetriedRef.current && (currentTrack?.track_id || currentTrack?.title)) {
             streamExpiredRetriedRef.current = true;
             try {
-              const res = await fetch(
-                `/api/music/resolve?title=${encodeURIComponent(
-                  currentTrack.title
-                )}&artist=${encodeURIComponent(currentTrack.artist)}`
-              );
+              const resolveUrl = currentTrack.track_id
+                ? `/api/music/resolve?id=${encodeURIComponent(currentTrack.track_id)}`
+                : `/api/music/resolve?title=${encodeURIComponent(
+                    currentTrack.title
+                  )}&artist=${encodeURIComponent(currentTrack.artist)}`;
+              const res = await fetch(resolveUrl);
               if (res.ok) {
                 const data = await res.json();
                 if (data?.track?.audioUrl) {
@@ -1423,24 +1468,24 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           console.warn('[Native Audio] Stream unavailable or expired, skipping track.');
           setIsBuffering(false);
           const list = currentPlaylistRef.current;
-    const idx = currentTrackIndexRef.current;
-    const active = list[idx];
-    if (idx >= list.length - 1 && active?.track_id) {
-      fetchSongSuggestions(active.track_id, 5, active.title, active.artist).then((suggestions) => {
-        if (suggestions.length > 0) {
-          const existingIds = new Set(list.map((t) => t.id));
-          const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
-          if (fresh.length > 0) {
-            const updated = [...list, ...fresh];
-            setCurrentPlaylist(updated);
-            currentPlaylistRef.current = updated;
+          const idx = currentTrackIndexRef.current;
+          const active = list[idx];
+          if (idx >= list.length - 1 && active?.track_id) {
+            fetchSongSuggestions(active.track_id, 5, active.title, active.artist).then((suggestions) => {
+              if (suggestions.length > 0) {
+                const existingIds = new Set(list.map((t) => t.id));
+                const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
+                if (fresh.length > 0) {
+                  const updated = [...list, ...fresh];
+                  setCurrentPlaylist(updated);
+                  currentPlaylistRef.current = updated;
+                }
+              }
+              goToTrack('next', true);
+            });
+            return;
           }
-        }
-        goToTrack('next', true);
-      });
-      return;
-    }
-    goToTrack('next', true);
+          goToTrack('next', true);
         }}
         className="hidden"
       />
