@@ -362,6 +362,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handleMediaPauseRef = useRef<() => void>(() => {});
   const handleSeekSecondsRef = useRef<(sec: number) => void>(() => {});
   const resolvedUrlCacheRef = useRef<Map<string, { audioUrl: string; rawAudioUrl?: string; coverUrl?: string }>>(new Map());
+  const nextTrackPreResolvedRef = useRef<{ trackId: string; audioUrl: string; rawAudioUrl?: string; coverUrl?: string } | null>(null);
+  const plannedNextIdxRef = useRef<number | null>(null);
+  const preResolvedForTrackRef = useRef<string | null>(null);
+  const preResolveInFlightRef = useRef<boolean>(false);
   const playHistoryRef = useRef<number[]>([]);
   const currentTimeRef = useRef<number>(restoredState?.savedTime ?? 0);
   const durationRef = useRef<number>(restoredState?.savedDuration ?? 0);
@@ -409,6 +413,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   useEffect(() => {
     isShuffleRef.current = isShuffle;
+    plannedNextIdxRef.current = null;
+    preResolvedForTrackRef.current = null;
   }, [isShuffle]);
 
   useEffect(() => {
@@ -567,8 +573,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           : 'none'
         : 'paused';
     updateMediaSessionPlaybackState(effectivePlaybackState);
-    // Only run silent keep-alive for YouTube iframe tracks; native <audio> owns its OS session
-    syncSilentKeepAlive(isPlaying && !isNativeAudioTrack);
+    // Only run silent keep-alive for YouTube iframe tracks; native <audio> owns its OS session during playback
+    // (syncSilentKeepAlive(true) is activated manually during track transitions to prevent OS suspension)
+    if (isNativeAudioTrack && isPlaying && !isBuffering) {
+      syncSilentKeepAlive(false);
+    } else if (!isNativeAudioTrack) {
+      syncSilentKeepAlive(isPlaying);
+    }
 
     if (user && currentTrack && currentTrack.id !== 'placeholder') {
       let recentList: Track[] = [];
@@ -688,16 +699,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         return;
       }
 
-      // 2. Resolve fresh audioUrl via /api/music/resolve?id=<track_id> (use pre-resolved cache first for instant lock-screen Next/Prev!)
+      // 2. Resolve fresh audioUrl via /api/music/resolve?id=<track_id> (use pre-resolved cache FIRST for zero-gap lock-screen transition!)
       if (targetTrack.track_id) {
-        const cachedResolved = resolvedUrlCacheRef.current.get(targetTrack.track_id);
-        if (cachedResolved?.audioUrl) {
+        const directPre =
+          nextTrackPreResolvedRef.current?.trackId === targetTrack.track_id
+            ? nextTrackPreResolvedRef.current
+            : resolvedUrlCacheRef.current.get(targetTrack.track_id);
+        if (directPre?.audioUrl) {
           retryCountRef.current = 0;
           const resolvedTrack: Track = {
             ...targetTrack,
-            audioUrl: cachedResolved.audioUrl,
-            rawAudioUrl: cachedResolved.rawAudioUrl,
-            coverUrl: cachedResolved.coverUrl || targetTrack.coverUrl,
+            audioUrl: directPre.audioUrl,
+            rawAudioUrl: directPre.rawAudioUrl,
+            coverUrl: directPre.coverUrl || targetTrack.coverUrl,
           };
           setActiveAudioOverride(resolvedTrack);
           startNativeAudio(resolvedTrack.audioUrl!, autoplay, resumeAt);
@@ -705,6 +719,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         }
         if (!autoplay && nativeAudioRef.current) nativeAudioRef.current.pause();
         if (autoplay) {
+          syncSilentKeepAlive(true);
           updateMediaSessionPlaybackState('playing');
           ensurePlaybackAudioSession();
         }
@@ -835,14 +850,24 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         if (playlist.length > 1) {
           playHistoryRef.current = [...playHistoryRef.current.slice(-49), currentIdx];
         }
-        if (isShuffleRef.current && playlist.length > 1) {
+        const planned = plannedNextIdxRef.current;
+        if (
+          typeof planned === 'number' &&
+          planned >= 0 &&
+          planned < playlist.length &&
+          (playlist.length === 1 || planned !== currentIdx)
+        ) {
+          nextIdx = planned;
+        } else if (isShuffleRef.current && playlist.length > 1) {
           do {
             nextIdx = Math.floor(Math.random() * playlist.length);
           } while (nextIdx === currentIdx);
         } else {
           nextIdx = (currentIdx + 1) % playlist.length;
         }
+        plannedNextIdxRef.current = null;
       } else if (direction === 'prev') {
+        plannedNextIdxRef.current = null;
         const popped = playHistoryRef.current.pop();
         if (typeof popped === 'number' && popped >= 0 && popped < playlist.length) {
           nextIdx = popped;
@@ -850,10 +875,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           nextIdx = (currentIdx - 1 + playlist.length) % playlist.length;
         }
       } else {
+        plannedNextIdxRef.current = null;
         nextIdx = typeof direction === 'number' ? direction : 0;
         if (nextIdx !== currentIdx && playlist.length > 1) {
           playHistoryRef.current = [...playHistoryRef.current.slice(-49), currentIdx];
         }
+      }
+
+      if (autoplay) {
+        syncSilentKeepAlive(true);
       }
 
       setCurrentTrackIndex(nextIdx);
@@ -888,7 +918,85 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     [playTrackItem]
   );
 
+  const preResolveUpcomingTrack = useCallback(async () => {
+    if (preResolveInFlightRef.current) return;
+    let list = currentPlaylistRef.current || [];
+    const idx = currentTrackIndexRef.current;
+    const active = list[idx];
+    if (!active) return;
+
+    preResolveInFlightRef.current = true;
+    try {
+      // If on the last track in queue, pre-fetch suggestions early so ended transition has zero network wait
+      if (idx >= list.length - 1 && active.track_id) {
+        try {
+          const suggestions = await fetchSongSuggestions(active.track_id, 5, active.title, active.artist);
+          if (suggestions.length > 0) {
+            const existingIds = new Set(list.map((t) => t.id));
+            const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
+            if (fresh.length > 0) {
+              list = [...list, ...fresh];
+              setCurrentPlaylist(list);
+              currentPlaylistRef.current = list;
+            }
+          }
+        } catch {
+          // Ignore early suggestion prefetch error
+        }
+      }
+
+      if (list.length === 0) return;
+
+      let targetIdx = plannedNextIdxRef.current;
+      if (
+        typeof targetIdx !== 'number' ||
+        targetIdx < 0 ||
+        targetIdx >= list.length ||
+        (list.length > 1 && targetIdx === idx)
+      ) {
+        if (isShuffleRef.current && list.length > 1) {
+          do {
+            targetIdx = Math.floor(Math.random() * list.length);
+          } while (targetIdx === idx);
+        } else {
+          targetIdx = (idx + 1) % list.length;
+        }
+        plannedNextIdxRef.current = targetIdx;
+      }
+
+      const nextCandidate = list[targetIdx];
+      if (!nextCandidate?.track_id) return;
+
+      const existing = resolvedUrlCacheRef.current.get(nextCandidate.track_id);
+      if (existing?.audioUrl) {
+        nextTrackPreResolvedRef.current = { trackId: nextCandidate.track_id, ...existing };
+        preResolvedForTrackRef.current = active.id;
+        return;
+      }
+
+      const res = await fetch(`/api/music/resolve?id=${encodeURIComponent(nextCandidate.track_id)}`);
+      if (!res.ok) return;
+      const d = await res.json();
+      if (d?.track?.audioUrl) {
+        const entry = {
+          audioUrl: d.track.audioUrl as string,
+          rawAudioUrl: d.track.rawAudioUrl as string | undefined,
+          coverUrl: d.track.coverUrl as string | undefined,
+        };
+        resolvedUrlCacheRef.current.set(nextCandidate.track_id, entry);
+        nextTrackPreResolvedRef.current = { trackId: nextCandidate.track_id, ...entry };
+        preResolvedForTrackRef.current = active.id;
+      }
+    } catch {
+      // Ignore pre-resolve error; runtime fallback in playTrackItem handles it
+    } finally {
+      preResolveInFlightRef.current = false;
+    }
+  }, []);
+
   const handleTrackCompleted = useCallback(() => {
+    // Keep silent audio alive during transition gap so OS never suspends MediaSession
+    syncSilentKeepAlive(true);
     if (repeatModeRef.current === 'one') {
       if (isNativeAudioTrack && nativeAudioRef.current) {
         userPausedRef.current = false;
@@ -915,6 +1023,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const list = currentPlaylistRef.current;
     const idx = currentTrackIndexRef.current;
     const active = list[idx];
+    // If next track (or pre-fetched suggestions) is already in queue or pre-resolved, switch synchronously with ZERO fetch wait!
+    if (plannedNextIdxRef.current !== null && list.length > 1) {
+      goToTrack('next', true);
+      return;
+    }
     if (idx >= list.length - 1 && active?.track_id) {
       fetchSongSuggestions(active.track_id, 5, active.title, active.artist).then((suggestions) => {
         if (suggestions.length > 0) {
@@ -931,7 +1044,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       return;
     }
     goToTrack('next', true);
-  }, [goToTrack, isNativeAudioTrack]);
+  }, [goToTrack, isNativeAudioTrack, syncSilentKeepAlive]);
 
   // Visibility & Focus handler: NEVER pause audio when tab hides or phone locks; only throttle/save position
   useEffect(() => {
@@ -990,6 +1103,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             if (Number.isFinite(total) && total > 0) {
               durationRef.current = total;
               updateMediaSessionPosition(total, current);
+              const activeTrackItem = currentPlaylistRef.current[currentTrackIndexRef.current];
+              // Pre-resolve upcoming track at >= 5s or >= 70% completion while active
+              if (
+                activeTrackItem &&
+                preResolvedForTrackRef.current !== activeTrackItem.id &&
+                (current / total >= 0.7 || current >= 5)
+              ) {
+                preResolveUpcomingTrack();
+              }
             }
             const now = Date.now();
             if (now - lastSavedPosAtRef.current >= 2500) {
@@ -1020,7 +1142,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     return () => {
       if (progressIntervalRef.current) window.clearInterval(progressIntervalRef.current);
     };
-  }, [isPlaying, isNativeAudioTrack, savePlaybackPosition, showNowPlaying, showLyrics]);
+  }, [isPlaying, isNativeAudioTrack, savePlaybackPosition, showNowPlaying, showLyrics, preResolveUpcomingTrack]);
 
   // Sleep Timer Logic
   const startSleepTimer = (minutes: number) => {
@@ -1070,6 +1192,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     startIdx: number = 0
   ) => {
     pendingResumeRef.current = null;
+    plannedNextIdxRef.current = null;
+    preResolvedForTrackRef.current = null;
     currentTimeRef.current = 0;
     durationRef.current = 0;
     setProgress(0);
@@ -1396,29 +1520,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           ensurePlaybackAudioSession();
           updateMediaSessionMetadata(activeAudioOverride || currentPlaylistRef.current[currentTrackIndexRef.current]);
           updateMediaSessionPlaybackState('playing');
+          syncSilentKeepAlive(false);
           setIsPlaying(true);
           setIsBuffering(false);
           pausedWhileHiddenRef.current = false;
 
-          // Pre-resolve next track so lock-screen Next starts synchronously without async fetch blocking play()
-          const list = currentPlaylistRef.current;
-          const idx = currentTrackIndexRef.current;
-          if (list && list.length > 1) {
-            const nextCandidate = list[(idx + 1) % list.length];
-            if (nextCandidate?.track_id && !resolvedUrlCacheRef.current.has(nextCandidate.track_id)) {
-              fetch(`/api/music/resolve?id=${encodeURIComponent(nextCandidate.track_id)}`)
-                .then((r) => (r.ok ? r.json() : null))
-                .then((d) => {
-                  if (d?.track?.audioUrl && nextCandidate.track_id) {
-                    resolvedUrlCacheRef.current.set(nextCandidate.track_id, {
-                      audioUrl: d.track.audioUrl,
-                      rawAudioUrl: d.track.rawAudioUrl,
-                      coverUrl: d.track.coverUrl,
-                    });
-                  }
-                })
-                .catch(() => {});
-            }
+          // Pre-resolve upcoming track 5s after playback starts (and again at 70% if needed)
+          const activeItem = currentPlaylistRef.current[currentTrackIndexRef.current];
+          if (activeItem && preResolvedForTrackRef.current !== activeItem.id) {
+            preResolveUpcomingTrack();
           }
         }}
         onWaiting={() => setIsBuffering(true)}
@@ -1439,7 +1549,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           handleTrackCompleted();
         }}
         onError={async () => {
-          // Strict rule: keep session active ('playing') and never pause while recovering stream or advancing to next track
+          // Strict rule: keep silent anchor + session active ('playing') and never pause while recovering stream or advancing to next track
+          syncSilentKeepAlive(true);
           userPausedRef.current = false;
           trackSwitchTimeRef.current = Date.now();
           ensurePlaybackAudioSession();
