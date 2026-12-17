@@ -179,11 +179,11 @@ export default defineConfig(() => {
       tailwindcss(),
       vercelApiPlugin(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         includeAssets: ['favicon.ico', 'pwa-192x192.png', 'pwa-512x512.png'],
         workbox: {
-          skipWaiting: true,
-          clientsClaim: true,
+          skipWaiting: false,
+          clientsClaim: false,
           cleanupOutdatedCaches: true,
           navigateFallbackDenylist: [/^\/api\//],
         },

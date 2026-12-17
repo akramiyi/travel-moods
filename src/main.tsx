@@ -3,22 +3,9 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 
-// Auto-update installed PWA whenever a new Service Worker is deployed
+// Service Worker updates apply cleanly on next fresh launch — NEVER force-reload an active music session on unlock!
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  let refreshing = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (refreshing) return;
-    refreshing = true;
-    window.location.reload();
-  });
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-      navigator.serviceWorker.getRegistration().then((reg) => {
-        reg?.update().catch(() => {});
-      });
-    }
-  });
+  navigator.serviceWorker.getRegistration().catch(() => {});
 }
 
 // Block two-finger pinch-to-zoom on mobile browsers (Android Chrome & iOS Safari)

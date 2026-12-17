@@ -424,7 +424,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handleMediaPlayRef = useRef<() => void>(() => {});
   const handleMediaPauseRef = useRef<() => void>(() => {});
   const handleSeekSecondsRef = useRef<(sec: number) => void>(() => {});
-  const resolvedUrlCacheRef = useRef<Map<string, { audioUrl: string; rawAudioUrl?: string; coverUrl?: string }>>(new Map());
+  const resolvedUrlCacheRef = useRef<Map<string, { audioUrl: string; rawAudioUrl?: string; coverUrl?: string; fetchedAt: number }>>(new Map());
   const nextTrackPreResolvedRef = useRef<{ trackId: string; audioUrl: string; rawAudioUrl?: string; coverUrl?: string } | null>(null);
   const plannedNextIdxRef = useRef<number | null>(null);
   const preResolvedForTrackRef = useRef<string | null>(null);
@@ -786,10 +786,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       na.play().catch((err) => {
         if (err?.name === 'AbortError') return;
         console.warn('[Native Audio Play Error]', err);
-        setIsBuffering(false);
-        if (userPausedRef.current) {
-          setIsPlaying(false);
+        if (!userPausedRef.current) {
+          // Retry once after 180ms for lock-screen / OS audio focus handoff
+          window.setTimeout(() => {
+            if (!userPausedRef.current && nativeAudioRef.current && nativeAudioRef.current.src === audioUrl) {
+              ensurePlaybackAudioSession();
+              updateMediaSessionPlaybackState('playing');
+              nativeAudioRef.current.play().catch(() => {});
+            }
+          }, 180);
+          return;
         }
+        setIsBuffering(false);
+        setIsPlaying(false);
       });
     } else {
       setIsPlaying(false);
@@ -832,10 +841,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       // 2. Resolve fresh audioUrl via /api/music/resolve?id=<track_id> (use pre-resolved cache FIRST for zero-gap lock-screen transition!)
       if (targetTrack.track_id) {
+        const cached = resolvedUrlCacheRef.current.get(targetTrack.track_id);
+        const freshCached = cached && Date.now() - cached.fetchedAt < 600_000 ? cached : undefined;
         const directPre =
           nextTrackPreResolvedRef.current?.trackId === targetTrack.track_id
             ? nextTrackPreResolvedRef.current
-            : resolvedUrlCacheRef.current.get(targetTrack.track_id);
+            : freshCached;
         if (directPre?.audioUrl) {
           retryCountRef.current = 0;
           const resolvedTrack: Track = {
@@ -874,6 +885,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 audioUrl: data.track.audioUrl,
                 rawAudioUrl: data.track.rawAudioUrl,
                 coverUrl: data.track.coverUrl,
+                fetchedAt: Date.now(),
               });
               const resolvedTrack: Track = {
                 ...targetTrack,
@@ -1101,7 +1113,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (!nextCandidate?.track_id) return;
 
       const existing = resolvedUrlCacheRef.current.get(nextCandidate.track_id);
-      if (existing?.audioUrl) {
+      if (existing?.audioUrl && Date.now() - existing.fetchedAt < 600_000) {
         nextTrackPreResolvedRef.current = { trackId: nextCandidate.track_id, ...existing };
         preResolvedForTrackRef.current = active.id;
         return;
@@ -1115,6 +1127,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           audioUrl: d.track.audioUrl as string,
           rawAudioUrl: d.track.rawAudioUrl as string | undefined,
           coverUrl: d.track.coverUrl as string | undefined,
+          fetchedAt: Date.now(),
         };
         resolvedUrlCacheRef.current.set(nextCandidate.track_id, entry);
         nextTrackPreResolvedRef.current = { trackId: nextCandidate.track_id, ...entry };
