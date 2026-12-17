@@ -359,10 +359,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const skipNextUrlPushRef = React.useRef(false);
+  const routeReadyRef = React.useRef(false);
 
   // Sync browser URL bar with current Spotify-style view (/playlist/:id, /collection/tracks, /album/:id, /artist/:id, /recents, /search/:q, /music)
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || !routeReadyRef.current) return;
     if (window.location.search.includes('song=') || window.location.search.includes('playlist=')) {
       return;
     }
@@ -477,6 +478,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     };
 
     applyRouteFromLocation(false);
+    routeReadyRef.current = true;
     const onPop = () => applyRouteFromLocation(true);
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
