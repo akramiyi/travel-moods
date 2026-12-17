@@ -80,8 +80,25 @@ async function ensureListeners(): Promise<void> {
 
   stateHandle = await NativeAudio.addListener('playbackState', (ev) => {
     if (!currentAssetId || ev.assetId !== currentAssetId) return;
-    activeCallbacks.onPlaybackState?.(ev.state);
+    const resolved = ev.state || (ev.isPlaying ? 'playing' : 'paused');
+    activeCallbacks.onPlaybackState?.(resolved);
   });
+}
+
+export async function getNativeCapPosition(): Promise<{ currentTime: number; duration: number } | null> {
+  if (!isNativeCapacitor() || !currentAssetId) return null;
+  try {
+    const [curRes, durRes] = await Promise.all([
+      NativeAudio.getCurrentTime({ assetId: currentAssetId }).catch(() => ({ currentTime: 0 })),
+      NativeAudio.getDuration({ assetId: currentAssetId }).catch(() => ({ duration: 0 })),
+    ]);
+    return {
+      currentTime: Number(curRes?.currentTime || 0),
+      duration: Number(durRes?.duration || 0),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function playNativeCapTrack(params: {
@@ -146,6 +163,13 @@ export async function playNativeCapTrack(params: {
       time: params.resumeAt && params.resumeAt > 0 ? params.resumeAt : undefined,
       volume: vol,
     });
+    // Fetch duration right after play starts so the seek bar works immediately
+    window.setTimeout(async () => {
+      const pos = await getNativeCapPosition();
+      if (pos && currentAssetId === nextId) {
+        activeCallbacks.onTimeUpdate?.(pos.currentTime, pos.duration);
+      }
+    }, 450);
   }
   return true;
 }

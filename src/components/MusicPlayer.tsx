@@ -51,6 +51,7 @@ import {
   pauseNativeCapAudio,
   resumeNativeCapAudio,
   seekNativeCapAudio,
+  getNativeCapPosition,
 } from '../utils/capacitorAudio';
 import { xaliPlaylist } from '../data/xaliPlaylist';
 import { MoodMixSelector } from './MoodMixSelector';
@@ -791,8 +792,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           }
         },
         onPlaybackState: (st) => {
-          if (st === 'paused') setIsPlaying(false);
-          else if (st === 'playing') setIsPlaying(true);
+          if (st === 'paused' || st === 'stopped') {
+            userPausedRef.current = true;
+            isPlayingRef.current = false;
+            setIsPlaying(false);
+          } else if (st === 'playing') {
+            userPausedRef.current = false;
+            isPlayingRef.current = true;
+            setIsPlaying(true);
+          }
         },
       }).catch((err) => {
         console.warn('[Capacitor NativeAudio play error]', err);
@@ -1337,6 +1345,21 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         const isHidden = document.visibilityState === 'hidden';
         const pollMs = isHidden ? 1500 : showNowPlaying || showLyrics ? 250 : 500;
         progressIntervalRef.current = window.setInterval(() => {
+          if (isNativeCapacitor()) {
+            if (document.visibilityState === 'visible') {
+              getNativeCapPosition().then((pos) => {
+                if (!pos) return;
+                currentTimeRef.current = pos.currentTime;
+                if (pos.duration > 0) durationRef.current = pos.duration;
+                setCurrentTime(pos.currentTime);
+                if (pos.duration > 0) {
+                  setDuration(pos.duration);
+                  setProgress((pos.currentTime / pos.duration) * 100);
+                }
+              });
+            }
+            return;
+          }
           if (nativeAudioRef.current) {
             const na = nativeAudioRef.current;
             const current = na.currentTime || 0;
@@ -1519,11 +1542,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         }
         if (isPlayingRef.current) {
           userPausedRef.current = true;
+          isPlayingRef.current = false;
           pauseNativeCapAudio();
           savePlaybackPosition(currentTimeRef.current || 0, durationRef.current || 0);
           setIsPlaying(false);
         } else {
           userPausedRef.current = false;
+          isPlayingRef.current = true;
           resumeNativeCapAudio();
           setIsPlaying(true);
         }
@@ -1650,7 +1675,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   const handleSeek = (newPct: number) => {
     setProgress(newPct);
-    const total = nativeAudioRef.current?.duration || durationRef.current || duration || 0;
+    let total = nativeAudioRef.current?.duration || durationRef.current || duration || 0;
+    if (total <= 0 && currentTrack?.duration && currentTrack.duration.includes(':')) {
+      const parts = currentTrack.duration.split(':').map(Number);
+      if (parts.length === 2 && !Number.isNaN(parts[0]) && !Number.isNaN(parts[1])) {
+        total = parts[0] * 60 + parts[1];
+      }
+    }
     if (total > 0) {
       handleSeekSeconds((newPct / 100) * total);
     }
