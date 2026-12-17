@@ -241,7 +241,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   });
   const [bgStatusBanner, setBgStatusBanner] = useState<string | null>(null);
-  const [likeToast, setLikeToast] = useState<{ track: Track; added: boolean; nonce: number } | null>(null);
+  const [likeToast, setLikeToast] = useState<{ track: Track; added: boolean; message?: string; nonce: number } | null>(null);
   const [savePickerTrack, setSavePickerTrack] = useState<Track | null>(null);
   const likeToastTimerRef = useRef<number | null>(null);
 
@@ -2913,24 +2913,26 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             <Heart className={`w-3.5 h-3.5 ${likeToast.added ? 'fill-current' : ''}`} />
           </span>
           <span className="text-[13px] font-semibold text-black whitespace-nowrap truncate">
-            {likeToast.added ? 'Added to Liked Songs.' : 'Removed from Liked Songs.'}
+            {likeToast.message || (likeToast.added ? 'Added to Liked Songs.' : 'Removed from Liked Songs.')}
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              const target = likeToast.track;
-              if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
-              setLikeToast(null);
-              if (likeToast.added) {
-                setSavePickerTrack(target);
-              } else {
-                toggleLikeTrack(target, true);
-              }
-            }}
-            className="text-[13px] font-bold text-[#15803d] hover:text-[#166534] hover:underline cursor-pointer shrink-0 pl-1"
-          >
-            {likeToast.added ? 'Change' : 'Undo'}
-          </button>
+          {!likeToast.message && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = likeToast.track;
+                if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
+                setLikeToast(null);
+                if (likeToast.added) {
+                  setSavePickerTrack(target);
+                } else {
+                  toggleLikeTrack(target, true);
+                }
+              }}
+              className="text-[13px] font-bold text-[#15803d] hover:text-[#166534] hover:underline cursor-pointer shrink-0 pl-1"
+            >
+              {likeToast.added ? 'Change' : 'Undo'}
+            </button>
+          )}
         </div>
       )}
 
@@ -2942,10 +2944,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         likedSongs={likedSongs}
         onLikedChange={setLikedSongs}
         onRequireAuth={onRequireAuth}
-        onShowToast={(_msg, trk, added) => {
+        onShowToast={(msg, trk, added) => {
           if (!trk) return;
           if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
-          setLikeToast({ track: trk, added: Boolean(added), nonce: Date.now() });
+          setLikeToast({ track: trk, added: Boolean(added), message: msg || undefined, nonce: Date.now() });
           likeToastTimerRef.current = window.setTimeout(() => setLikeToast(null), 4200);
         }}
       />

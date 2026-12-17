@@ -53,6 +53,7 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
   const [creatingNew, setCreatingNew] = useState(false);
   const [newPlName, setNewPlName] = useState('');
   const [saving, setSaving] = useState(false);
+  const newPlInputRef = useRef<HTMLInputElement | null>(null);
 
   // Mobile draggable sheet state: half (~56vh) <-> full (100dvh)
   const [isExpanded, setIsExpanded] = useState(false);
@@ -140,33 +141,131 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
     });
   };
 
-  const handleCreateNewPlaylist = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!user) {
-      onRequireAuth?.('Please sign up or sign in to create playlists.');
+  const handleDesktopAutoCreatePlaylist = async () => {
+    if (!user || !track || saving) {
+      if (!user) onRequireAuth?.('Please sign up or sign in to create playlists.');
       return;
     }
-    const name =
-      newPlName.trim() || `My Playlist #${playlists.length + 1}`;
-    const created = await createPlaylistInDb(user.id, name);
-    if (!created) return;
-    await addTrackToPlaylistInDb(user.id, created.id, track);
-    const withTrack: CustomPlaylist = { ...created, tracks: [track] };
-    const nextPlaylists = [withTrack, ...playlists];
-    setPlaylists(nextPlaylists);
+    setSaving(true);
+    try {
+      const autoName = track.title?.trim() || `My Playlist #${playlists.length + 1}`;
+      const created = await createPlaylistInDb(user.id, autoName);
+      if (!created) return;
+      await addTrackToPlaylistInDb(user.id, created.id, track);
+      const withTrack: CustomPlaylist = { ...created, tracks: [track] };
+      const nextPlaylists = [withTrack, ...playlists];
+      setPlaylists(nextPlaylists);
+      try {
+        localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(nextPlaylists));
+        window.dispatchEvent(new CustomEvent('travel-moods-playlists-updated'));
+      } catch {
+        // Ignore
+      }
+      onShowToast?.(`Added to ${autoName}`, track, true);
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleMobileCreateNamedPlaylist = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!user || !track || saving) {
+      if (!user) onRequireAuth?.('Please sign up or sign in to create playlists.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const name = newPlName.trim() || track.title?.trim() || `My Playlist #${playlists.length + 1}`;
+      const created = await createPlaylistInDb(user.id, name);
+      if (!created) return;
+      await addTrackToPlaylistInDb(user.id, created.id, track);
+      const withTrack: CustomPlaylist = { ...created, tracks: [track] };
+      const nextPlaylists = [withTrack, ...playlists];
+      setPlaylists(nextPlaylists);
+      try {
+        localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(nextPlaylists));
+        window.dispatchEvent(new CustomEvent('travel-moods-playlists-updated'));
+      } catch {
+        // Ignore
+      }
+      setCreatingNew(false);
+      onShowToast?.(`Added to ${name}.`, track, true);
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Mobile half-sheet: tapping Liked Songs or any playlist immediately saves/removes without needing Done
+  const handleInstantToggleLiked = async () => {
+    if (!user || !track) {
+      if (!user) onRequireAuth?.('Please sign up or sign in to like songs.');
+      return;
+    }
+    const currentlyLiked = likedSongs.some((t) => isSameTrack(t, track));
+    const nextLiked = currentlyLiked
+      ? likedSongs.filter((t) => !isSameTrack(t, track))
+      : [track, ...likedSongs];
+    setDraftLiked(!currentlyLiked);
+    if (currentlyLiked) {
+      await removeLikedSongFromDb(user.id, track.id);
+    } else {
+      await upsertLikedSongInDb(user.id, track);
+    }
+    try {
+      localStorage.setItem('travel_moods_liked_songs', JSON.stringify(nextLiked));
+    } catch {
+      // Ignore
+    }
+    onLikedChange(nextLiked);
+    window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
+    onShowToast?.(
+      !currentlyLiked ? 'Added to Liked Songs.' : 'Removed from Liked Songs.',
+      track,
+      !currentlyLiked
+    );
+  };
+
+  const handleInstantTogglePlaylist = async (pl: CustomPlaylist) => {
+    if (!user || !track) {
+      if (!user) onRequireAuth?.('Please sign up or sign in to edit playlists.');
+      return;
+    }
+    const wasIn = pl.tracks.some((t) => isSameTrack(t, track));
     setDraftPlaylistIds((prev) => {
       const next = new Set(prev);
-      next.add(created.id);
+      if (wasIn) next.delete(pl.id);
+      else next.add(pl.id);
       return next;
     });
+    if (wasIn) {
+      await removeTrackFromPlaylistInDb(user.id, pl.id, track.id);
+    } else {
+      await addTrackToPlaylistInDb(user.id, pl.id, track);
+    }
+    const nextPlaylists = playlists.map((item) =>
+      item.id === pl.id
+        ? {
+            ...item,
+            tracks: wasIn
+              ? item.tracks.filter((t) => !isSameTrack(t, track))
+              : [...item.tracks, track],
+          }
+        : item
+    );
+    setPlaylists(nextPlaylists);
     try {
       localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(nextPlaylists));
       window.dispatchEvent(new CustomEvent('travel-moods-playlists-updated'));
     } catch {
       // Ignore
     }
-    setCreatingNew(false);
-    setNewPlName('');
+    onShowToast?.(
+      wasIn ? `Removed from ${pl.name}.` : `Added to ${pl.name}.`,
+      track,
+      !wasIn
+    );
   };
 
   const handleDone = async () => {
@@ -230,11 +329,7 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
       }
 
       if (draftLiked !== initialLiked) {
-        onShowToast?.(
-          draftLiked ? 'Added to Liked Songs.' : 'Removed from Liked Songs.',
-          track,
-          draftLiked
-        );
+        onShowToast?.('', track, draftLiked);
       } else if (playlistsChanged) {
         onShowToast?.('Saved playlist changes.', track, true);
       }
@@ -292,33 +387,15 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
               className="w-full bg-[#3e3e3e] text-white placeholder:text-[#b3b3b3] text-xs rounded pl-8 pr-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-white/25"
             />
           </div>
-          {creatingNew ? (
-            <form onSubmit={handleCreateNewPlaylist} className="flex items-center gap-2 pt-0.5">
-              <input
-                type="text"
-                autoFocus
-                value={newPlName}
-                onChange={(e) => setNewPlName(e.target.value)}
-                placeholder={`My Playlist #${playlists.length + 1}`}
-                className="flex-1 bg-[#121212] text-white text-xs px-2.5 py-1.5 rounded border border-white/20 focus:outline-none focus:border-[#1ed760]"
-              />
-              <button
-                type="submit"
-                className="px-3 py-1 rounded-full bg-[#1ed760] text-black text-xs font-bold cursor-pointer"
-              >
-                Create
-              </button>
-            </form>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setCreatingNew(true)}
-              className="w-full flex items-center gap-2.5 py-1 text-left text-[13px] font-semibold text-white hover:text-white/90 cursor-pointer"
-            >
-              <Plus className="w-4 h-4 text-[#b3b3b3]" />
-              <span>New playlist</span>
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleDesktopAutoCreatePlaylist}
+            className="w-full flex items-center gap-2.5 py-1 text-left text-[13px] font-semibold text-white hover:text-white/90 cursor-pointer disabled:opacity-50"
+          >
+            <Plus className="w-4 h-4 text-[#b3b3b3]" />
+            <span>{saving ? 'Creating...' : 'New playlist'}</span>
+          </button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
@@ -470,29 +547,54 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
           <h3 className="text-base font-black text-white">Saved in</h3>
           <button
             type="button"
-            onClick={() => setCreatingNew((p) => !p)}
+            onClick={() => {
+              setNewPlName(track.title || '');
+              setCreatingNew(true);
+              window.setTimeout(() => {
+                newPlInputRef.current?.focus();
+                newPlInputRef.current?.select();
+              }, 30);
+            }}
             className="text-xs font-bold text-[#1ed760] cursor-pointer"
           >
             New playlist
           </button>
         </div>
 
+        {/* Mobile Full-Screen "Give your playlist a name" Modal (Pic 3) */}
         {creatingNew && (
-          <form onSubmit={handleCreateNewPlaylist} className="px-4 pb-3 flex items-center gap-2 shrink-0">
+          <form
+            onSubmit={handleMobileCreateNamedPlaylist}
+            className="fixed inset-0 z-[130] bg-gradient-to-b from-[#4a4a4a] via-[#2b2b2b] to-[#1a1a1a] flex flex-col items-center justify-center px-8 gap-8"
+          >
+            <h3 className="text-xl font-black text-white text-center">
+              Give your playlist a name
+            </h3>
             <input
+              ref={newPlInputRef}
               type="text"
               autoFocus
               value={newPlName}
               onChange={(e) => setNewPlName(e.target.value)}
-              placeholder={`My Playlist #${playlists.length + 1}`}
-              className="flex-1 bg-[#121212] text-white text-sm px-3 py-2 rounded-lg border border-white/20 focus:outline-none focus:border-[#1ed760]"
+              placeholder={track.title || 'My Playlist'}
+              className="w-full max-w-xs bg-transparent border-b border-white/40 focus:border-white text-center text-2xl font-black text-white pb-2 focus:outline-none selection:bg-white/30"
             />
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-full bg-[#1ed760] text-black text-xs font-bold cursor-pointer"
-            >
-              Create
-            </button>
+            <div className="flex items-center gap-4 pt-2">
+              <button
+                type="button"
+                onClick={() => setCreatingNew(false)}
+                className="px-7 py-2.5 rounded-full border border-white/35 text-sm font-bold text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-7 py-2.5 rounded-full bg-[#1ed760] text-black text-sm font-bold cursor-pointer disabled:opacity-50"
+              >
+                {saving ? 'Creating...' : 'Create'}
+              </button>
+            </div>
           </form>
         )}
 
@@ -501,7 +603,10 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
           {/* Liked Songs Row */}
           <button
             type="button"
-            onClick={() => setDraftLiked((p) => !p)}
+            onClick={() => {
+              if (isExpanded) setDraftLiked((p) => !p);
+              else handleInstantToggleLiked();
+            }}
             className="w-full flex items-center gap-3 py-1.5 text-left cursor-pointer"
           >
             <div className="w-12 h-12 rounded bg-gradient-to-br from-[#450af5] to-[#c4efd9] flex items-center justify-center shrink-0 text-white">
@@ -559,7 +664,10 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
               <button
                 key={pl.id}
                 type="button"
-                onClick={() => togglePlaylistDraft(pl.id)}
+                onClick={() => {
+                  if (isExpanded) togglePlaylistDraft(pl.id);
+                  else handleInstantTogglePlaylist(pl);
+                }}
                 className="w-full flex items-center gap-3 py-1.5 text-left cursor-pointer"
               >
                 <div className="w-12 h-12 rounded overflow-hidden bg-[#282828] flex items-center justify-center shrink-0">
@@ -599,7 +707,14 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
           {isExpanded && (
             <button
               type="button"
-              onClick={() => setCreatingNew(true)}
+              onClick={() => {
+                setNewPlName(track.title || '');
+                setCreatingNew(true);
+                window.setTimeout(() => {
+                  newPlInputRef.current?.focus();
+                  newPlInputRef.current?.select();
+                }, 30);
+              }}
               className="w-full flex items-center gap-3 py-2 text-left cursor-pointer"
             >
               <div className="w-12 h-12 rounded bg-[#282828] flex items-center justify-center shrink-0 text-white">
@@ -610,17 +725,19 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
           )}
         </div>
 
-        {/* Bottom Green Done Pill (Mobile) */}
-        <div className="px-4 py-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] bg-[#181818] border-t border-white/10 flex items-center justify-center shrink-0">
-          <button
-            type="button"
-            disabled={saving}
-            onClick={handleDone}
-            className="px-8 py-2.5 rounded-full bg-[#1ed760] text-black text-sm font-bold cursor-pointer active:scale-95 transition-transform"
-          >
-            {saving ? 'Saving...' : 'Done'}
-          </button>
-        </div>
+        {/* Bottom Green Done Pill (Mobile — ONLY shown when dragged up to Full-Screen!) */}
+        {isExpanded && (
+          <div className="px-4 py-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] bg-[#181818] border-t border-white/10 flex items-center justify-center shrink-0">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleDone}
+              className="px-8 py-2.5 rounded-full bg-[#1ed760] text-black text-sm font-bold cursor-pointer active:scale-95 transition-transform"
+            >
+              {saving ? 'Saving...' : 'Done'}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
