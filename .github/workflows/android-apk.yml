@@ -10,6 +10,7 @@ on:
       - 'android/**'
       - 'capacitor.config.ts'
       - 'package.json'
+      - '.github/workflows/android-apk.yml'
 
 jobs:
   build-android-apk:
@@ -24,7 +25,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: 'npm'
 
       - name: Setup Java 21 (required by Capacitor Android)
         uses: actions/setup-java@v4
@@ -32,14 +32,20 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Build web app & sync Capacitor Android
-        run: npm run build && npx cap sync android
+      - name: Install dependencies (Linux-safe)
+        run: npm install --no-audit --no-fund
 
-      - name: Grant gradlew permission
-        run: chmod +x android/gradlew
+      - name: Build web app
+        run: npm run build
+
+      - name: Sync Capacitor Android
+        run: npx cap sync android
+
+      - name: Prepare gradlew (LF + executable)
+        run: sed -i 's/\r$//' android/gradlew && chmod +x android/gradlew
 
       - name: Build Debug APK (Free, no keystore required)
         working-directory: android
