@@ -928,7 +928,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       const seen = new Set<string>();
       const merged: Track[] = [];
       for (const item of [...res.tracks, ...localMatches]) {
-        const key = normalizeTrackKey(item);
+        const primaryArtist = (item.artist || '').split(',')[0]?.trim().toLowerCase() || '';
+        const key = `${normalizeTrackKey(item)}::${primaryArtist}`;
         if (!seen.has(key)) {
           seen.add(key);
           merged.push(item);

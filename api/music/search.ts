@@ -1,6 +1,4 @@
-import { searchCatalogTracks } from '../_lib/musicService.js';
-
-const DEFAULT_SEARCH_API_BASE = 'https://saavn-api-rust.vercel.app/api/search/songs';
+const DEFAULT_SEARCH_API_BASE = 'https://saavn-api-alpha.vercel.app/api/search/songs';
 
 function decodeHtmlEntities(text: unknown): string {
   if (typeof text !== 'string') return '';
@@ -20,6 +18,64 @@ function formatDuration(seconds: unknown): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
+function normalizeBaseTitle(title: string): string {
+  return title
+    .replace(/\s*\(From\s+.*?\)/gi, '')
+    .replace(/\s*\[From\s+.*?\]/gi, '')
+    .replace(/\s*\([^)]*(remix|lofi|lo-fi|slowed|reverb|unplugged|reprise|cover|version|mashup|sped up|instrumental)[^)]*\)/gi, '')
+    .replace(/\s*\[.*?\]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizePrimaryArtist(artist: string): string {
+  return artist.split(',')[0]?.trim().toLowerCase() || '';
+}
+
+function scoreTrackRelevance(track: { title: string; artist: string; playCount: number }, rawQuery: string): number {
+  const q = rawQuery.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const baseTitle = normalizeBaseTitle(track.title);
+  const fullTitleLower = track.title.toLowerCase();
+  const artistLower = track.artist.toLowerCase();
+  const combined = `${baseTitle} ${artistLower}`;
+
+  let score = 0;
+
+  if (q && baseTitle === q) {
+    score += 52;
+  } else if (q && baseTitle.startsWith(q)) {
+    score += 40;
+  } else if (q && baseTitle.includes(q)) {
+    score += 30;
+  } else if (q) {
+    const qWords = q.split(/\s+/).filter(Boolean);
+    const matched = qWords.filter((w) => combined.includes(w)).length;
+    if (qWords.length > 0) {
+      score += (matched / qWords.length) * 24;
+    }
+  }
+
+  // Popularity boost: puts 28M-play original songs well above 1-play or 20K-play covers
+  score += Math.log10(Math.max(0, track.playCount) + 10) * 6;
+
+  // Slight bonus for official soundtrack tags like (From "Movie")
+  if (/\(from\s+["']?[^)]+/i.test(track.title)) {
+    score += 4;
+  }
+
+  // Gently penalize secondary versions unless the user explicitly searched for them
+  const variantMatch = fullTitleLower.match(
+    /\b(reprise|remix|lofi|lo-fi|slowed|reverb|unplugged|mashup|sped up|instrumental|karaoke|cover|8d|ringtone)\b/i
+  );
+  if (variantMatch && !q.includes(variantMatch[1].toLowerCase())) {
+    score -= 7;
+  }
+
+  return score;
+}
+
 export default async function handler(req: any, res: any) {
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method Not Allowed' });
@@ -30,11 +86,11 @@ export default async function handler(req: any, res: any) {
     const limit = parseInt(String(req.query?.limit || '15'), 10) || 15;
 
     if (query) {
-      const language = String(req.query?.language || 'hindi').trim();
       const apiBase = (process.env.MUSIC_SEARCH_API_BASE || DEFAULT_SEARCH_API_BASE).replace(/\/+$/, '');
+      const upstreamLimit = Math.min(40, Math.max(limit * 2, 30));
       try {
         const upstreamRes = await fetch(
-          `${apiBase}?query=${encodeURIComponent(query)}&limit=${limit}&language=${encodeURIComponent(language)}`,
+          `${apiBase}?query=${encodeURIComponent(query)}&limit=${upstreamLimit}`,
           { headers: { Accept: 'application/json' } }
         );
 
@@ -47,8 +103,7 @@ export default async function handler(req: any, res: any) {
             : [];
 
           if (results.length > 0) {
-            console.log('[Music Search] Raw item sample:', JSON.stringify(results[0]).slice(0, 400));
-            const tracks = results.map((item: any) => {
+            const mapped = results.map((item: any) => {
               const songId = String(item?.id || item?.songId || item?.track_id || '');
               const images = Array.isArray(item?.image) ? item.image : [];
               const coverUrl =
@@ -70,12 +125,16 @@ export default async function handler(req: any, res: any) {
                 (typeof item?.downloadUrl === 'string' ? item.downloadUrl : '') ||
                 '';
 
+              const title = decodeHtmlEntities(item?.title || item?.song || item?.name || 'Unknown Track');
+              const artist = decodeHtmlEntities(primaryArtist);
+              const playCount = Number(item?.playCount || 0) || 0;
+
               return {
                 id: songId,
                 track_id: songId,
                 youtubeId: songId,
-                title: decodeHtmlEntities(item?.title || item?.song || item?.name || 'Unknown Track'),
-                artist: decodeHtmlEntities(primaryArtist),
+                title,
+                artist,
                 album: decodeHtmlEntities(item?.album?.name || item?.album || 'Single'),
                 year: item?.year ? String(item.year) : '',
                 duration: formatDuration(item?.duration),
@@ -83,11 +142,32 @@ export default async function handler(req: any, res: any) {
                 stream_url: rawStreamUrl,
                 audioUrl: rawStreamUrl ? `/api/music/stream?url=${encodeURIComponent(rawStreamUrl)}` : '',
                 lyricsSnippet: '',
+                playCount,
               };
             });
 
+            // Deduplicate identical album-compilation duplicates (same title + primary artist) keeping highest playCount
+            const byId = new Set<string>();
+            const bestByArtistTitle = new Map<string, (typeof mapped)[number]>();
+            for (const tr of mapped) {
+              if (!tr.id || byId.has(tr.id)) continue;
+              byId.add(tr.id);
+              const baseTitle = normalizeBaseTitle(tr.title);
+              const hasVariant = /\(([^)]*(reprise|remix|lofi|lo-fi|slowed|unplugged|mashup|sped up|instrumental)[^)]*)\)/i.test(tr.title);
+              const key = `${baseTitle}${hasVariant ? `::${tr.title.toLowerCase()}` : ''}::${normalizePrimaryArtist(tr.artist)}`;
+              const prev = bestByArtistTitle.get(key);
+              if (!prev || tr.playCount > prev.playCount) {
+                bestByArtistTitle.set(key, tr);
+              }
+            }
+
+            const ranked = Array.from(bestByArtistTitle.values())
+              .sort((a, b) => scoreTrackRelevance(b, query) - scoreTrackRelevance(a, query))
+              .slice(0, limit)
+              .map(({ playCount: _pc, ...rest }) => rest);
+
             return res.status(200).json({
-              tracks,
+              tracks: ranked,
               provider: 'jiosaavn-mirror',
               hasJamendoKey: Boolean(process.env.JAMENDO_CLIENT_ID),
             });
