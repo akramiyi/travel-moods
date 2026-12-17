@@ -52,7 +52,9 @@ import {
   PanelRightClose,
   PanelRightOpen,
   MoreHorizontal,
+  Download,
 } from 'lucide-react';
+import { ANDROID_APK_URL, isNativeCapacitor } from '../utils/capacitorAudio';
 import {
   User as SupabaseUser,
   CustomPlaylist,
@@ -1764,8 +1766,21 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           </form>
         </div>
 
-        {/* Right: Now Playing Toggle + User Avatar / Sign In */}
+        {/* Right: Now Playing Toggle + Android APK + User Avatar / Sign In */}
         <div className="flex items-center gap-2 shrink-0">
+          {!isNativeCapacitor() && (
+            <a
+              href={ANDROID_APK_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              download="travel-moods.apk"
+              className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] border border-white/15 text-xs font-bold text-white transition-colors"
+              title="Download Android APK (Allow Install from Unknown Sources)"
+            >
+              <Download className="w-3.5 h-3.5 text-[#1ed760]" />
+              <span>Download Android APK</span>
+            </a>
+          )}
           {rightSidebarCollapsed && activeTrack && activeTrack.id !== 'placeholder' && (
             <button
               type="button"

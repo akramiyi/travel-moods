@@ -3,6 +3,10 @@ import { NativeAudio } from '@capgo/capacitor-native-audio';
 
 const PRODUCTION_API_ORIGIN = 'https://travel-moods.vercel.app';
 
+export const ANDROID_APK_URL =
+  import.meta.env.VITE_ANDROID_APK_URL ||
+  'https://github.com/akramiyi/travel-moods/releases/latest/download/travel-moods.apk';
+
 export function isNativeCapacitor(): boolean {
   try {
     return Capacitor.isNativePlatform();

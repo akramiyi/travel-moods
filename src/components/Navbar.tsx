@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { ExternalLink, Radio, Music2, User as UserIcon } from 'lucide-react';
+import { ExternalLink, Radio, Music2, User as UserIcon, Download } from 'lucide-react';
+import { ANDROID_APK_URL, isNativeCapacitor } from '../utils/capacitorAudio';
 import type { User } from '../utils/supabaseClient';
 
 interface NavbarProps {
@@ -104,6 +105,21 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* Top Right: Spotify & YT Music High-Contrast Links (Moods Tab Only) */}
       {activeTab === 'moods' ? (
         <div className="flex items-center gap-1 sm:gap-2 text-xs font-medium shrink-0">
+          {!isNativeCapacitor() && (
+            <a
+              href={ANDROID_APK_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              download="travel-moods.apk"
+              tabIndex={isHidden ? -1 : 0}
+              className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black font-bold transition-all hover:scale-105 shadow-md"
+              title="Download Android APK (Enable 'Allow Install from Unknown Sources' if prompted)"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden text-[11px]">APK</span>
+              <span className="hidden sm:inline text-xs">Download Android APK</span>
+            </a>
+          )}
           <a
             href="https://open.spotify.com/playlist/2AVjI8Z57bqMJVtU3V9X1Q"
             target="_blank"
@@ -133,7 +149,21 @@ export const Navbar: React.FC<NavbarProps> = ({
           </a>
         </div>
       ) : (
-        <div className="pointer-events-auto flex items-center justify-end shrink-0">
+        <div className="pointer-events-auto flex items-center justify-end gap-1.5 shrink-0">
+          {!isNativeCapacitor() && (
+            <a
+              href={ANDROID_APK_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              download="travel-moods.apk"
+              tabIndex={isHidden ? -1 : 0}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black font-bold text-[11px] shadow-md transition-transform hover:scale-105"
+              title="Download Android APK (Allow Install from Unknown Sources)"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span>APK</span>
+            </a>
+          )}
           {onOpenAuth && (
             <button
               type="button"
