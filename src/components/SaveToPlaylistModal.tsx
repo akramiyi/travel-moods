@@ -498,6 +498,9 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
       >
         {/* Top Drag Handle Pill (Hold & Drag UP -> Full-Screen, Drag DOWN -> Collapse/Close) */}
         <div
+          role="button"
+          tabIndex={0}
+          aria-label={isExpanded ? 'Collapse playlist sheet' : 'Expand playlist sheet'}
           onTouchStart={(e) => {
             dragStartYRef.current = e.touches[0]?.clientY ?? null;
           }}
@@ -690,7 +693,11 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-bold text-white truncate">{pl.name}</p>
                   <p className="text-xs text-[#b3b3b3]">
-                    {pl.tracks.length === 0 ? 'Empty' : `${pl.tracks.length} songs`}
+                    {pl.tracks.length === 0
+                      ? 'Empty'
+                      : pl.tracks.length === 1
+                      ? '1 song'
+                      : `${pl.tracks.length} songs`}
                   </p>
                 </div>
                 <span
