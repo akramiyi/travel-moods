@@ -224,6 +224,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [sleepTimerDisplay, setSleepTimerDisplay] = useState<string>('');
   const [showSleepMenu, setShowSleepMenu] = useState<boolean>(false);
   const [eqPreset, setEqPreset] = useState<EqPresetKey>('flat');
+  const eqPresetRef = useRef<EqPresetKey>('flat');
   const [showEqMenu, setShowEqMenu] = useState<boolean>(false);
   const [showLyrics, setShowLyrics] = useState<boolean>(false);
   const [showNowPlaying, setShowNowPlaying] = useState<boolean>(false);
@@ -618,11 +619,31 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   }, []);
 
+  const hasBufferedAhead = (na: HTMLAudioElement, minSec = 1.0): boolean => {
+    try {
+      const cur = na.currentTime || 0;
+      for (let i = 0; i < na.buffered.length; i++) {
+        if (na.buffered.start(i) <= cur + 0.5 && na.buffered.end(i) - cur >= minSec) {
+          return true;
+        }
+      }
+    } catch {
+      // Ignore
+    }
+    return false;
+  };
+
+  const maybeAttachEq = useCallback((na: HTMLAudioElement) => {
+    if (eqPresetRef.current !== 'flat' && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      equalizerRef.current.attach(na);
+    }
+  }, []);
+
   const recoverStalledStream = useCallback((forceReload = false) => {
     const na = nativeAudioRef.current;
     if (!na || !isPlayingRef.current || userPausedRef.current) return;
     const now = Date.now();
-    if (now - lastStallRecoveryAtRef.current < 3000) return;
+    if (now - lastStallRecoveryAtRef.current < 6000) return;
     lastStallRecoveryAtRef.current = now;
 
     ensurePlaybackAudioSession();
@@ -632,9 +653,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const url = lastAudioUrlRef.current || na.src;
     const lastKnownTime = currentTimeRef.current || na.currentTime || 0;
 
-    if (!forceReload && na.readyState >= 2 && url && na.src === url) {
-      equalizerRef.current.attach(na);
-      na.play().catch(() => {});
+    // Never reload src or disturb an already-buffered stream — only call play() if paused
+    if ((!forceReload || hasBufferedAhead(na, 1.0)) && url && na.src === url) {
+      if (na.paused) {
+        maybeAttachEq(na);
+        na.play().catch(() => {});
+      }
       return;
     }
 
@@ -651,10 +675,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         };
         na.addEventListener('loadedmetadata', restorePos, { once: true });
       }
-      equalizerRef.current.attach(na);
+      maybeAttachEq(na);
       na.play().catch(() => {});
     }
-  }, [playbackSpeed, syncSilentKeepAlive]);
+  }, [maybeAttachEq, playbackSpeed, syncSilentKeepAlive]);
 
   const startNativeAudio = useCallback((audioUrl: string, autoplay: boolean, resumeAt = 0) => {
     const na = nativeAudioRef.current;
@@ -697,7 +721,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       updateMediaSessionPlaybackState('playing');
       setIsBuffering(true);
       setIsPlaying(true);
-      equalizerRef.current.attach(na);
+      maybeAttachEq(na);
       na.play().catch((err) => {
         if (err?.name === 'AbortError') return;
         console.warn('[Native Audio Play Error]', err);
@@ -1070,8 +1094,24 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const list = currentPlaylistRef.current;
     const idx = currentTrackIndexRef.current;
     const active = list[idx];
-    // If next track (or pre-fetched suggestions) is already in queue or pre-resolved, switch synchronously with ZERO fetch wait!
-    if (plannedNextIdxRef.current !== null && list.length > 1) {
+    // Strict rule: if playlist has >1 tracks, switch synchronously on ended with ZERO await; top up suggestions in background if near end
+    if (list.length > 1) {
+      if (idx >= list.length - 2 && active?.track_id) {
+        fetchSongSuggestions(active.track_id, 5, active.title, active.artist)
+          .then((suggestions) => {
+            if (suggestions.length > 0) {
+              const curList = currentPlaylistRef.current;
+              const existingIds = new Set(curList.map((t) => t.id));
+              const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
+              if (fresh.length > 0) {
+                const updated = [...curList, ...fresh];
+                setCurrentPlaylist(updated);
+                currentPlaylistRef.current = updated;
+              }
+            }
+          })
+          .catch(() => {});
+      }
       goToTrack('next', true);
       return;
     }
@@ -1152,12 +1192,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             } else if (
               isPlayingRef.current &&
               !userPausedRef.current &&
-              now - trackSwitchTimeRef.current >= 2500 &&
-              now - lastWatchdogPosRef.current.wallAt >= 1500 &&
-              (na.paused || na.readyState < 3)
+              now - trackSwitchTimeRef.current >= 4000 &&
+              now - lastWatchdogPosRef.current.wallAt >= 3000
             ) {
-              // Watchdog: stalled or OS-paused > 1.5s without user pause -> recover stream & resume
-              recoverStalledStream(na.readyState < 2 || na.networkState === 3);
+              // Watchdog: only resume if OS unexpectedly paused, or reload ONLY if buffer truly ran dry for >=3s
+              if (na.paused) {
+                recoverStalledStream(false);
+              } else if (!hasBufferedAhead(na, 0.5) && (na.readyState < 2 || na.networkState === 3)) {
+                recoverStalledStream(true);
+              }
             }
             currentTimeRef.current = current;
             if (Number.isFinite(total) && total > 0) {
@@ -1317,7 +1360,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           userPausedRef.current = false;
           ensurePlaybackAudioSession();
           updateMediaSessionPlaybackState('playing');
-          equalizerRef.current.attach(na);
+          maybeAttachEq(na);
           na.play().catch(() => {});
           setIsPlaying(true);
         } else {
@@ -1428,7 +1471,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     ensurePlaybackAudioSession();
     const na = nativeAudioRef.current;
     if (na && na.src && na.src !== window.location.href) {
-      equalizerRef.current.attach(na);
+      maybeAttachEq(na);
       na.play().catch(() => {});
       setIsPlaying(true);
       updateMediaSessionPlaybackState('playing');
@@ -1539,7 +1582,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   };
 
   const handleSelectEq = (key: EqPresetKey) => {
+    eqPresetRef.current = key;
     setEqPreset(key);
+    if (key !== 'flat' && nativeAudioRef.current) {
+      equalizerRef.current.attach(nativeAudioRef.current);
+    }
     equalizerRef.current.setPreset(key);
     setShowEqMenu(false);
   };
@@ -1599,7 +1646,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         }}
         onWaiting={() => setIsBuffering(true)}
         onStalled={() => {
-          if (isPlayingRef.current && !userPausedRef.current) {
+          const na = nativeAudioRef.current;
+          if (!na || !isPlayingRef.current || userPausedRef.current) return;
+          if (na.paused) {
+            recoverStalledStream(false);
+          } else if (!hasBufferedAhead(na, 0.5)) {
             recoverStalledStream(true);
           }
         }}

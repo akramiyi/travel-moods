@@ -76,6 +76,8 @@ export function updateMediaSessionMetadata(track: Track | undefined) {
   }
 }
 
+let sharedActiveAudioCtx: AudioContext | null = null;
+
 export function ensurePlaybackAudioSession() {
   if (typeof navigator === 'undefined') return;
   try {
@@ -85,6 +87,13 @@ export function ensurePlaybackAudioSession() {
     }
   } catch {
     // Ignore on browsers without AudioSession API
+  }
+  try {
+    if (sharedActiveAudioCtx && sharedActiveAudioCtx.state === 'suspended') {
+      sharedActiveAudioCtx.resume().catch(() => {});
+    }
+  } catch {
+    // Ignore
   }
 }
 
@@ -194,14 +203,15 @@ export class AudioEqualizer {
       return;
     }
 
-    // iOS Safari/WebKit suspends AudioContext on lock/background or routes HTMLAudioElement to silence
-    // when createMediaElementSource is attached. Keep native iOS audio pipeline unattached.
+    // Mobile browsers (Android & iOS) throttle Web Audio AudioContext when screen is locked,
+    // causing background freeze and "tic-tic" underruns if <audio> is routed through createMediaElementSource.
+    // Bypass Web Audio graph on mobile so <audio> outputs directly through hardware OS audio pipeline.
     if (typeof navigator !== 'undefined') {
       const ua = navigator.userAgent || '';
-      const isIOS =
-        /iPad|iPhone|iPod/.test(ua) ||
+      const isMobile =
+        /Android|iPad|iPhone|iPod/.test(ua) ||
         (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-      if (isIOS) return;
+      if (isMobile) return;
     }
 
     try {
@@ -212,6 +222,7 @@ export class AudioEqualizer {
 
       const ctx = this.ctx || new AudioCtx();
       this.ctx = ctx;
+      sharedActiveAudioCtx = ctx;
 
       const source = ctx.createMediaElementSource(audioEl);
       const low = ctx.createBiquadFilter();
