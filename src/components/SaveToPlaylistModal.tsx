@@ -272,38 +272,28 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[115] bg-black/60 backdrop-blur-[2px] flex items-end md:items-center justify-center md:p-4"
+      className="fixed inset-0 z-[115] bg-black/60 md:bg-transparent flex items-end md:items-end justify-center md:justify-end md:pr-[18vw] md:pb-24"
       onClick={onClose}
     >
-      {/* Desktop Popover / Modal (Pics 2 & 3) */}
+      {/* Desktop Popover (Exact Spotify Style & Position) */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className="hidden md:flex flex-col w-[350px] max-h-[75vh] rounded-xl bg-[#242424] border border-white/10 shadow-[0_20px_60px_rgba(0,0,0,0.75)] text-white overflow-hidden"
+        className="hidden md:flex flex-col w-[300px] max-h-[68vh] rounded-lg bg-[#282828] border border-white/5 shadow-[0_16px_48px_rgba(0,0,0,0.75)] text-white overflow-hidden"
       >
-        <div className="px-4 pt-4 pb-2.5 space-y-2.5 border-b border-white/10">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-white">Add to playlist</h3>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className="p-1 rounded-full text-[#b3b3b3] hover:text-white hover:bg-white/10 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+        <div className="px-3.5 pt-3.5 pb-2 space-y-2.5 border-b border-white/10">
+          <h3 className="text-[11px] font-bold text-[#b3b3b3]">Add to playlist</h3>
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#b3b3b3] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-[#b3b3b3] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Find a playlist"
-              className="w-full bg-[#3a3a3a] text-white placeholder:text-[#b3b3b3] text-xs rounded-md pl-8 pr-3 py-2 focus:outline-none focus:ring-1 focus:ring-white/30"
+              className="w-full bg-[#3e3e3e] text-white placeholder:text-[#b3b3b3] text-xs rounded pl-8 pr-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-white/25"
             />
           </div>
           {creatingNew ? (
-            <form onSubmit={handleCreateNewPlaylist} className="flex items-center gap-2 pt-1">
+            <form onSubmit={handleCreateNewPlaylist} className="flex items-center gap-2 pt-0.5">
               <input
                 type="text"
                 autoFocus
@@ -314,7 +304,7 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
               />
               <button
                 type="submit"
-                className="px-3 py-1.5 rounded-full bg-[#1ed760] text-black text-xs font-bold cursor-pointer"
+                className="px-3 py-1 rounded-full bg-[#1ed760] text-black text-xs font-bold cursor-pointer"
               >
                 Create
               </button>
@@ -323,31 +313,28 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
             <button
               type="button"
               onClick={() => setCreatingNew(true)}
-              className="w-full flex items-center gap-2.5 py-1.5 text-left text-xs font-semibold text-white hover:text-[#1ed760] cursor-pointer"
+              className="w-full flex items-center gap-2.5 py-1 text-left text-[13px] font-semibold text-white hover:text-white/90 cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-4 h-4 text-[#b3b3b3]" />
               <span>New playlist</span>
             </button>
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
+        <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
           {/* Liked Songs Row */}
           <button
             type="button"
             onClick={() => setDraftLiked((p) => !p)}
-            className="w-full flex items-center gap-3 p-2 rounded-md hover:bg-white/10 text-left cursor-pointer transition-colors"
+            className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded hover:bg-white/10 text-left cursor-pointer transition-colors"
           >
-            <div className="w-10 h-10 rounded bg-gradient-to-br from-[#450af5] to-[#c4efd9] flex items-center justify-center shrink-0 text-white">
-              <Heart className="w-4 h-4 fill-current" />
+            <div className="w-8 h-8 rounded bg-gradient-to-br from-[#450af5] to-[#c4efd9] flex items-center justify-center shrink-0 text-white">
+              <Heart className="w-3.5 h-3.5 fill-current" />
             </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-[13px] font-semibold text-white truncate">Liked Songs</p>
-              <p className="text-[11px] text-[#b3b3b3]">{likedSongs.length} songs</p>
-            </div>
+            <p className="text-[13px] font-medium text-white truncate flex-1">Liked Songs</p>
             <Pin className="w-3.5 h-3.5 text-[#1ed760] shrink-0 rotate-45" />
             <span
-              className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+              className={`w-[18px] h-[18px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
                 draftLiked
                   ? 'bg-[#1ed760] text-black'
                   : 'border border-white/40 text-transparent'
@@ -365,17 +352,22 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
                 key={pl.id}
                 type="button"
                 onClick={() => togglePlaylistDraft(pl.id)}
-                className="w-full flex items-center gap-3 p-2 rounded-md hover:bg-white/10 text-left cursor-pointer transition-colors"
+                className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded hover:bg-white/10 text-left cursor-pointer transition-colors"
               >
-                {renderPlaylistThumb(pl)}
-                <div className="min-w-0 flex-1">
-                  <p className="text-[13px] font-semibold text-white truncate">{pl.name}</p>
-                  <p className="text-[11px] text-[#b3b3b3]">
-                    {pl.tracks.length === 0 ? 'Empty' : `${pl.tracks.length} songs`}
-                  </p>
-                </div>
+                {pl.coverUrl || pl.tracks[0]?.coverUrl ? (
+                  <img
+                    src={pl.coverUrl || pl.tracks[0]?.coverUrl}
+                    alt={pl.name}
+                    className="w-8 h-8 rounded object-cover shrink-0 bg-[#282828]"
+                  />
+                ) : (
+                  <div className="w-8 h-8 rounded bg-[#333333] flex items-center justify-center shrink-0 text-[#b3b3b3]">
+                    <Music className="w-3.5 h-3.5" />
+                  </div>
+                )}
+                <p className="text-[13px] font-medium text-white truncate flex-1">{pl.name}</p>
                 <span
-                  className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-[18px] h-[18px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
                     checked
                       ? 'bg-[#1ed760] text-black'
                       : 'border border-white/40 text-transparent'
@@ -388,26 +380,24 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
           })}
         </div>
 
-        <div className="px-4 py-3 border-t border-white/10 flex items-center justify-end gap-2 bg-[#1f1f1f]">
+        <div className="px-3.5 py-2.5 border-t border-white/10 flex items-center justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 rounded-full text-xs font-bold text-[#b3b3b3] hover:text-white cursor-pointer"
+            className="px-3 py-1 rounded-full text-xs font-bold text-white/90 hover:text-white cursor-pointer"
           >
             Cancel
           </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={handleDone}
-            className={`px-5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-all ${
-              hasChanges
-                ? 'bg-white text-black hover:scale-105'
-                : 'bg-white/20 text-white hover:bg-white/30'
-            }`}
-          >
-            {saving ? 'Saving...' : 'Done'}
-          </button>
+          {hasChanges && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleDone}
+              className="px-4 py-1 rounded-full text-xs font-bold bg-white text-black hover:scale-105 cursor-pointer transition-transform"
+            >
+              {saving ? 'Saving...' : 'Done'}
+            </button>
+          )}
         </div>
       </div>
 
