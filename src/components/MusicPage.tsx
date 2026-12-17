@@ -201,8 +201,20 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         // Ignore
       }
     };
+    const syncPlaylists = () => {
+      try {
+        const raw = localStorage.getItem('travel_moods_custom_playlists');
+        if (raw) setCustomPlaylists(JSON.parse(raw));
+      } catch {
+        // Ignore
+      }
+    };
     window.addEventListener('travel-moods-likes-updated', syncLikes);
-    return () => window.removeEventListener('travel-moods-likes-updated', syncLikes);
+    window.addEventListener('travel-moods-playlists-updated', syncPlaylists);
+    return () => {
+      window.removeEventListener('travel-moods-likes-updated', syncLikes);
+      window.removeEventListener('travel-moods-playlists-updated', syncPlaylists);
+    };
   }, []);
 
   const [customPlaylists, setCustomPlaylists] = useState<CustomPlaylist[]>(() => {
@@ -614,6 +626,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
   const toggleLikeFromRow = (track: Track) => {
     if (!requireAuth('Please sign up or sign in to like songs.')) return;
+    if (likedSongs.some((t) => isSameTrack(t, track))) {
+      window.dispatchEvent(new CustomEvent('travel-moods-open-save-picker', { detail: { track } }));
+      return;
+    }
     setLikedSongs((prev) => {
       const exists = prev.some((t) => isSameTrack(t, track));
       const next = exists ? prev.filter((t) => !isSameTrack(t, track)) : [track, ...prev];

@@ -50,6 +50,7 @@ import { BackgroundRadioTab } from './BackgroundRadioTab';
 import { LyricsModal } from './LyricsModal';
 import { ExploreSection } from './ExploreSection';
 import { NowPlayingModal } from './NowPlayingModal';
+import { SaveToPlaylistModal } from './SaveToPlaylistModal';
 import { Track } from '../types';
 import {
   User,
@@ -241,6 +242,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   });
   const [bgStatusBanner, setBgStatusBanner] = useState<string | null>(null);
   const [likeToast, setLikeToast] = useState<{ track: Track; added: boolean; nonce: number } | null>(null);
+  const [savePickerTrack, setSavePickerTrack] = useState<Track | null>(null);
   const likeToastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -261,11 +263,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         setLikeToast(null);
       }, 4200);
     };
+    const handleOpenPicker = (e: Event) => {
+      const detail = (e as CustomEvent<{ track: Track }>).detail;
+      if (detail?.track) {
+        setSavePickerTrack(detail.track);
+      }
+    };
     window.addEventListener('travel-moods-likes-updated', syncLikes);
     window.addEventListener('travel-moods-like-toast', handleToast);
+    window.addEventListener('travel-moods-open-save-picker', handleOpenPicker);
     return () => {
       window.removeEventListener('travel-moods-likes-updated', syncLikes);
       window.removeEventListener('travel-moods-like-toast', handleToast);
+      window.removeEventListener('travel-moods-open-save-picker', handleOpenPicker);
       if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
     };
   }, []);
@@ -319,15 +329,22 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   }, [activeAudioOverride, currentPlaylist, currentTrackIndex, currentPlaylistName, onActiveTrackChange]);
 
   const toggleLikeTrack = useCallback(
-    (track: Track, skipToast = false) => {
+    (track: Track, forceToggle = false) => {
       if (!track || track.id === 'placeholder') return;
       if (!user) {
         onRequireAuth?.('Please sign up or sign in to like songs.');
         return;
       }
+      const isMatch = (a: Track, b: Track) =>
+        a.id === b.id || Boolean(a.track_id && b.track_id && a.track_id === b.track_id);
+
+      // Spotify behavior: 2nd tap on an already-liked song opens "Add to playlist / Saved in" panel
+      if (!forceToggle && likedSongs.some((t) => isMatch(t, track))) {
+        setSavePickerTrack(track);
+        return;
+      }
+
       setLikedSongs((prev) => {
-        const isMatch = (a: Track, b: Track) =>
-          a.id === b.id || Boolean(a.track_id && b.track_id && a.track_id === b.track_id);
         const exists = prev.some((t) => isMatch(t, track));
         const next = exists ? prev.filter((t) => !isMatch(t, track)) : [track, ...prev];
         if (exists) removeLikedSongFromDb(user.id, track.id);
@@ -336,7 +353,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           localStorage.setItem('travel_moods_liked_songs', JSON.stringify(next));
           queueMicrotask(() => {
             window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
-            if (!skipToast) {
+            if (!forceToggle) {
               window.dispatchEvent(
                 new CustomEvent('travel-moods-like-toast', { detail: { track, added: !exists } })
               );
@@ -348,7 +365,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         return next;
       });
     },
-    [user, onRequireAuth]
+    [user, onRequireAuth, likedSongs]
   );
 
   // Background & Screen Wake Lock States
@@ -2878,7 +2895,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           </div>
         </div>
       )}
-      {/* Spotify-Style Floating Liked Songs Toast with Undo Button */}
+      {/* Spotify-Style Floating Liked Songs Toast with Change / Undo */}
       {likeToast && (
         <div
           key={likeToast.nonce}
@@ -2904,14 +2921,34 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               const target = likeToast.track;
               if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
               setLikeToast(null);
-              toggleLikeTrack(target, true);
+              if (likeToast.added) {
+                setSavePickerTrack(target);
+              } else {
+                toggleLikeTrack(target, true);
+              }
             }}
             className="text-[13px] font-bold text-[#15803d] hover:text-[#166534] hover:underline cursor-pointer shrink-0 pl-1"
           >
-            Undo
+            {likeToast.added ? 'Change' : 'Undo'}
           </button>
         </div>
       )}
+
+      <SaveToPlaylistModal
+        track={savePickerTrack}
+        isOpen={Boolean(savePickerTrack)}
+        onClose={() => setSavePickerTrack(null)}
+        user={user}
+        likedSongs={likedSongs}
+        onLikedChange={setLikedSongs}
+        onRequireAuth={onRequireAuth}
+        onShowToast={(_msg, trk, added) => {
+          if (!trk) return;
+          if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
+          setLikeToast({ track: trk, added: Boolean(added), nonce: Date.now() });
+          likeToastTimerRef.current = window.setTimeout(() => setLikeToast(null), 4200);
+        }}
+      />
 
       <NowPlayingModal
         isOpen={showNowPlaying}

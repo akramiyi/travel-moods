@@ -1,0 +1,637 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  Search,
+  Plus,
+  Check,
+  Heart,
+  Pin,
+  Music,
+  ArrowUpDown,
+  X,
+} from 'lucide-react';
+import { Track } from '../types';
+import {
+  User,
+  CustomPlaylist,
+  fetchUserPlaylistsFromDb,
+  createPlaylistInDb,
+  addTrackToPlaylistInDb,
+  removeTrackFromPlaylistInDb,
+  upsertLikedSongInDb,
+  removeLikedSongFromDb,
+} from '../utils/supabaseClient';
+
+interface SaveToPlaylistModalProps {
+  track: Track | null;
+  isOpen: boolean;
+  onClose: () => void;
+  user: User | null | undefined;
+  likedSongs: Track[];
+  onLikedChange: (nextLiked: Track[]) => void;
+  onRequireAuth?: (msg?: string) => void;
+  onShowToast?: (message: string, track?: Track, added?: boolean) => void;
+}
+
+const isSameTrack = (a: Track, b: Track) =>
+  a.id === b.id || Boolean(a.track_id && b.track_id && a.track_id === b.track_id);
+
+export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
+  track,
+  isOpen,
+  onClose,
+  user,
+  likedSongs,
+  onLikedChange,
+  onRequireAuth,
+  onShowToast,
+}) => {
+  const [playlists, setPlaylists] = useState<CustomPlaylist[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortAZ, setSortAZ] = useState(false);
+  const [draftLiked, setDraftLiked] = useState(false);
+  const [draftPlaylistIds, setDraftPlaylistIds] = useState<Set<string>>(new Set());
+  const [creatingNew, setCreatingNew] = useState(false);
+  const [newPlName, setNewPlName] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  // Mobile draggable sheet state: half (~56vh) <-> full (100dvh)
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [dragDeltaY, setDragDeltaY] = useState(0);
+  const dragStartYRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || !track) return;
+    setSearchQuery('');
+    setCreatingNew(false);
+    setNewPlName('');
+    setIsExpanded(false);
+    setDragDeltaY(0);
+
+    const initialLiked = likedSongs.some((t) => isSameTrack(t, track));
+    setDraftLiked(initialLiked);
+
+    let localPls: CustomPlaylist[] = [];
+    try {
+      const raw = localStorage.getItem('travel_moods_custom_playlists');
+      if (raw) localPls = JSON.parse(raw);
+    } catch {
+      localPls = [];
+    }
+    setPlaylists(localPls);
+    setDraftPlaylistIds(
+      new Set(
+        localPls
+          .filter((pl) => pl.tracks.some((t) => isSameTrack(t, track)))
+          .map((pl) => pl.id)
+      )
+    );
+
+    if (user) {
+      fetchUserPlaylistsFromDb(user.id).then((dbPls) => {
+        if (dbPls && dbPls.length > 0) {
+          setPlaylists(dbPls);
+          try {
+            localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(dbPls));
+          } catch {
+            // Ignore
+          }
+          setDraftPlaylistIds(
+            new Set(
+              dbPls
+                .filter((pl) => pl.tracks.some((t) => isSameTrack(t, track)))
+                .map((pl) => pl.id)
+            )
+          );
+        }
+      });
+    }
+  }, [isOpen, track?.id, user]);
+
+  const filteredPlaylists = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    let list = playlists.filter((pl) =>
+      q ? pl.name.toLowerCase().includes(q) : true
+    );
+    if (sortAZ) {
+      list = [...list].sort((a, b) => a.name.localeCompare(b.name));
+    }
+    return list;
+  }, [playlists, searchQuery, sortAZ]);
+
+  if (!isOpen || !track) return null;
+
+  const initialLiked = likedSongs.some((t) => isSameTrack(t, track));
+  const initialPlIds = new Set(
+    playlists
+      .filter((pl) => pl.tracks.some((t) => isSameTrack(t, track)))
+      .map((pl) => pl.id)
+  );
+  const hasChanges =
+    draftLiked !== initialLiked ||
+    draftPlaylistIds.size !== initialPlIds.size ||
+    Array.from(draftPlaylistIds).some((id) => !initialPlIds.has(id));
+
+  const togglePlaylistDraft = (plId: string) => {
+    setDraftPlaylistIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(plId)) next.delete(plId);
+      else next.add(plId);
+      return next;
+    });
+  };
+
+  const handleCreateNewPlaylist = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!user) {
+      onRequireAuth?.('Please sign up or sign in to create playlists.');
+      return;
+    }
+    const name =
+      newPlName.trim() || `My Playlist #${playlists.length + 1}`;
+    const created = await createPlaylistInDb(user.id, name);
+    if (!created) return;
+    await addTrackToPlaylistInDb(user.id, created.id, track);
+    const withTrack: CustomPlaylist = { ...created, tracks: [track] };
+    const nextPlaylists = [withTrack, ...playlists];
+    setPlaylists(nextPlaylists);
+    setDraftPlaylistIds((prev) => {
+      const next = new Set(prev);
+      next.add(created.id);
+      return next;
+    });
+    try {
+      localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(nextPlaylists));
+      window.dispatchEvent(new CustomEvent('travel-moods-playlists-updated'));
+    } catch {
+      // Ignore
+    }
+    setCreatingNew(false);
+    setNewPlName('');
+  };
+
+  const handleDone = async () => {
+    if (!user) {
+      onRequireAuth?.('Please sign up or sign in to save songs.');
+      return;
+    }
+    setSaving(true);
+    try {
+      // 1. Apply Liked Songs change
+      if (draftLiked !== initialLiked) {
+        const nextLiked = draftLiked
+          ? [track, ...likedSongs.filter((t) => !isSameTrack(t, track))]
+          : likedSongs.filter((t) => !isSameTrack(t, track));
+        if (draftLiked) {
+          await upsertLikedSongInDb(user.id, track);
+        } else {
+          await removeLikedSongFromDb(user.id, track.id);
+        }
+        try {
+          localStorage.setItem('travel_moods_liked_songs', JSON.stringify(nextLiked));
+        } catch {
+          // Ignore
+        }
+        onLikedChange(nextLiked);
+        window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
+      }
+
+      // 2. Apply Custom Playlists changes
+      let playlistsChanged = false;
+      const updatedPlaylists = await Promise.all(
+        playlists.map(async (pl) => {
+          const wasIn = pl.tracks.some((t) => isSameTrack(t, track));
+          const shouldBeIn = draftPlaylistIds.has(pl.id);
+          if (wasIn === shouldBeIn) return pl;
+          playlistsChanged = true;
+          if (shouldBeIn) {
+            await addTrackToPlaylistInDb(user.id, pl.id, track);
+            return { ...pl, tracks: [...pl.tracks, track] };
+          } else {
+            await removeTrackFromPlaylistInDb(user.id, pl.id, track.id);
+            return {
+              ...pl,
+              tracks: pl.tracks.filter((t) => !isSameTrack(t, track)),
+            };
+          }
+        })
+      );
+
+      if (playlistsChanged) {
+        setPlaylists(updatedPlaylists);
+        try {
+          localStorage.setItem(
+            'travel_moods_custom_playlists',
+            JSON.stringify(updatedPlaylists)
+          );
+          window.dispatchEvent(new CustomEvent('travel-moods-playlists-updated'));
+        } catch {
+          // Ignore
+        }
+      }
+
+      if (draftLiked !== initialLiked) {
+        onShowToast?.(
+          draftLiked ? 'Added to Liked Songs.' : 'Removed from Liked Songs.',
+          track,
+          draftLiked
+        );
+      } else if (playlistsChanged) {
+        onShowToast?.('Saved playlist changes.', track, true);
+      }
+    } finally {
+      setSaving(false);
+      onClose();
+    }
+  };
+
+  const renderPlaylistThumb = (pl: CustomPlaylist) => {
+    if (pl.coverUrl) {
+      return (
+        <img
+          src={pl.coverUrl}
+          alt={pl.name}
+          className="w-10 h-10 rounded object-cover shrink-0 bg-[#282828]"
+        />
+      );
+    }
+    if (pl.tracks[0]?.coverUrl) {
+      return (
+        <img
+          src={pl.tracks[0].coverUrl}
+          alt={pl.name}
+          className="w-10 h-10 rounded object-cover shrink-0 bg-[#282828]"
+        />
+      );
+    }
+    return (
+      <div className="w-10 h-10 rounded bg-[#282828] flex items-center justify-center shrink-0 text-[#b3b3b3]">
+        <Music className="w-4 h-4" />
+      </div>
+    );
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[115] bg-black/60 backdrop-blur-[2px] flex items-end md:items-center justify-center md:p-4"
+      onClick={onClose}
+    >
+      {/* Desktop Popover / Modal (Pics 2 & 3) */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="hidden md:flex flex-col w-[350px] max-h-[75vh] rounded-xl bg-[#242424] border border-white/10 shadow-[0_20px_60px_rgba(0,0,0,0.75)] text-white overflow-hidden"
+      >
+        <div className="px-4 pt-4 pb-2.5 space-y-2.5 border-b border-white/10">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-white">Add to playlist</h3>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="p-1 rounded-full text-[#b3b3b3] hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[#b3b3b3] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Find a playlist"
+              className="w-full bg-[#3a3a3a] text-white placeholder:text-[#b3b3b3] text-xs rounded-md pl-8 pr-3 py-2 focus:outline-none focus:ring-1 focus:ring-white/30"
+            />
+          </div>
+          {creatingNew ? (
+            <form onSubmit={handleCreateNewPlaylist} className="flex items-center gap-2 pt-1">
+              <input
+                type="text"
+                autoFocus
+                value={newPlName}
+                onChange={(e) => setNewPlName(e.target.value)}
+                placeholder={`My Playlist #${playlists.length + 1}`}
+                className="flex-1 bg-[#121212] text-white text-xs px-2.5 py-1.5 rounded border border-white/20 focus:outline-none focus:border-[#1ed760]"
+              />
+              <button
+                type="submit"
+                className="px-3 py-1.5 rounded-full bg-[#1ed760] text-black text-xs font-bold cursor-pointer"
+              >
+                Create
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setCreatingNew(true)}
+              className="w-full flex items-center gap-2.5 py-1.5 text-left text-xs font-semibold text-white hover:text-[#1ed760] cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>New playlist</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
+          {/* Liked Songs Row */}
+          <button
+            type="button"
+            onClick={() => setDraftLiked((p) => !p)}
+            className="w-full flex items-center gap-3 p-2 rounded-md hover:bg-white/10 text-left cursor-pointer transition-colors"
+          >
+            <div className="w-10 h-10 rounded bg-gradient-to-br from-[#450af5] to-[#c4efd9] flex items-center justify-center shrink-0 text-white">
+              <Heart className="w-4 h-4 fill-current" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[13px] font-semibold text-white truncate">Liked Songs</p>
+              <p className="text-[11px] text-[#b3b3b3]">{likedSongs.length} songs</p>
+            </div>
+            <Pin className="w-3.5 h-3.5 text-[#1ed760] shrink-0 rotate-45" />
+            <span
+              className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                draftLiked
+                  ? 'bg-[#1ed760] text-black'
+                  : 'border border-white/40 text-transparent'
+              }`}
+            >
+              <Check className="w-3 h-3 stroke-[3]" />
+            </span>
+          </button>
+
+          {/* Custom Playlists */}
+          {filteredPlaylists.map((pl) => {
+            const checked = draftPlaylistIds.has(pl.id);
+            return (
+              <button
+                key={pl.id}
+                type="button"
+                onClick={() => togglePlaylistDraft(pl.id)}
+                className="w-full flex items-center gap-3 p-2 rounded-md hover:bg-white/10 text-left cursor-pointer transition-colors"
+              >
+                {renderPlaylistThumb(pl)}
+                <div className="min-w-0 flex-1">
+                  <p className="text-[13px] font-semibold text-white truncate">{pl.name}</p>
+                  <p className="text-[11px] text-[#b3b3b3]">
+                    {pl.tracks.length === 0 ? 'Empty' : `${pl.tracks.length} songs`}
+                  </p>
+                </div>
+                <span
+                  className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                    checked
+                      ? 'bg-[#1ed760] text-black'
+                      : 'border border-white/40 text-transparent'
+                  }`}
+                >
+                  <Check className="w-3 h-3 stroke-[3]" />
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="px-4 py-3 border-t border-white/10 flex items-center justify-end gap-2 bg-[#1f1f1f]">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-1.5 rounded-full text-xs font-bold text-[#b3b3b3] hover:text-white cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleDone}
+            className={`px-5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-all ${
+              hasChanges
+                ? 'bg-white text-black hover:scale-105'
+                : 'bg-white/20 text-white hover:bg-white/30'
+            }`}
+          >
+            {saving ? 'Saving...' : 'Done'}
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile Draggable Bottom Sheet -> Full-Screen (Pics 5 & 6) */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          transform: dragDeltaY !== 0 ? `translateY(${dragDeltaY}px)` : undefined,
+        }}
+        className={`md:hidden w-full bg-[#1f1f1f] text-white flex flex-col overflow-hidden shadow-2xl transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          isExpanded
+            ? 'h-[100dvh] rounded-none pt-[max(0.75rem,env(safe-area-inset-top))]'
+            : 'h-[58dvh] rounded-t-2xl'
+        }`}
+      >
+        {/* Top Drag Handle Pill (Hold & Drag UP -> Full-Screen, Drag DOWN -> Collapse/Close) */}
+        <div
+          onTouchStart={(e) => {
+            dragStartYRef.current = e.touches[0]?.clientY ?? null;
+          }}
+          onTouchMove={(e) => {
+            if (dragStartYRef.current === null) return;
+            const curY = e.touches[0]?.clientY ?? dragStartYRef.current;
+            const delta = curY - dragStartYRef.current;
+            if (!isExpanded && delta < 0) {
+              setDragDeltaY(Math.max(-140, delta * 0.45));
+            } else if (delta > 0) {
+              setDragDeltaY(Math.min(180, delta * 0.6));
+            }
+          }}
+          onTouchEnd={() => {
+            if (dragDeltaY < -35) {
+              setIsExpanded(true);
+            } else if (dragDeltaY > 45) {
+              if (isExpanded) setIsExpanded(false);
+              else onClose();
+            }
+            setDragDeltaY(0);
+            dragStartYRef.current = null;
+          }}
+          onClick={() => setIsExpanded((p) => !p)}
+          className="w-full pt-2.5 pb-2 flex justify-center cursor-grab active:cursor-grabbing shrink-0 touch-none"
+        >
+          <span className="w-10 h-1 rounded-full bg-white/35" />
+        </div>
+
+        {/* Full-screen top bar (Cancel / Done) */}
+        {isExpanded && (
+          <div className="px-4 pb-2 flex items-center justify-between text-sm font-bold shrink-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-white/85 hover:text-white cursor-pointer py-1"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleDone}
+              className="text-white hover:text-[#1ed760] cursor-pointer py-1"
+            >
+              {saving ? 'Saving...' : 'Done'}
+            </button>
+          </div>
+        )}
+
+        {/* Sheet Header: Saved in + New playlist */}
+        <div className="px-4 pb-3 flex items-center justify-between shrink-0">
+          <h3 className="text-base font-black text-white">Saved in</h3>
+          <button
+            type="button"
+            onClick={() => setCreatingNew((p) => !p)}
+            className="text-xs font-bold text-[#1ed760] cursor-pointer"
+          >
+            New playlist
+          </button>
+        </div>
+
+        {creatingNew && (
+          <form onSubmit={handleCreateNewPlaylist} className="px-4 pb-3 flex items-center gap-2 shrink-0">
+            <input
+              type="text"
+              autoFocus
+              value={newPlName}
+              onChange={(e) => setNewPlName(e.target.value)}
+              placeholder={`My Playlist #${playlists.length + 1}`}
+              className="flex-1 bg-[#121212] text-white text-sm px-3 py-2 rounded-lg border border-white/20 focus:outline-none focus:border-[#1ed760]"
+            />
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-full bg-[#1ed760] text-black text-xs font-bold cursor-pointer"
+            >
+              Create
+            </button>
+          </form>
+        )}
+
+        {/* Scrollable Playlists Content */}
+        <div className="flex-1 overflow-y-auto px-4 pb-6 space-y-2.5">
+          {/* Liked Songs Row */}
+          <button
+            type="button"
+            onClick={() => setDraftLiked((p) => !p)}
+            className="w-full flex items-center gap-3 py-1.5 text-left cursor-pointer"
+          >
+            <div className="w-12 h-12 rounded bg-gradient-to-br from-[#450af5] to-[#c4efd9] flex items-center justify-center shrink-0 text-white">
+              <Heart className="w-5 h-5 fill-current" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold text-white truncate">Liked Songs</p>
+              <p className="text-xs text-[#b3b3b3]">{likedSongs.length} songs</p>
+            </div>
+            <span
+              className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                draftLiked
+                  ? 'bg-[#1ed760] text-black'
+                  : 'border border-white/40 text-white'
+              }`}
+            >
+              {draftLiked ? (
+                <Check className="w-3.5 h-3.5 stroke-[3]" />
+              ) : (
+                <Plus className="w-3.5 h-3.5" />
+              )}
+            </span>
+          </button>
+
+          {/* Search & Sort row (shown when expanded or >3 playlists) */}
+          {(isExpanded || playlists.length > 3) && (
+            <div className="flex items-center gap-2 pt-1 pb-1">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-[#b3b3b3] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Find playlist"
+                  className="w-full bg-[#2e2e2e] text-white placeholder:text-[#b3b3b3] text-xs rounded-md pl-9 pr-3 py-2 focus:outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setSortAZ((p) => !p)}
+                className={`px-3 py-2 rounded-md text-xs font-bold inline-flex items-center gap-1 cursor-pointer ${
+                  sortAZ ? 'bg-white text-black' : 'bg-[#2e2e2e] text-white'
+                }`}
+              >
+                <ArrowUpDown className="w-3.5 h-3.5" />
+                <span>Sort</span>
+              </button>
+            </div>
+          )}
+
+          {/* Custom Playlists */}
+          {filteredPlaylists.map((pl) => {
+            const checked = draftPlaylistIds.has(pl.id);
+            return (
+              <button
+                key={pl.id}
+                type="button"
+                onClick={() => togglePlaylistDraft(pl.id)}
+                className="w-full flex items-center gap-3 py-1.5 text-left cursor-pointer"
+              >
+                <div className="w-12 h-12 rounded overflow-hidden bg-[#282828] flex items-center justify-center shrink-0">
+                  {pl.coverUrl || pl.tracks[0]?.coverUrl ? (
+                    <img
+                      src={pl.coverUrl || pl.tracks[0]?.coverUrl}
+                      alt={pl.name}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Music className="w-5 h-5 text-[#b3b3b3]" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold text-white truncate">{pl.name}</p>
+                  <p className="text-xs text-[#b3b3b3]">
+                    {pl.tracks.length === 0 ? 'Empty' : `${pl.tracks.length} songs`}
+                  </p>
+                </div>
+                <span
+                  className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                    checked
+                      ? 'bg-[#1ed760] text-black'
+                      : 'border border-white/40 text-white'
+                  }`}
+                >
+                  {checked ? (
+                    <Check className="w-3.5 h-3.5 stroke-[3]" />
+                  ) : (
+                    <Plus className="w-3.5 h-3.5" />
+                  )}
+                </span>
+              </button>
+            );
+          })}
+
+          {isExpanded && (
+            <button
+              type="button"
+              onClick={() => setCreatingNew(true)}
+              className="w-full flex items-center gap-3 py-2 text-left cursor-pointer"
+            >
+              <div className="w-12 h-12 rounded bg-[#282828] flex items-center justify-center shrink-0 text-white">
+                <Plus className="w-5 h-5" />
+              </div>
+              <span className="text-sm font-bold text-white">New playlist</span>
+            </button>
+          )}
+        </div>
+
+        {/* Bottom Green Done Pill (Mobile) */}
+        <div className="px-4 py-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] bg-[#181818] border-t border-white/10 flex items-center justify-center shrink-0">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleDone}
+            className="px-8 py-2.5 rounded-full bg-[#1ed760] text-black text-sm font-bold cursor-pointer active:scale-95 transition-transform"
+          >
+            {saving ? 'Saving...' : 'Done'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
