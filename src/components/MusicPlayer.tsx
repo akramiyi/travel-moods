@@ -28,6 +28,7 @@ import {
   ListPlus,
   Plus,
   Check,
+  Heart,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -239,6 +240,35 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   });
   const [bgStatusBanner, setBgStatusBanner] = useState<string | null>(null);
+  const [likeToast, setLikeToast] = useState<{ track: Track; added: boolean; nonce: number } | null>(null);
+  const likeToastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const syncLikes = () => {
+      try {
+        const raw = localStorage.getItem('travel_moods_liked_songs');
+        setLikedSongs(raw ? JSON.parse(raw) : []);
+      } catch {
+        // Ignore
+      }
+    };
+    const handleToast = (e: Event) => {
+      const detail = (e as CustomEvent<{ track: Track; added: boolean }>).detail;
+      if (!detail?.track) return;
+      if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
+      setLikeToast({ track: detail.track, added: detail.added, nonce: Date.now() });
+      likeToastTimerRef.current = window.setTimeout(() => {
+        setLikeToast(null);
+      }, 4200);
+    };
+    window.addEventListener('travel-moods-likes-updated', syncLikes);
+    window.addEventListener('travel-moods-like-toast', handleToast);
+    return () => {
+      window.removeEventListener('travel-moods-likes-updated', syncLikes);
+      window.removeEventListener('travel-moods-like-toast', handleToast);
+      if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!user) return;
@@ -289,20 +319,29 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   }, [activeAudioOverride, currentPlaylist, currentTrackIndex, currentPlaylistName, onActiveTrackChange]);
 
   const toggleLikeTrack = useCallback(
-    (track: Track) => {
+    (track: Track, skipToast = false) => {
       if (!track || track.id === 'placeholder') return;
       if (!user) {
         onRequireAuth?.('Please sign up or sign in to like songs.');
         return;
       }
       setLikedSongs((prev) => {
-        const exists = prev.some((t) => t.id === track.id);
-        const next = exists ? prev.filter((t) => t.id !== track.id) : [track, ...prev];
+        const isMatch = (a: Track, b: Track) =>
+          a.id === b.id || Boolean(a.track_id && b.track_id && a.track_id === b.track_id);
+        const exists = prev.some((t) => isMatch(t, track));
+        const next = exists ? prev.filter((t) => !isMatch(t, track)) : [track, ...prev];
         if (exists) removeLikedSongFromDb(user.id, track.id);
         else upsertLikedSongInDb(user.id, track);
         try {
           localStorage.setItem('travel_moods_liked_songs', JSON.stringify(next));
-          window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
+          queueMicrotask(() => {
+            window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
+            if (!skipToast) {
+              window.dispatchEvent(
+                new CustomEvent('travel-moods-like-toast', { detail: { track, added: !exists } })
+              );
+            }
+          });
         } catch {
           // Ignore storage quota errors
         }
@@ -2839,6 +2878,41 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           </div>
         </div>
       )}
+      {/* Spotify-Style Floating Liked Songs Toast with Undo Button */}
+      {likeToast && (
+        <div
+          key={likeToast.nonce}
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-[128px] lg:bottom-[86px] left-1/2 -translate-x-1/2 z-[110] flex items-center gap-3 px-3.5 py-2.5 rounded-lg bg-white text-black shadow-[0_12px_36px_rgba(0,0,0,0.55)] max-w-[92vw] animate-fade-in"
+        >
+          <span
+            className={`w-6 h-6 rounded flex items-center justify-center shrink-0 ${
+              likeToast.added
+                ? 'bg-gradient-to-br from-[#450af5] to-[#8e8ee5] text-white'
+                : 'bg-neutral-200 text-neutral-700'
+            }`}
+          >
+            <Heart className={`w-3.5 h-3.5 ${likeToast.added ? 'fill-current' : ''}`} />
+          </span>
+          <span className="text-[13px] font-semibold text-black whitespace-nowrap truncate">
+            {likeToast.added ? 'Added to Liked Songs.' : 'Removed from Liked Songs.'}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const target = likeToast.track;
+              if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
+              setLikeToast(null);
+              toggleLikeTrack(target, true);
+            }}
+            className="text-[13px] font-bold text-[#15803d] hover:text-[#166534] hover:underline cursor-pointer shrink-0 pl-1"
+          >
+            Undo
+          </button>
+        </div>
+      )}
+
       <NowPlayingModal
         isOpen={showNowPlaying}
         onClose={() => setShowNowPlaying(false)}

@@ -621,7 +621,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       else upsertLikedSongInDb(user!.id, track);
       try {
         localStorage.setItem('travel_moods_liked_songs', JSON.stringify(next));
-        window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
+        queueMicrotask(() => {
+          window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
+          window.dispatchEvent(
+            new CustomEvent('travel-moods-like-toast', { detail: { track, added: !exists } })
+          );
+        });
       } catch {
         // Ignore
       }
