@@ -39,7 +39,8 @@ jobs:
         run: npm run build
 
       - name: Sync Capacitor Android
-        run: npx cap sync android
+        run: |
+          npx cap sync android || (echo "cap sync failed, copying dist assets directly" && mkdir -p android/app/src/main/assets/public && cp -r dist/* android/app/src/main/assets/public/)
 
       - name: Prepare gradlew (LF + executable)
         run: sed -i 's/\r$//' android/gradlew && chmod +x android/gradlew
