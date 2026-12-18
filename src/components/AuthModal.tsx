@@ -69,6 +69,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
       setUsername('');
       return;
     }
+    setLoading(false);
+    setErrorMsg(null);
     const local = getDisplayUsername(user);
     if (local) {
       setUsername(local);

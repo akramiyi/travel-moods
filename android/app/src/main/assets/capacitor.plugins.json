@@ -1,0 +1,18 @@
+[
+	{
+		"pkg": "@capacitor/app",
+		"classpath": "com.capacitorjs.plugins.app.AppPlugin"
+	},
+	{
+		"pkg": "@capacitor/browser",
+		"classpath": "com.capacitorjs.plugins.browser.BrowserPlugin"
+	},
+	{
+		"pkg": "@capgo/capacitor-media-session",
+		"classpath": "com.capgo.mediasession.MediaSessionPlugin"
+	},
+	{
+		"pkg": "@capgo/capacitor-native-audio",
+		"classpath": "ee.forgr.audio.NativeAudio"
+	}
+]
