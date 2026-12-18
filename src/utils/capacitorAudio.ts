@@ -50,6 +50,7 @@ export async function configureNativeAudio(): Promise<void> {
   if (!isNativeCapacitor() || configured) return;
   configured = true;
   try {
+    await NativeAudio.setDebugMode({ enabled: true }).catch(() => {});
     await NativeAudio.configure({
       focus: true,
       background: true,
@@ -122,6 +123,7 @@ export async function playNativeCapTrack(params: {
   onComplete?: () => void;
   onTimeUpdate?: (currentTime: number, duration: number) => void;
   onPlaybackState?: (state: 'playing' | 'paused' | 'stopped') => void;
+  onLoadFailed?: (reason: string) => void;
 }): Promise<boolean> {
   if (!isNativeCapacitor()) return false;
 
@@ -171,13 +173,37 @@ export async function playNativeCapTrack(params: {
       time: params.resumeAt && params.resumeAt > 0 ? params.resumeAt : undefined,
       volume: vol,
     });
-    // Fetch duration right after play starts so the seek bar works immediately
+    // Fetch duration right after play starts, and verify ExoPlayer actually started advancing
     window.setTimeout(async () => {
       const pos = await getNativeCapPosition();
       if (pos && currentAssetId === nextId) {
         activeCallbacks.onTimeUpdate?.(pos.currentTime, pos.duration);
       }
     }, 450);
+
+    window.setTimeout(async () => {
+      if (currentAssetId !== nextId) return;
+      try {
+        const [pos, stateRes] = await Promise.all([
+          getNativeCapPosition(),
+          NativeAudio.getPlaybackState({ assetId: nextId }).catch(() => null),
+        ]);
+        const cur = pos?.currentTime || 0;
+        const dur = pos?.duration || 0;
+        if (cur <= 0.05 && dur <= 0 && !stateRes?.isPlaying) {
+          console.warn('[Capacitor NativeAudio] Stream stuck at 0:00 after 2.2s, falling back to HTML5 audio');
+          try {
+            await NativeAudio.stop({ assetId: nextId });
+            await NativeAudio.unload({ assetId: nextId });
+          } catch {
+            // Ignore
+          }
+          params.onLoadFailed?.('ExoPlayer stream stuck at 0:00');
+        }
+      } catch {
+        // Ignore check error
+      }
+    }, 2200);
   }
   return true;
 }

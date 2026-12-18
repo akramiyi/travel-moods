@@ -46,6 +46,7 @@ import {
 } from '../utils/backgroundAudio';
 import {
   isNativeAudioPluginAvailable,
+  configureNativeAudio,
   resolveApiUrl,
   playNativeCapTrack,
   pauseNativeCapAudio,
@@ -845,7 +846,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
 
     if (isNativeAudioPluginAvailable() && !nativeCapFailedRef.current) {
-      const nativeUrl = rawUrl || active?.rawAudioUrl || resolveApiUrl(audioUrl);
+      const nativeUrl = resolveApiUrl(audioUrl) || rawUrl || active?.rawAudioUrl || '';
       lastAudioUrlRef.current = nativeUrl;
       userPausedRef.current = !autoplay;
       isPlayingRef.current = autoplay;
@@ -864,6 +865,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         resumeAt,
         autoplay,
         onComplete: () => handleTrackCompletedRef.current(),
+        onLoadFailed: (reason) => {
+          console.warn('[NativeAudio Fallback]', reason);
+          nativeCapActiveRef.current = false;
+          nativeCapFailedRef.current = true;
+          startHtml5Audio();
+        },
         onTimeUpdate: (cur, dur) => {
           currentTimeRef.current = cur;
           if (dur > 0) durationRef.current = dur;
@@ -1797,6 +1804,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   // Register Lock Screen / Hardware Media Controls ONCE on mount [] using stable refs (never tear down!)
   useEffect(() => {
+    if (isNativeAudioPluginAvailable()) {
+      configureNativeAudio();
+    }
     return registerMediaSessionHandlers({
       onPlay: () => handleMediaPlayRef.current(),
       onPause: () => handleMediaPauseRef.current(),
