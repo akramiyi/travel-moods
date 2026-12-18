@@ -1054,13 +1054,26 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         maybeAttachEq(na);
         na.play().catch((err) => {
           if (err?.name === 'AbortError') return;
+          if (err?.name === 'NotAllowedError') {
+            userPausedRef.current = true;
+            isPlayingRef.current = false;
+            setIsBuffering(false);
+            setIsPlaying(false);
+            updateMediaSessionPlaybackState('paused');
+            return;
+          }
           console.warn('[Native Audio Play Error]', err);
           if (!userPausedRef.current) {
             window.setTimeout(() => {
               if (!userPausedRef.current && nativeAudioRef.current && nativeAudioRef.current.src === resolvedHtmlUrl) {
                 ensurePlaybackAudioSession();
                 updateMediaSessionPlaybackState('playing');
-                nativeAudioRef.current.play().catch(() => {});
+                nativeAudioRef.current.play().catch(() => {
+                  setIsBuffering(false);
+                  setIsPlaying(false);
+                });
+              } else {
+                setIsBuffering(false);
               }
             }, 180);
             return;
@@ -2669,6 +2682,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           const d = nativeAudioRef.current?.duration || 0;
           if (Number.isFinite(d) && d > 0) setDuration(d);
         }}
+        onCanPlay={() => {
+          if (nativeCapActiveRef.current || nativeQueueActiveRef.current) return;
+          setIsBuffering(false);
+        }}
         onPlaying={() => {
           if (nativeAudioRef.current) {
             nativeAudioRef.current.volume = isMutedRef.current ? 0 : volumeRef.current;
@@ -2693,7 +2710,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             preResolveUpcomingTrack();
           }
         }}
-        onWaiting={() => setIsBuffering(true)}
+        onWaiting={() => {
+          if (!userPausedRef.current && isPlayingRef.current) {
+            setIsBuffering(true);
+          }
+        }}
         onStalled={() => {
           if (nativeCapActiveRef.current) return;
           const na = nativeAudioRef.current;
@@ -2705,7 +2726,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           }
         }}
         onPause={() => {
-          if (nativeCapActiveRef.current) return;
+          if (nativeCapActiveRef.current || nativeQueueActiveRef.current) return;
+          setIsBuffering(false);
           // Strict rule: never emit 'paused' automatically on track end/switch/background glitch; only when user explicitly paused
           if (!userPausedRef.current) return;
           setIsPlaying(false);
