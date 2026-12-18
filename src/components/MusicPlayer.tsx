@@ -756,13 +756,24 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   }, [maybeAttachEq, playbackSpeed, syncSilentKeepAlive]);
 
-  const startNativeAudio = useCallback((audioUrl: string, autoplay: boolean, resumeAt = 0) => {
+  const startNativeAudio = useCallback((audioUrl: string, autoplay: boolean, resumeAt = 0, rawUrl?: string) => {
     if (isNativeCapacitor()) {
       const active = currentPlaylistRef.current[currentTrackIndexRef.current];
-      const nativeUrl = active?.rawAudioUrl || resolveApiUrl(audioUrl);
+      const nativeUrl = rawUrl || active?.rawAudioUrl || resolveApiUrl(audioUrl);
       lastAudioUrlRef.current = nativeUrl;
       userPausedRef.current = !autoplay;
+      isPlayingRef.current = autoplay;
       trackSwitchTimeRef.current = Date.now();
+      if (active?.duration && active.duration.includes(':')) {
+        const parts = active.duration.split(':').map(Number);
+        if (parts.length === 2 && !Number.isNaN(parts[0]) && !Number.isNaN(parts[1])) {
+          const parsedDur = parts[0] * 60 + parts[1];
+          if (parsedDur > 0) {
+            durationRef.current = parsedDur;
+            setDuration(parsedDur);
+          }
+        }
+      }
       setIsBuffering(false);
       setIsPlaying(autoplay);
       playNativeCapTrack({
@@ -927,7 +938,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             coverUrl: directPre.coverUrl || targetTrack.coverUrl,
           };
           setActiveAudioOverride(resolvedTrack);
-          startNativeAudio(resolvedTrack.audioUrl!, autoplay, resumeAt);
+          startNativeAudio(resolvedTrack.audioUrl!, autoplay, resumeAt, resolvedTrack.rawAudioUrl);
           return;
         }
         if (!autoplay && userPausedRef.current && document.visibilityState !== 'hidden' && nativeAudioRef.current) {
@@ -965,7 +976,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 coverUrl: data.track.coverUrl || targetTrack.coverUrl,
               };
               setActiveAudioOverride(resolvedTrack);
-              startNativeAudio(resolvedTrack.audioUrl!, autoplay, resumeAt);
+              startNativeAudio(resolvedTrack.audioUrl!, autoplay, resumeAt, resolvedTrack.rawAudioUrl);
               return;
             }
           }
@@ -1640,11 +1651,26 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (isNativeCapacitor()) {
         const total = durationRef.current || 0;
         const clamped = total > 0 ? Math.max(0, Math.min(seconds, total)) : Math.max(0, seconds);
-        seekNativeCapAudio(clamped);
         currentTimeRef.current = clamped;
         setCurrentTime(clamped);
         if (total > 0) setProgress((clamped / total) * 100);
         savePlaybackPosition(clamped, total);
+        if (!lastAudioUrlRef.current) {
+          const target = activeAudioOverride || currentPlaylist[currentTrackIndex];
+          if (target) {
+            pendingResumeRef.current = { trackId: target.id, time: clamped };
+            userPausedRef.current = false;
+            playTrackItem(target, currentPlaylistNameRef.current, true);
+          }
+          return;
+        }
+        seekNativeCapAudio(clamped);
+        if (!isPlayingRef.current) {
+          userPausedRef.current = false;
+          isPlayingRef.current = true;
+          resumeNativeCapAudio();
+          setIsPlaying(true);
+        }
         return;
       }
       if (isNativeAudioTrack && nativeAudioRef.current) {
@@ -1655,10 +1681,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           currentTimeRef.current = clamped;
           setCurrentTime(clamped);
           if (total > 0) setProgress((clamped / total) * 100);
-          const activeId = (activeAudioOverride || currentPlaylist[currentTrackIndex])?.id;
-          if (activeId) {
-            pendingResumeRef.current = { trackId: activeId, time: clamped };
+          const active = activeAudioOverride || currentPlaylist[currentTrackIndex];
+          if (active) {
+            pendingResumeRef.current = { trackId: active.id, time: clamped };
             savePlaybackPosition(clamped, total);
+            userPausedRef.current = false;
+            playTrackItem(active, currentPlaylistNameRef.current, true);
           }
           return;
         }
@@ -1668,6 +1696,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         setCurrentTime(clamped);
         if (na.duration > 0) setProgress((clamped / na.duration) * 100);
         savePlaybackPosition(clamped, na.duration || 0);
+        if (na.paused) {
+          userPausedRef.current = false;
+          ensurePlaybackAudioSession();
+          updateMediaSessionPlaybackState('playing');
+          maybeAttachEq(na);
+          na.play().catch(() => {});
+          setIsPlaying(true);
+        }
       }
     },
     [isNativeAudioTrack, activeAudioOverride, currentPlaylist, currentTrackIndex, savePlaybackPosition]
