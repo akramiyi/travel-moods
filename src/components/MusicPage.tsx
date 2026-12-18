@@ -3603,18 +3603,15 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                             ? 'bg-[#1ed760]/15 border-[#1ed760] text-[#1ed760]'
                             : 'border-white/30 text-white hover:border-white'
                         }`}
-                        title={likedArtistIdSet.has(selectedArtist.id) ? 'Liked Artist' : 'Like Artist'}
+                        title={likedArtistIdSet.has(selectedArtist.id) ? 'Following Artist' : 'Follow Artist'}
                       >
                         {likedArtistIdSet.has(selectedArtist.id) ? (
                           <>
                             <Check className="w-3.5 h-3.5" />
-                            <span>Liked</span>
+                            <span>Following</span>
                           </>
                         ) : (
-                          <>
-                            <Heart className="w-3.5 h-3.5" />
-                            <span>Like</span>
-                          </>
+                          <span>Follow</span>
                         )}
                       </button>
                     </div>
@@ -4346,8 +4343,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                                   e.stopPropagation();
                                   toggleLikeArtist(art);
                                 }}
-                                aria-label={isArtLiked ? `Unlike ${art.name}` : `Like ${art.name}`}
-                                title={isArtLiked ? 'Liked Artist (click to remove)' : 'Like Artist'}
+                                aria-label={isArtLiked ? `Unfollow ${art.name}` : `Follow ${art.name}`}
+                                title={isArtLiked ? 'Following (click to unfollow)' : 'Follow Artist'}
                                 className={`absolute top-1 right-1 z-10 w-7 h-7 rounded-full flex items-center justify-center shadow-lg transition-all cursor-pointer ${
                                   isArtLiked
                                     ? 'bg-[#1ed760] text-black scale-100'
@@ -4357,7 +4354,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                                 {isArtLiked ? (
                                   <Check className="w-4 h-4 stroke-[2.5]" />
                                 ) : (
-                                  <Heart className="w-3.5 h-3.5" />
+                                  <Plus className="w-4 h-4" />
                                 )}
                               </button>
                             </div>
