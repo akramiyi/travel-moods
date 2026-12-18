@@ -460,6 +460,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handleTrackCompletedRef = useRef<() => void>(() => {});
   const nativeCapActiveRef = useRef<boolean>(false);
   const nativeCapFailedRef = useRef<boolean>(false);
+  const lastSeekAtRef = useRef<number>(0);
+  const nativeSeekTimerRef = useRef<number | null>(null);
   const resolvedUrlCacheRef = useRef<Map<string, { audioUrl: string; rawAudioUrl?: string; coverUrl?: string; fetchedAt: number }>>(new Map());
   const nextTrackPreResolvedRef = useRef<{ trackId: string; audioUrl: string; rawAudioUrl?: string; coverUrl?: string; resolvedAt: number } | null>(null);
   const plannedNextIdxRef = useRef<number | null>(null);
@@ -1289,8 +1291,34 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   }, []);
 
   const handleTrackCompleted = useCallback(() => {
+    const now = Date.now();
+    // Guard against premature ExoPlayer/<audio> 'complete'/'ended' fired during a forward seek (e.g. 0:10 -> 3:00 on a 5m song)
+    if (
+      now - lastSeekAtRef.current < 2500 &&
+      durationRef.current > 15 &&
+      currentTimeRef.current < durationRef.current - 5
+    ) {
+      console.warn('[Playback] Ignoring premature ended/complete right after seek');
+      if (nativeCapActiveRef.current) {
+        seekNativeCapAudio(currentTimeRef.current);
+        resumeNativeCapAudio();
+      } else if (nativeAudioRef.current) {
+        nativeAudioRef.current.currentTime = currentTimeRef.current;
+        nativeAudioRef.current.play().catch(() => {});
+      }
+      return;
+    }
+
     syncSilentKeepAlive(false);
     if (repeatModeRef.current === 'one') {
+      if (nativeCapActiveRef.current) {
+        userPausedRef.current = false;
+        trackSwitchTimeRef.current = now;
+        seekNativeCapAudio(0);
+        resumeNativeCapAudio();
+        setIsPlaying(true);
+        return;
+      }
       if (isNativeAudioTrack && nativeAudioRef.current) {
         userPausedRef.current = false;
         trackSwitchTimeRef.current = Date.now();
@@ -1713,6 +1741,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   const handleSeekSeconds = useCallback(
     (seconds: number) => {
+      lastSeekAtRef.current = Date.now();
       if (nativeCapActiveRef.current) {
         const total = durationRef.current || 0;
         const clamped = total > 0 ? Math.max(0, Math.min(seconds, total)) : Math.max(0, seconds);
@@ -1729,13 +1758,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           }
           return;
         }
-        seekNativeCapAudio(clamped);
-        if (!isPlayingRef.current) {
-          userPausedRef.current = false;
-          isPlayingRef.current = true;
-          resumeNativeCapAudio();
-          setIsPlaying(true);
-        }
+        if (nativeSeekTimerRef.current) window.clearTimeout(nativeSeekTimerRef.current);
+        nativeSeekTimerRef.current = window.setTimeout(() => {
+          lastSeekAtRef.current = Date.now();
+          seekNativeCapAudio(clamped);
+          if (!isPlayingRef.current) {
+            userPausedRef.current = false;
+            isPlayingRef.current = true;
+            resumeNativeCapAudio();
+            setIsPlaying(true);
+          }
+        }, 110);
         return;
       }
       if (isNativeAudioTrack && nativeAudioRef.current) {
