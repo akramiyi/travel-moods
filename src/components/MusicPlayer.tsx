@@ -1508,6 +1508,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               }
               if (document.visibilityState === 'visible') {
                 setCurrentTime(pos.currentTime);
+                window.dispatchEvent(new CustomEvent('travel-moods-playback-time', { detail: pos.currentTime }));
                 if (pos.duration > 0) {
                   setDuration(pos.duration);
                   setProgress((pos.currentTime / pos.duration) * 100);
@@ -1565,6 +1566,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             // Skip React UI state re-renders while screen is locked / tab is hidden
             if (document.visibilityState === 'visible') {
               setCurrentTime(current);
+              window.dispatchEvent(new CustomEvent('travel-moods-playback-time', { detail: current }));
               if (Number.isFinite(total) && total > 0) {
                 setDuration(total);
                 setProgress((current / total) * 100);
@@ -2026,8 +2028,18 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const handler = (e: KeyboardEvent) => {
       if (handleKeyDownRef.current) handleKeyDownRef.current(e);
     };
+    const seekHandler = (e: Event) => {
+      const sec = Number((e as CustomEvent<number>).detail);
+      if (Number.isFinite(sec) && sec >= 0) {
+        handleSeekSecondsRef.current(sec);
+      }
+    };
     window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
+    window.addEventListener('travel-moods-seek-to', seekHandler);
+    return () => {
+      window.removeEventListener('keydown', handler);
+      window.removeEventListener('travel-moods-seek-to', seekHandler);
+    };
   }, []);
 
   const formatTime = (timeInSeconds: number) => {

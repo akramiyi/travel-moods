@@ -464,6 +464,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [savingPlaylistDetails, setSavingPlaylistDetails] = useState(false);
   const [openTrackMenuId, setOpenTrackMenuId] = useState<string | null>(null);
   const [rightLyricsLines, setRightLyricsLines] = useState<string[]>([]);
+  const [rightSyncedLyrics, setRightSyncedLyrics] = useState<Array<{ time: number; text: string }>>([]);
+  const [playbackTime, setPlaybackTime] = useState<number>(0);
   const [username, setUsername] = useState<string>(() => getDisplayUsername(user));
   const [sharedPlaylistView, setSharedPlaylistView] = useState<{
     name: string;
@@ -747,24 +749,59 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   }, []);
 
   useEffect(() => {
+    const onTime = (e: Event) => {
+      const sec = Number((e as CustomEvent<number>).detail);
+      if (Number.isFinite(sec) && sec >= 0) {
+        setPlaybackTime(sec);
+      }
+    };
+    window.addEventListener('travel-moods-playback-time', onTime);
+    return () => window.removeEventListener('travel-moods-playback-time', onTime);
+  }, []);
+
+  useEffect(() => {
     if (!activeTrack || activeTrack.id === 'placeholder') {
       setRightLyricsLines([]);
+      setRightSyncedLyrics([]);
+      setPlaybackTime(0);
       return;
     }
+    setPlaybackTime(0);
     let cancelled = false;
     fetchLyricsCached(activeTrack.title || '', activeTrack.artist || '')
       .then((data) => {
         if (cancelled || !data) return;
+        const parsedSynced: Array<{ time: number; text: string }> = [];
+        if (data.syncedLyrics) {
+          for (const line of String(data.syncedLyrics).split('\n')) {
+            const match = line.match(/^\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\](.*)$/);
+            if (match) {
+              const mins = parseInt(match[1], 10);
+              const secs = parseInt(match[2], 10);
+              const msStr = (match[3] || '0').padEnd(3, '0').slice(0, 3);
+              const ms = parseInt(msStr, 10);
+              const text = match[4].trim();
+              if (text) {
+                parsedSynced.push({ time: mins * 60 + secs + ms / 1000, text });
+              }
+            }
+          }
+          parsedSynced.sort((a, b) => a.time - b.time);
+        }
+        setRightSyncedLyrics(parsedSynced);
+
         const raw = data.syncedLyrics || data.plainLyrics || '';
         const cleaned = String(raw)
           .split('\n')
           .map((l: string) => l.replace(/\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]/g, '').trim())
-          .filter(Boolean)
-          .slice(0, 6);
+          .filter(Boolean);
         setRightLyricsLines(cleaned);
       })
       .catch(() => {
-        if (!cancelled) setRightLyricsLines([]);
+        if (!cancelled) {
+          setRightLyricsLines([]);
+          setRightSyncedLyrics([]);
+        }
       });
     return () => {
       cancelled = true;
@@ -2847,9 +2884,49 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   Show lyrics
                 </button>
               </div>
-              {rightLyricsLines.length > 0 ? (
+              {rightSyncedLyrics.length > 0 ? (
+                (() => {
+                  let activeIdx = -1;
+                  for (let idx = 0; idx < rightSyncedLyrics.length; idx++) {
+                    if (rightSyncedLyrics[idx].time <= playbackTime + 0.35) {
+                      activeIdx = idx;
+                    } else {
+                      break;
+                    }
+                  }
+                  const start = Math.max(0, Math.min(activeIdx <= 0 ? 0 : activeIdx - 1, Math.max(0, rightSyncedLyrics.length - 5)));
+                  const visible = rightSyncedLyrics.slice(start, start + 5);
+                  return (
+                    <div className="space-y-1.5">
+                      {visible.map((line, i) => {
+                        const globalIdx = start + i;
+                        const isActive = globalIdx === activeIdx || (activeIdx === -1 && i === 0);
+                        const isPast = activeIdx >= 0 && globalIdx < activeIdx;
+                        return (
+                          <button
+                            key={`${line.time}-${globalIdx}`}
+                            type="button"
+                            onClick={() =>
+                              window.dispatchEvent(new CustomEvent('travel-moods-seek-to', { detail: line.time }))
+                            }
+                            className={`block w-full text-left text-sm font-bold leading-snug transition-colors cursor-pointer ${
+                              isActive
+                                ? 'text-white'
+                                : isPast
+                                ? 'text-white/45 hover:text-white/75'
+                                : 'text-white/75 hover:text-white'
+                            }`}
+                          >
+                            {line.text}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()
+              ) : rightLyricsLines.length > 0 ? (
                 <div className="space-y-1">
-                  {rightLyricsLines.slice(0, 4).map((line, i) => (
+                  {rightLyricsLines.slice(0, 5).map((line, i) => (
                     <p
                       key={i}
                       className={`text-sm font-bold leading-snug ${
