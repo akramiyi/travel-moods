@@ -3,7 +3,7 @@
 
 import { Track } from '../types';
 import { SEARCH_TRACKS } from '../data/searchTracks';
-import { resolveApiUrl } from './capacitorAudio';
+import { resolveApiUrl, STREAM_PROXY_URL } from './capacitorAudio';
 
 export interface SearchArtistItem {
   id: string;
@@ -26,6 +26,10 @@ export interface MusicFetchResult {
 export function buildProxyStreamUrl(streamUrl?: string): string | undefined {
   const trimmed = streamUrl?.trim();
   if (!trimmed) return undefined;
+  const proxyBase = STREAM_PROXY_URL.trim().replace(/\/+$/, '');
+  if (proxyBase) {
+    return `${proxyBase}?url=${encodeURIComponent(trimmed)}`;
+  }
   return resolveApiUrl(`/api/music/stream?url=${encodeURIComponent(trimmed)}`);
 }
 

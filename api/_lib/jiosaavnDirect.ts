@@ -1,0 +1,267 @@
+// api/_lib/jiosaavnDirect.ts
+// Zero-dependency Web-Standard JioSaavn client for Cloudflare Workers/Pages, Vercel Edge, and Node.
+
+const JIOSAAVN_API = 'https://www.jiosaavn.com/api.php';
+const COMMON_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+  Referer: 'https://www.jiosaavn.com/',
+  Accept: 'application/json',
+};
+
+export function decodeHtml(text: unknown): string {
+  if (typeof text !== 'string') return '';
+  return text
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;|&apos;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+}
+
+export function upgradeImage(img: unknown): string {
+  if (typeof img !== 'string') return '';
+  return img.replace(/_50x50\.jpg/i, '_500x500.jpg').replace(/_150x150\.jpg/i, '_500x500.jpg');
+}
+
+export function formatSec(sec: unknown): string {
+  const num = Number(sec);
+  if (!Number.isFinite(num) || num <= 0) return '';
+  const mins = Math.floor(num / 60);
+  const secs = Math.floor(num % 60);
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+function pickArtistNames(item: any): string {
+  const primary = item?.more_info?.artistMap?.primary_artists;
+  if (Array.isArray(primary) && primary.length > 0) {
+    return decodeHtml(primary.map((a: any) => a?.name).filter(Boolean).join(', '));
+  }
+  const all = item?.more_info?.artistMap?.artists;
+  if (Array.isArray(all) && all.length > 0) {
+    return decodeHtml(
+      all
+        .slice(0, 3)
+        .map((a: any) => a?.name)
+        .filter(Boolean)
+        .join(', ')
+    );
+  }
+  if (typeof item?.subtitle === 'string' && item.subtitle.includes(' - ')) {
+    return decodeHtml(item.subtitle.split(' - ')[0].trim());
+  }
+  return decodeHtml(item?.more_info?.music || item?.primary_artists || item?.singers || 'Unknown Artist');
+}
+
+export async function generateDirectAudioUrl(encryptedMediaUrl?: string, is320?: string | boolean): Promise<string | null> {
+  if (!encryptedMediaUrl) return null;
+  const bitrates = is320 === 'true' || is320 === true ? ['320', '160'] : ['160', '320'];
+  for (const br of bitrates) {
+    try {
+      const url = `${JIOSAAVN_API}?__call=song.generateAuthToken&url=${encodeURIComponent(
+        encryptedMediaUrl
+      )}&bitrate=${br}&api_version=4&_format=json&ctx=web6dot0&_marker=0`;
+      const res = await fetch(url, { headers: COMMON_HEADERS });
+      if (!res.ok) continue;
+      const data: any = await res.json();
+      const authUrl = String(data?.auth_url || '');
+      if (authUrl.startsWith('http')) {
+        const parsed = new URL(authUrl);
+        return `https://aac.saavncdn.com${parsed.pathname}`;
+      }
+    } catch {
+      // Try next bitrate
+    }
+  }
+  return null;
+}
+
+function mapDirectSong(item: any, resolvedUrl?: string) {
+  const id = String(item?.id || '');
+  const stream = resolvedUrl || '';
+  return {
+    id,
+    track_id: id,
+    youtubeId: id,
+    title: decodeHtml(item?.title || item?.song || 'Unknown Track'),
+    artist: pickArtistNames(item),
+    album: decodeHtml(item?.more_info?.album || item?.album || 'Single'),
+    year: item?.year ? String(item.year) : '',
+    duration: formatSec(item?.more_info?.duration || item?.duration),
+    coverUrl: upgradeImage(item?.image),
+    rawAudioUrl: stream,
+    stream_url: stream,
+    audioUrl: stream || '',
+    lyricsSnippet: '',
+    playCount: Number(item?.play_count || 0) || 0,
+    language: String(item?.language || '').toLowerCase(),
+  };
+}
+
+export async function searchSongsDirect(query: string, limit = 20) {
+  const url = `${JIOSAAVN_API}?__call=search.getResults&p=1&q=${encodeURIComponent(
+    query
+  )}&n=${Math.min(40, Math.max(limit * 2, 24))}&_format=json&_marker=0&ctx=web6dot0&api_version=4`;
+  const res = await fetch(url, { headers: COMMON_HEADERS });
+  if (!res.ok) return [];
+  const data: any = await res.json();
+  const list = Array.isArray(data?.results) ? data.results : [];
+  return list.map((item: any) => mapDirectSong(item));
+}
+
+export async function searchArtistsDirect(query: string, limit = 4) {
+  const url = `${JIOSAAVN_API}?__call=search.getArtistResults&q=${encodeURIComponent(
+    query
+  )}&n=${limit}&_format=json&_marker=0&ctx=web6dot0&api_version=4`;
+  const res = await fetch(url, { headers: COMMON_HEADERS });
+  if (!res.ok) return [];
+  const data: any = await res.json();
+  const list = Array.isArray(data?.results) ? data.results : [];
+  return list
+    .filter((a: any) => a?.id && a?.name)
+    .slice(0, limit)
+    .map((a: any) => ({
+      id: String(a.id),
+      name: decodeHtml(a.name),
+      coverUrl: upgradeImage(a.image),
+      role: 'Artist',
+    }));
+}
+
+export async function searchAlbumsDirect(query: string, limit = 12) {
+  const url = `${JIOSAAVN_API}?__call=search.getAlbumResults&q=${encodeURIComponent(
+    query
+  )}&n=${limit}&_format=json&_marker=0&ctx=web6dot0&api_version=4`;
+  const res = await fetch(url, { headers: COMMON_HEADERS });
+  if (!res.ok) return [];
+  const data: any = await res.json();
+  const list = Array.isArray(data?.results) ? data.results : [];
+  return list.map((a: any) => ({
+    id: String(a?.id || ''),
+    name: decodeHtml(a?.title || a?.name || 'Unknown Album'),
+    artist: decodeHtml(a?.more_info?.music || a?.subtitle || 'Various Artists'),
+    year: a?.year ? String(a.year) : '',
+    coverUrl: upgradeImage(a?.image),
+  }));
+}
+
+export async function searchPlaylistsDirect(query: string, limit = 12) {
+  const url = `${JIOSAAVN_API}?__call=search.getPlaylistResults&q=${encodeURIComponent(
+    query
+  )}&n=${limit}&_format=json&_marker=0&ctx=web6dot0&api_version=4`;
+  const res = await fetch(url, { headers: COMMON_HEADERS });
+  if (!res.ok) return [];
+  const data: any = await res.json();
+  const list = Array.isArray(data?.results) ? data.results : [];
+  return list.map((p: any) => ({
+    id: String(p?.id || ''),
+    name: decodeHtml(p?.title || p?.name || 'Playlist'),
+    subtitle: p?.more_info?.song_count ? `${p.more_info.song_count} songs` : 'Curated Playlist',
+    coverUrl: upgradeImage(p?.image),
+  }));
+}
+
+export async function resolveSongByIdDirect(id: string, fallbackTitle?: string, fallbackArtist?: string) {
+  const url = `${JIOSAAVN_API}?__call=song.getDetails&pids=${encodeURIComponent(
+    id
+  )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
+  const res = await fetch(url, { headers: COMMON_HEADERS });
+  if (!res.ok) return null;
+  const data: any = await res.json();
+  const item = Array.isArray(data?.songs) ? data.songs[0] : data?.[id];
+  if (!item) return null;
+  const enc = item?.more_info?.encrypted_media_url || item?.encrypted_media_url;
+  const rawAudioUrl = await generateDirectAudioUrl(enc, item?.more_info?.['320kbps'] || item?.['320kbps']);
+  if (!rawAudioUrl) return null;
+  return {
+    id: String(item?.id || id),
+    title: decodeHtml(item?.title || item?.song || fallbackTitle || 'Unknown Track'),
+    artist: pickArtistNames(item) || fallbackArtist || 'Unknown Artist',
+    coverUrl: upgradeImage(item?.image),
+    rawAudioUrl,
+    audioUrl: rawAudioUrl,
+    source: 'jiosaavn-direct',
+  };
+}
+
+export async function getAlbumByIdDirect(id: string) {
+  const url = `${JIOSAAVN_API}?__call=content.getAlbumDetails&albumid=${encodeURIComponent(
+    id
+  )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
+  const res = await fetch(url, { headers: COMMON_HEADERS });
+  if (!res.ok) return null;
+  const data: any = await res.json();
+  const rawSongs = Array.isArray(data?.list) ? data.list : [];
+  return {
+    details: {
+      id: String(data?.id || id),
+      type: 'album' as const,
+      name: decodeHtml(data?.title || data?.name || 'Album'),
+      subtitle: decodeHtml(data?.subtitle || ''),
+      year: data?.year ? String(data.year) : '',
+      coverUrl: upgradeImage(data?.image),
+    },
+    tracks: rawSongs.map((s: any) => mapDirectSong(s)),
+  };
+}
+
+export async function getPlaylistByIdDirect(id: string) {
+  const url = `${JIOSAAVN_API}?__call=playlist.getDetails&listid=${encodeURIComponent(
+    id
+  )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
+  const res = await fetch(url, { headers: COMMON_HEADERS });
+  if (!res.ok) return null;
+  const data: any = await res.json();
+  const rawSongs = Array.isArray(data?.list) ? data.list : [];
+  return {
+    details: {
+      id: String(data?.id || id),
+      type: 'playlist' as const,
+      name: decodeHtml(data?.title || data?.name || 'Playlist'),
+      subtitle: data?.list_count ? `${data.list_count} songs` : decodeHtml(data?.subtitle || ''),
+      year: '',
+      coverUrl: upgradeImage(data?.image),
+    },
+    tracks: rawSongs.map((s: any) => mapDirectSong(s)),
+  };
+}
+
+export async function getArtistByIdDirect(id: string) {
+  const url = `${JIOSAAVN_API}?__call=artist.getArtistPageDetails&artistId=${encodeURIComponent(
+    id
+  )}&n_song=30&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
+  const res = await fetch(url, { headers: COMMON_HEADERS });
+  if (!res.ok) return null;
+  const data: any = await res.json();
+  const topSongs = Array.isArray(data?.topSongs) ? data.topSongs : [];
+  const topAlbums = Array.isArray(data?.topAlbums) ? data.topAlbums : [];
+  return {
+    artist: {
+      id: String(data?.artistId || id),
+      name: decodeHtml(data?.name || 'Artist'),
+      bio: decodeHtml(data?.subtitle || ''),
+      followerCount: Number(data?.follower_count || 0) || 0,
+      isVerified: Boolean(data?.isVerified),
+      coverUrl: upgradeImage(data?.image),
+    },
+    topSongs: topSongs.map((s: any) => mapDirectSong(s)),
+    topAlbums: topAlbums.map((a: any) => ({
+      id: String(a?.id || ''),
+      name: decodeHtml(a?.title || a?.name || 'Album'),
+      artist: decodeHtml(data?.name || ''),
+      year: a?.year ? String(a.year) : '',
+      coverUrl: upgradeImage(a?.image),
+    })),
+  };
+}
+
+export async function getSuggestionsDirect(id: string, limit = 10) {
+  const url = `${JIOSAAVN_API}?__call=reco.getreco&pid=${encodeURIComponent(
+    id
+  )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
+  const res = await fetch(url, { headers: COMMON_HEADERS });
+  if (!res.ok) return [];
+  const data: any = await res.json();
+  const list = Array.isArray(data) ? data : [];
+  return list.slice(0, limit).map((s: any) => mapDirectSong(s));
+}

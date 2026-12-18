@@ -37,6 +37,7 @@ const BUILTIN_AUDIO_HOSTS = [
   'freetouse.com',
   'audio-ssl.itunes.apple.com',
   'mzstatic.com',
+  'saavncdn.com',
 ];
 
 function isPrivateOrUnsafeHost(host: string): boolean {
@@ -57,8 +58,10 @@ function isPrivateOrUnsafeHost(host: string): boolean {
   return false;
 }
 
-function getConfiguredAudioHosts(): string[] {
-  const raw = process.env.ALLOWED_AUDIO_HOSTS || '';
+function getConfiguredAudioHosts(extraHosts?: string): string[] {
+  const raw =
+    extraHosts ||
+    (typeof process !== 'undefined' ? process.env?.ALLOWED_AUDIO_HOSTS || '' : '');
   if (!raw.trim()) return [];
   return raw
     .split(',')
@@ -73,14 +76,14 @@ function getConfiguredAudioHosts(): string[] {
     .filter((domain) => domain.length > 0 && domain.includes('.') && !isPrivateOrUnsafeHost(domain));
 }
 
-export function isAllowedAudioHost(targetUrl: string): boolean {
+export function isAllowedAudioHost(targetUrl: string, extraHosts?: string): boolean {
   try {
     const parsed = new URL(targetUrl);
     if (parsed.protocol !== 'https:') return false;
     const host = parsed.hostname.toLowerCase();
     if (isPrivateOrUnsafeHost(host)) return false;
 
-    const allowedDomains = [...BUILTIN_AUDIO_HOSTS, ...getConfiguredAudioHosts()];
+    const allowedDomains = [...BUILTIN_AUDIO_HOSTS, ...getConfiguredAudioHosts(extraHosts)];
     return allowedDomains.some((domain) => host === domain || host.endsWith(`.${domain}`));
   } catch {
     return false;

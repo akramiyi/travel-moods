@@ -82,7 +82,8 @@ const xaliTracks: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
   id: `xali-${idx}`,
   youtubeId: t.id,
   stream_url: t.stream_url,
-  audioUrl: t.stream_url ? `/api/music/stream?url=${encodeURIComponent(t.stream_url)}` : undefined,
+  rawAudioUrl: t.stream_url,
+  audioUrl: t.stream_url || undefined,
   title: t.title,
   artist: t.artist,
   album: 'x@li Playlist',
@@ -466,6 +467,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const isSeekingRef = useRef<boolean>(false);
   const seekingTimeoutRef = useRef<number | null>(null);
   const audioFocusLossReasonRef = useRef<'none' | 'transient' | 'permanent'>('none');
+  const lastDirectAudioUrlRef = useRef<string>('');
+  const directProxyFallbackTriedRef = useRef<boolean>(false);
 
   const markSeekingActive = useCallback(() => {
     lastSeekAtRef.current = Date.now();
@@ -803,13 +806,28 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   }, [maybeAttachEq, playbackSpeed, syncSilentKeepAlive]);
 
   const startNativeAudio = useCallback((audioUrl: string, autoplay: boolean, resumeAt = 0, rawUrl?: string) => {
-    const startHtml5Audio = () => {
+    const active = currentPlaylistRef.current[currentTrackIndexRef.current];
+    const directCandidate =
+      rawUrl ||
+      active?.rawAudioUrl ||
+      (active?.stream_url && /^https?:\/\//i.test(active.stream_url) ? active.stream_url : '') ||
+      (/^https?:\/\//i.test(audioUrl) && !audioUrl.includes('/api/music/stream') ? audioUrl : '');
+    lastDirectAudioUrlRef.current = directCandidate;
+    directProxyFallbackTriedRef.current = false;
+
+    const startHtml5Audio = (forceProxy = false) => {
       stopNativeCapAudio();
       const na = nativeAudioRef.current;
       if (!na) return;
       ensurePlaybackAudioSession();
       syncSilentKeepAlive(false);
-      const resolvedHtmlUrl = resolveApiUrl(audioUrl);
+      // Use direct CDN URL by default (0 server bandwidth); proxy only if non-flat Web Audio EQ is active or direct failed
+      const useProxy = forceProxy || eqPresetRef.current !== 'flat';
+      const chosenUrl =
+        useProxy && directCandidate
+          ? buildProxyStreamUrl(directCandidate) || resolveApiUrl(audioUrl)
+          : directCandidate || resolveApiUrl(audioUrl);
+      const resolvedHtmlUrl = resolveApiUrl(chosenUrl);
       lastAudioUrlRef.current = resolvedHtmlUrl;
       lastWatchdogPosRef.current = { time: resumeAt || 0, wallAt: Date.now() };
       na.volume = isMutedRef.current ? 0 : volumeRef.current;
@@ -863,7 +881,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       }
     };
 
-    const active = currentPlaylistRef.current[currentTrackIndexRef.current];
     if (active?.duration && active.duration.includes(':')) {
       const parts = active.duration.split(':').map(Number);
       if (parts.length === 2 && !Number.isNaN(parts[0]) && !Number.isNaN(parts[1])) {
@@ -880,7 +897,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (nativeAudioRef.current && !nativeAudioRef.current.paused) {
         nativeAudioRef.current.pause();
       }
-      const nativeUrl = resolveApiUrl(audioUrl) || rawUrl || active?.rawAudioUrl || '';
+      const nativeUrl = directCandidate || resolveApiUrl(audioUrl);
       lastAudioUrlRef.current = nativeUrl;
       userPausedRef.current = !autoplay;
       isPlayingRef.current = autoplay;
@@ -902,7 +919,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         onLoadFailed: (reason) => {
           console.warn('[NativeAudio Fallback]', reason);
           nativeCapActiveRef.current = false;
-          startHtml5Audio();
+          startHtml5Audio(false);
         },
         onTimeUpdate: (cur, dur) => {
           currentTimeRef.current = cur;
@@ -976,13 +993,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         console.warn('[Capacitor NativeAudio error, falling back to HTML5 audio]', err);
         nativeCapActiveRef.current = false;
         nativeCapFailedRef.current = true;
-        startHtml5Audio();
+        startHtml5Audio(false);
       });
       return;
     }
 
     nativeCapActiveRef.current = false;
-    startHtml5Audio();
+    startHtml5Audio(false);
   }, [maybeAttachEq, playbackSpeed, savePlaybackPosition, syncSilentKeepAlive]);
 
   const playTrackItem = useCallback(
@@ -2173,7 +2190,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           ensurePlaybackAudioSession();
           updateMediaSessionPlaybackState('playing');
 
-          // 1st retry: re-assign current stream URL cleanly (e.g. after 60s Vercel timeout / network switch)
+          // Emergency fallback: if direct CDN playback failed in browser, retry via stream proxy once
+          if (lastDirectAudioUrlRef.current && !directProxyFallbackTriedRef.current) {
+            directProxyFallbackTriedRef.current = true;
+            const proxied = buildProxyStreamUrl(lastDirectAudioUrlRef.current);
+            if (proxied && proxied !== lastAudioUrlRef.current && nativeAudioRef.current) {
+              lastAudioUrlRef.current = proxied;
+              nativeAudioRef.current.src = proxied;
+              nativeAudioRef.current.play().catch(() => {});
+              return;
+            }
+          }
+
+          // 1st retry: re-assign current stream URL cleanly (e.g. after network switch)
           if (lastAudioUrlRef.current && !streamSameUrlRetriedRef.current) {
             streamSameUrlRetriedRef.current = true;
             lastStallRecoveryAtRef.current = 0;

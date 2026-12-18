@@ -1,14 +1,19 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
+const appUrl = (process.env.CAPACITOR_SERVER_URL || 'https://travel-moods.pages.dev').replace(/\/+$/, '');
+const appHost = new URL(appUrl).hostname;
+
 const config: CapacitorConfig = {
   appId: 'com.travelmoods.app',
   appName: 'Travel Moods',
   webDir: 'dist',
   server: {
-    url: 'https://travel-moods.vercel.app',
+    url: appUrl,
     androidScheme: 'https',
     allowNavigation: [
-      'travel-moods.vercel.app',
+      appHost,
+      '*.pages.dev',
+      '*.workers.dev',
       '*.supabase.co',
       'accounts.google.com',
       '*.googleusercontent.com',

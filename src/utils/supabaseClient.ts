@@ -3,7 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { Track } from '../types';
-import { isNativeCapacitor } from './capacitorAudio';
+import { isNativeCapacitor, DEFAULT_APP_ORIGIN } from './capacitorAudio';
 
 const supabaseUrl =
   (import.meta.env.VITE_SUPABASE_URL as string | undefined) ||
@@ -21,7 +21,7 @@ if (typeof window !== 'undefined' && isNativeCapacitor() && Capacitor.isPluginAv
     if (!url) return;
     if (!url.startsWith('com.travelmoods.app://auth-callback')) {
       try {
-        const parsedShare = new URL(url.replace('com.travelmoods.app://', 'https://travel-moods.vercel.app/'));
+        const parsedShare = new URL(url.replace('com.travelmoods.app://', `${DEFAULT_APP_ORIGIN.replace(/\/+$/, '')}/`));
         if (parsedShare.pathname || parsedShare.search) {
           window.location.href = `${parsedShare.pathname}${parsedShare.search}${parsedShare.hash}`;
         }

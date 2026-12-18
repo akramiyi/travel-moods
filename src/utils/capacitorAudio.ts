@@ -2,7 +2,14 @@ import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { NativeAudio } from '@capgo/capacitor-native-audio';
 import { MediaSession } from '@capgo/capacitor-media-session';
 
-const PRODUCTION_API_ORIGIN = 'https://travel-moods.vercel.app';
+export const DEFAULT_APP_ORIGIN =
+  (import.meta.env.VITE_APP_URL as string | undefined) || 'https://travel-moods.pages.dev';
+
+export const API_BASE_URL =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined) || '';
+
+export const STREAM_PROXY_URL =
+  (import.meta.env.VITE_STREAM_PROXY_URL as string | undefined) || '';
 
 export const ANDROID_APK_URL =
   import.meta.env.VITE_ANDROID_APK_URL ||
@@ -108,8 +115,13 @@ export function registerCapMediaHandlers(handlers: {
 
 export function resolveApiUrl(path: string): string {
   if (!path) return path;
+  if (/^https?:\/\//i.test(path)) return path;
+  const configuredBase = API_BASE_URL.trim().replace(/\/+$/, '');
+  if (configuredBase && path.startsWith('/')) {
+    return `${configuredBase}${path}`;
+  }
   if (isNativeCapacitor() && path.startsWith('/')) {
-    return `${PRODUCTION_API_ORIGIN}${path}`;
+    return `${DEFAULT_APP_ORIGIN.replace(/\/+$/, '')}${path}`;
   }
   return path;
 }

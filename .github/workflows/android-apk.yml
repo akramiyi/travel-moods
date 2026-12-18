@@ -40,9 +40,14 @@ jobs:
           grep -q "removeListener(this)" node_modules/@capgo/capacitor-native-audio/android/src/main/java/ee/forgr/audio/RemoteAudioAsset.java && echo "RemoteAudioAsset.java patch verified"
 
       - name: Build web app
+        env:
+          VITE_APP_URL: ${{ vars.VITE_APP_URL || 'https://travel-moods.pages.dev' }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://travel-moods.pages.dev' }}
         run: npm run build
 
       - name: Sync Capacitor Android
+        env:
+          CAPACITOR_SERVER_URL: ${{ vars.VITE_APP_URL || 'https://travel-moods.pages.dev' }}
         run: |
           npx cap sync android || (echo "cap sync failed, copying dist assets directly" && mkdir -p android/app/src/main/assets/public && cp -r dist/* android/app/src/main/assets/public/)
           test -f android/app/src/main/assets/capacitor.plugins.json && cat android/app/src/main/assets/capacitor.plugins.json

@@ -26,9 +26,10 @@ function extractPinImages(xmlText: string): string[] {
 }
 
 export async function fetchPinterestBoardImages(boardUrl?: string): Promise<string[]> {
+  const envBoardUrl = typeof process !== 'undefined' ? process.env?.PINTEREST_BOARD_URL : undefined;
   const targetUrl =
     boardUrl ||
-    process.env.PINTEREST_BOARD_URL ||
+    envBoardUrl ||
     '[APNA_PINTEREST_BOARD_URL_YAHAN_DALEIN]';
 
   if (!targetUrl || targetUrl.includes('[APNA_PINTEREST_BOARD_URL_YAHAN_DALEIN]')) {
