@@ -1,4 +1,4 @@
-import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { NativeAudio } from '@capgo/capacitor-native-audio';
 import { MediaSession } from '@capgo/capacitor-media-session';
 
@@ -15,9 +15,84 @@ export const ANDROID_APK_URL =
   import.meta.env.VITE_ANDROID_APK_URL ||
   'https://github.com/akramiyi/travel-moods/releases/latest/download/travel-moods.apk';
 
+export interface NativeQueueTrackItem {
+  id: string;
+  url: string;
+  title: string;
+  artist: string;
+  album?: string;
+  artworkUrl?: string;
+}
+
+export interface NativeQueuePlaybackState {
+  index: number;
+  trackId: string;
+  currentTime: number;
+  duration: number;
+  isPlaying: boolean;
+  queueSize: number;
+  pauseReason: string;
+}
+
+interface NativeQueuePluginInterface {
+  setQueue(opts: {
+    items: NativeQueueTrackItem[];
+    startIndex?: number;
+    resumeAtSec?: number;
+    autoplay?: boolean;
+    volume?: number;
+  }): Promise<void>;
+  addQueueItems(opts: { items: NativeQueueTrackItem[] }): Promise<void>;
+  replaceUpcomingItems(opts: { items: NativeQueueTrackItem[] }): Promise<void>;
+  play(): Promise<void>;
+  pause(): Promise<void>;
+  next(): Promise<{ moved: boolean }>;
+  prev(): Promise<{ moved: boolean }>;
+  playIndex(opts: { index: number }): Promise<void>;
+  seekTo(opts: { time: number }): Promise<{ ok: boolean }>;
+  setScrubbing(opts: { enabled: boolean }): Promise<void>;
+  setVolume(opts: { volume: number }): Promise<void>;
+  setRate(opts: { rate: number }): Promise<void>;
+  setRepeatMode(opts: { mode: 'off' | 'all' | 'one' }): Promise<void>;
+  stop(): Promise<void>;
+  getPlaybackState(): Promise<NativeQueuePlaybackState>;
+  isBatteryOptimizationIgnored(): Promise<{ ignored: boolean }>;
+  requestIgnoreBatteryOptimizations(): Promise<{ opened: boolean; alreadyIgnored?: boolean }>;
+  addListener(
+    eventName: 'trackChange',
+    cb: (ev: { index: number; trackId: string; title: string; artist: string; reason: number }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'stateChange',
+    cb: (ev: { isPlaying: boolean; state: 'playing' | 'paused'; reason: string }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'queueEnded',
+    cb: (ev: { index: number }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'trackError',
+    cb: (ev: { index?: number; trackId?: string; message: string; errorCodeName?: string }) => void
+  ): Promise<PluginListenerHandle>;
+}
+
+const NativeQueue = registerPlugin<NativeQueuePluginInterface>('NativeQueue');
+
 export function isNativeCapacitor(): boolean {
   try {
     return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
+export function isNativeQueueAvailable(): boolean {
+  try {
+    return (
+      Capacitor.isNativePlatform() &&
+      Capacitor.getPlatform() === 'android' &&
+      Capacitor.isPluginAvailable('NativeQueue')
+    );
   } catch {
     return false;
   }
@@ -45,7 +120,8 @@ export async function syncCapMediaMetadata(params: {
   album?: string;
   coverUrl?: string;
 }): Promise<void> {
-  if (!isNativeMediaSessionAvailable()) return;
+  // When NativeQueue (Media3 MediaSessionService) is available, it owns OS MediaSession notifications natively.
+  if (isNativeQueueAvailable() || !isNativeMediaSessionAvailable()) return;
   try {
     await MediaSession.setMetadata({
       title: params.title || 'Travel Moods',
@@ -61,7 +137,7 @@ export async function syncCapMediaMetadata(params: {
 }
 
 export async function syncCapMediaPlaybackState(state: 'playing' | 'paused' | 'none'): Promise<void> {
-  if (!isNativeMediaSessionAvailable()) return;
+  if (isNativeQueueAvailable() || !isNativeMediaSessionAvailable()) return;
   try {
     await MediaSession.setPlaybackState({ playbackState: state });
   } catch {
@@ -74,7 +150,7 @@ export async function syncCapMediaPosition(
   position: number,
   playbackRate = 1
 ): Promise<void> {
-  if (!isNativeMediaSessionAvailable()) return;
+  if (isNativeQueueAvailable() || !isNativeMediaSessionAvailable()) return;
   if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(position) || position < 0) return;
   try {
     await MediaSession.setPositionState({
@@ -95,7 +171,7 @@ export function registerCapMediaHandlers(handlers: {
   onSeekTo?: (sec: number) => void;
   onSeekBy?: (delta: number) => void;
 }): void {
-  if (!isNativeMediaSessionAvailable()) return;
+  if (isNativeQueueAvailable() || !isNativeMediaSessionAvailable()) return;
   try {
     MediaSession.setActionHandler({ action: 'play' }, () => handlers.onPlay());
     MediaSession.setActionHandler({ action: 'pause' }, () => handlers.onPause());
@@ -126,6 +202,197 @@ export function resolveApiUrl(path: string): string {
   return path;
 }
 
+// ============================================================================
+// NativeQueue (Media3 ExoPlayer + MediaSessionService + PARTIAL_WAKE_LOCK)
+// ============================================================================
+let nqListenersAttached = false;
+let nqTrackHandle: PluginListenerHandle | null = null;
+let nqStateHandle: PluginListenerHandle | null = null;
+let nqEndedHandle: PluginListenerHandle | null = null;
+let nqErrorHandle: PluginListenerHandle | null = null;
+
+type NativeQueueCallbacks = {
+  onTrackChange?: (ev: { index: number; trackId: string; title: string; artist: string; reason: number }) => void;
+  onStateChange?: (ev: { isPlaying: boolean; state: 'playing' | 'paused'; reason: string }) => void;
+  onQueueEnded?: (ev: { index: number }) => void;
+  onTrackError?: (ev: { index?: number; trackId?: string; message: string; errorCodeName?: string }) => void;
+};
+
+const nqCallbacks: NativeQueueCallbacks = {};
+
+export async function ensureNativeQueueListeners(callbacks: NativeQueueCallbacks): Promise<void> {
+  nqCallbacks.onTrackChange = callbacks.onTrackChange;
+  nqCallbacks.onStateChange = callbacks.onStateChange;
+  nqCallbacks.onQueueEnded = callbacks.onQueueEnded;
+  nqCallbacks.onTrackError = callbacks.onTrackError;
+
+  if (!isNativeQueueAvailable() || nqListenersAttached) return;
+  nqListenersAttached = true;
+
+  nqTrackHandle = await NativeQueue.addListener('trackChange', (ev) => {
+    nqCallbacks.onTrackChange?.(ev);
+  });
+  nqStateHandle = await NativeQueue.addListener('stateChange', (ev) => {
+    nqCallbacks.onStateChange?.(ev);
+  });
+  nqEndedHandle = await NativeQueue.addListener('queueEnded', (ev) => {
+    nqCallbacks.onQueueEnded?.(ev);
+  });
+  nqErrorHandle = await NativeQueue.addListener('trackError', (ev) => {
+    nqCallbacks.onTrackError?.(ev);
+  });
+}
+
+export async function startNativeQueue(params: {
+  items: NativeQueueTrackItem[];
+  startIndex?: number;
+  resumeAtSec?: number;
+  autoplay?: boolean;
+  volume?: number;
+  callbacks: NativeQueueCallbacks;
+}): Promise<boolean> {
+  if (!isNativeQueueAvailable() || params.items.length === 0) return false;
+  // Stop legacy single-track NativeAudio if it was ever active
+  await stopNativeCapAudio().catch(() => {});
+  await ensureNativeQueueListeners(params.callbacks);
+  const normalized = params.items.map((item) => ({
+    ...item,
+    url: resolveApiUrl(item.url),
+  }));
+  await NativeQueue.setQueue({
+    items: normalized,
+    startIndex: params.startIndex ?? 0,
+    resumeAtSec: params.resumeAtSec ?? 0,
+    autoplay: params.autoplay ?? true,
+    volume: params.volume ?? 1.0,
+  });
+  return true;
+}
+
+export async function appendNativeQueueItems(items: NativeQueueTrackItem[]): Promise<void> {
+  if (!isNativeQueueAvailable() || items.length === 0) return;
+  try {
+    await NativeQueue.addQueueItems({
+      items: items.map((item) => ({ ...item, url: resolveApiUrl(item.url) })),
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+export async function replaceUpcomingNativeQueue(items: NativeQueueTrackItem[]): Promise<void> {
+  if (!isNativeQueueAvailable()) return;
+  try {
+    await NativeQueue.replaceUpcomingItems({
+      items: items.map((item) => ({ ...item, url: resolveApiUrl(item.url) })),
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+export async function nativeQueuePlay(): Promise<void> {
+  if (!isNativeQueueAvailable()) return;
+  await NativeQueue.play().catch(() => {});
+}
+
+export async function nativeQueuePause(): Promise<void> {
+  if (!isNativeQueueAvailable()) return;
+  await NativeQueue.pause().catch(() => {});
+}
+
+export async function nativeQueueNext(): Promise<boolean> {
+  if (!isNativeQueueAvailable()) return false;
+  try {
+    const res = await NativeQueue.next();
+    return Boolean(res?.moved);
+  } catch {
+    return false;
+  }
+}
+
+export async function nativeQueuePrev(): Promise<boolean> {
+  if (!isNativeQueueAvailable()) return false;
+  try {
+    const res = await NativeQueue.prev();
+    return Boolean(res?.moved);
+  } catch {
+    return false;
+  }
+}
+
+export async function nativeQueuePlayIndex(index: number): Promise<void> {
+  if (!isNativeQueueAvailable()) return;
+  await NativeQueue.playIndex({ index }).catch(() => {});
+}
+
+export async function nativeQueueSeek(timeSec: number): Promise<boolean> {
+  if (!isNativeQueueAvailable()) return false;
+  try {
+    const res = await NativeQueue.seekTo({ time: timeSec });
+    return Boolean(res?.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function nativeQueueSetScrubbing(enabled: boolean): Promise<void> {
+  if (!isNativeQueueAvailable()) return;
+  await NativeQueue.setScrubbing({ enabled }).catch(() => {});
+}
+
+export async function nativeQueueSetVolume(volume: number): Promise<void> {
+  if (!isNativeQueueAvailable()) return;
+  await NativeQueue.setVolume({ volume }).catch(() => {});
+}
+
+export async function nativeQueueSetRate(rate: number): Promise<void> {
+  if (!isNativeQueueAvailable()) return;
+  await NativeQueue.setRate({ rate }).catch(() => {});
+}
+
+export async function nativeQueueSetRepeatMode(mode: 'off' | 'all' | 'one'): Promise<void> {
+  if (!isNativeQueueAvailable()) return;
+  await NativeQueue.setRepeatMode({ mode }).catch(() => {});
+}
+
+export async function nativeQueueStop(): Promise<void> {
+  if (!isNativeQueueAvailable()) return;
+  await NativeQueue.stop().catch(() => {});
+}
+
+export async function getNativeQueueState(): Promise<NativeQueuePlaybackState | null> {
+  if (!isNativeQueueAvailable()) return null;
+  try {
+    return await NativeQueue.getPlaybackState();
+  } catch {
+    return null;
+  }
+}
+
+export async function checkBatteryOptimizationIgnored(): Promise<boolean> {
+  if (!isNativeQueueAvailable()) return true;
+  try {
+    const res = await NativeQueue.isBatteryOptimizationIgnored();
+    return Boolean(res?.ignored);
+  } catch {
+    return true;
+  }
+}
+
+export async function requestUnrestrictedBattery(): Promise<boolean> {
+  if (!isNativeQueueAvailable()) return false;
+  try {
+    const res = await NativeQueue.requestIgnoreBatteryOptimizations();
+    return Boolean(res?.opened);
+  } catch {
+    return false;
+  }
+}
+
+// ============================================================================
+// Legacy single-track NativeAudio fallback (@capgo/capacitor-native-audio)
+// ============================================================================
 let configured = false;
 let currentAssetId: string | null = null;
 let listenersAttached = false;
@@ -246,7 +513,6 @@ export async function playNativeCapTrack(params: {
     }
   }
 
-  // Abort if user switched tracks while stopping previous track
   if (currentAssetId !== nextId) return false;
 
   const vol = Math.max(0, Math.min(1.0, params.volume ?? 1.0));
@@ -265,7 +531,6 @@ export async function playNativeCapTrack(params: {
     },
   });
 
-  // If user tapped another track while preloading, unload this stale asset and exit
   if (currentAssetId !== nextId) {
     NativeAudio.unload({ assetId: nextId }).catch(() => {});
     return false;
@@ -277,7 +542,6 @@ export async function playNativeCapTrack(params: {
       time: params.resumeAt && params.resumeAt > 0 ? params.resumeAt : undefined,
       volume: vol,
     });
-    // Fetch duration right after play starts, and verify ExoPlayer actually started advancing
     window.setTimeout(async () => {
       const pos = await getNativeCapPosition();
       if (pos && currentAssetId === nextId) {
@@ -400,4 +664,13 @@ export async function cleanupNativeCapListeners(): Promise<void> {
   timeHandle = null;
   stateHandle = null;
   listenersAttached = false;
+  await nqTrackHandle?.remove();
+  await nqStateHandle?.remove();
+  await nqEndedHandle?.remove();
+  await nqErrorHandle?.remove();
+  nqTrackHandle = null;
+  nqStateHandle = null;
+  nqEndedHandle = null;
+  nqErrorHandle = null;
+  nqListenersAttached = false;
 }

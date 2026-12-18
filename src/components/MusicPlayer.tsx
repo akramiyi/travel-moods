@@ -47,8 +47,25 @@ import {
 import {
   isNativeCapacitor,
   isNativeAudioPluginAvailable,
+  isNativeQueueAvailable,
   configureNativeAudio,
   resolveApiUrl,
+  startNativeQueue,
+  appendNativeQueueItems,
+  replaceUpcomingNativeQueue,
+  nativeQueuePlay,
+  nativeQueuePause,
+  nativeQueueNext,
+  nativeQueuePrev,
+  nativeQueueSeek,
+  nativeQueueSetScrubbing,
+  nativeQueueSetVolume,
+  nativeQueueSetRate,
+  nativeQueueSetRepeatMode,
+  nativeQueueStop,
+  getNativeQueueState,
+  checkBatteryOptimizationIgnored,
+  requestUnrestrictedBattery,
   playNativeCapTrack,
   pauseNativeCapAudio,
   resumeNativeCapAudio,
@@ -61,6 +78,7 @@ import {
   syncCapMediaPlaybackState,
   syncCapMediaPosition,
   registerCapMediaHandlers,
+  type NativeQueueTrackItem,
 } from '../utils/capacitorAudio';
 import { xaliPlaylist } from '../data/xaliPlaylist';
 import { MoodMixSelector } from './MoodMixSelector';
@@ -213,7 +231,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     return null;
   });
 
-  const [currentPlaylist, setCurrentPlaylist] = useState<Track[]>(
+``  const [currentPlaylist, setCurrentPlaylist] = useState<Track[]>(
     () => restoredState?.playlist || TRACK_LIST
   );
   const [currentPlaylistName, setCurrentPlaylistName] = useState<string>(
@@ -263,6 +281,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   });
   const [bgStatusBanner, setBgStatusBanner] = useState<string | null>(null);
+  const [showBatteryPrompt, setShowBatteryPrompt] = useState<boolean>(false);
   const [likeToast, setLikeToast] = useState<{ track: Track; added: boolean; message?: string; nonce: number } | null>(null);
   const [savePickerTrack, setSavePickerTrack] = useState<Track | null>(null);
   const likeToastTimerRef = useRef<number | null>(null);
@@ -410,7 +429,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     isMutedRef.current = muted;
     setVolume(nextVol);
     setIsMuted(muted);
-    if (nativeCapActiveRef.current) {
+    if (nativeQueueActiveRef.current) {
+      nativeQueueSetVolume(muted ? 0 : nextVol);
+    } else if (nativeCapActiveRef.current) {
       setNativeCapVolume(muted ? 0 : nextVol);
     }
     if (nativeAudioRef.current) {
@@ -419,7 +440,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   }, []);
 
   useEffect(() => {
-    if (nativeCapActiveRef.current) {
+    if (nativeQueueActiveRef.current) {
+      nativeQueueSetRate(playbackSpeed);
+    } else if (nativeCapActiveRef.current) {
       setNativeCapRate(playbackSpeed);
     }
     if (nativeAudioRef.current) {
@@ -460,8 +483,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handleMediaPauseRef = useRef<() => void>(() => {});
   const handleSeekSecondsRef = useRef<(sec: number) => void>(() => {});
   const handleTrackCompletedRef = useRef<() => void>(() => {});
+  const playTrackItemRef = useRef<(track: Track, label: string, autoplay: boolean) => void>(() => {});
   const nativeCapActiveRef = useRef<boolean>(false);
   const nativeCapFailedRef = useRef<boolean>(false);
+  const nativeQueueActiveRef = useRef<boolean>(false);
+  const nativeQueueFailedRef = useRef<boolean>(false);
+  const nativeQueueSessionTokenRef = useRef<number>(0);
+  const nativeQueueRetriedTrackRef = useRef<Set<string>>(new Set());
   const lastSeekAtRef = useRef<number>(0);
   const nativeSeekTimerRef = useRef<number | null>(null);
   const isSeekingRef = useRef<boolean>(false);
@@ -539,7 +567,49 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   useEffect(() => {
     repeatModeRef.current = repeatMode;
+    if (nativeQueueActiveRef.current) {
+      nativeQueueSetRepeatMode(repeatMode === 'one' ? 'one' : 'off');
+    }
   }, [repeatMode]);
+
+  // Android APK: prompt once for Unrestricted Battery & show 1-tap banner until allowed
+  useEffect(() => {
+    if (!isNativeQueueAvailable()) return;
+    let cancelled = false;
+    checkBatteryOptimizationIgnored().then((ignored) => {
+      if (cancelled || ignored) {
+        setShowBatteryPrompt(false);
+        return;
+      }
+      setShowBatteryPrompt(true);
+      try {
+        if (localStorage.getItem('travel_moods_battery_auto_prompted') !== '1') {
+          localStorage.setItem('travel_moods_battery_auto_prompted', '1');
+          window.setTimeout(() => {
+            if (!cancelled) {
+              requestUnrestrictedBattery();
+            }
+          }, 1500);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    });
+    const handleBatteryRecheck = () => {
+      if (document.visibilityState === 'visible') {
+        checkBatteryOptimizationIgnored().then((ignored) => {
+          if (!cancelled && ignored) {
+            setShowBatteryPrompt(false);
+          }
+        });
+      }
+    };
+    document.addEventListener('visibilitychange', handleBatteryRecheck);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', handleBatteryRecheck);
+    };
+  }, []);
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
@@ -808,6 +878,124 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   }, [maybeAttachEq, playbackSpeed, syncSilentKeepAlive]);
 
+  const resolveTrackForNativeQueue = useCallback(
+    async (trk: Track, forceFresh = false): Promise<NativeQueueTrackItem | null> => {
+      if (!trk?.track_id) return null;
+      if (!forceFresh) {
+        const cached = resolvedUrlCacheRef.current.get(trk.track_id);
+        if (cached && Date.now() - cached.fetchedAt < 8 * 60 * 1000 && (cached.rawAudioUrl || cached.audioUrl)) {
+          return {
+            id: trk.track_id,
+            url: cached.rawAudioUrl || cached.audioUrl,
+            title: trk.title || 'Travel Moods',
+            artist: trk.artist || 'Travel Moods',
+            album: trk.album || 'Travel Moods',
+            artworkUrl: cached.coverUrl || trk.coverUrl,
+          };
+        }
+      }
+      try {
+        const res = await fetch(resolveApiUrl(`/api/music/resolve?id=${encodeURIComponent(trk.track_id)}`));
+        if (!res.ok) return null;
+        const data = await res.json();
+        const raw = data?.track?.rawAudioUrl || data?.track?.audioUrl || '';
+        if (!raw) return null;
+        const entry = {
+          audioUrl: data.track.audioUrl || raw,
+          rawAudioUrl: raw,
+          coverUrl: data.track.coverUrl || trk.coverUrl,
+          fetchedAt: Date.now(),
+        };
+        resolvedUrlCacheRef.current.set(trk.track_id, entry);
+        return {
+          id: trk.track_id,
+          url: raw,
+          title: trk.title || data.track.title || 'Travel Moods',
+          artist: trk.artist || data.track.artist || 'Travel Moods',
+          album: trk.album || 'Travel Moods',
+          artworkUrl: entry.coverUrl,
+        };
+      } catch {
+        return null;
+      }
+    },
+    []
+  );
+
+  const enqueueNextTracksIncrementally = useCallback(
+    async (fromIndex: number, sessionToken: number, replaceTail = false) => {
+      if (!isNativeQueueAvailable() || !nativeQueueActiveRef.current) return;
+      let list = currentPlaylistRef.current || [];
+      if (list.length === 0) return;
+
+      const active = list[fromIndex];
+      if (fromIndex >= list.length - 2 && active?.track_id) {
+        try {
+          const suggestions = await fetchSongSuggestions(active.track_id, 5, active.title, active.artist);
+          if (nativeQueueSessionTokenRef.current !== sessionToken) return;
+          if (suggestions.length > 0) {
+            const cur = currentPlaylistRef.current;
+            const existingIds = new Set(cur.map((t) => t.id));
+            const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
+            if (fresh.length > 0) {
+              list = [...cur, ...fresh];
+              setCurrentPlaylist(list);
+              currentPlaylistRef.current = list;
+            }
+          }
+        } catch {
+          // Ignore background suggestion error
+        }
+      }
+
+      const candidateTracks: Track[] = [];
+      const pickedIndices = new Set<number>([fromIndex]);
+      if (isShuffleRef.current && list.length > 1) {
+        let attempts = 0;
+        while (candidateTracks.length < 3 && pickedIndices.size < list.length && attempts < 20) {
+          attempts++;
+          const rIdx = Math.floor(Math.random() * list.length);
+          if (!pickedIndices.has(rIdx) && list[rIdx]?.track_id) {
+            pickedIndices.add(rIdx);
+            candidateTracks.push(list[rIdx]);
+          }
+        }
+      } else {
+        for (let offset = 1; offset <= 3; offset++) {
+          const nextIdx = fromIndex + offset;
+          if (nextIdx < list.length && list[nextIdx]?.track_id) {
+            candidateTracks.push(list[nextIdx]);
+          } else if (repeatModeRef.current === 'all' && list.length > 1) {
+            const wrappedIdx = nextIdx % list.length;
+            if (!pickedIndices.has(wrappedIdx) && list[wrappedIdx]?.track_id) {
+              pickedIndices.add(wrappedIdx);
+              candidateTracks.push(list[wrappedIdx]);
+            }
+          }
+        }
+      }
+
+      if (candidateTracks.length === 0) return;
+      const resolved = await Promise.all(candidateTracks.map((trk) => resolveTrackForNativeQueue(trk)));
+      if (nativeQueueSessionTokenRef.current !== sessionToken || !nativeQueueActiveRef.current) return;
+      const validItems = resolved.filter((x): x is NativeQueueTrackItem => Boolean(x && x.url));
+      if (validItems.length === 0) return;
+
+      if (replaceTail) {
+        await replaceUpcomingNativeQueue(validItems);
+      } else {
+        await appendNativeQueueItems(validItems);
+      }
+    },
+    [resolveTrackForNativeQueue]
+  );
+
+  useEffect(() => {
+    if (nativeQueueActiveRef.current) {
+      enqueueNextTracksIncrementally(currentTrackIndexRef.current, nativeQueueSessionTokenRef.current, true);
+    }
+  }, [isShuffle, enqueueNextTracksIncrementally]);
+
   const startNativeAudio = useCallback((audioUrl: string, autoplay: boolean, resumeAt = 0, rawUrl?: string) => {
     const active = currentPlaylistRef.current[currentTrackIndexRef.current];
     const directCandidate =
@@ -819,6 +1007,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     directProxyFallbackTriedRef.current = false;
 
     const startHtml5Audio = (forceProxy = false) => {
+      nativeQueueActiveRef.current = false;
+      nativeQueueStop();
       stopNativeCapAudio();
       const na = nativeAudioRef.current;
       if (!na) return;
@@ -893,6 +1083,160 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           setDuration(parsedDur);
         }
       }
+    }
+
+    if (isNativeQueueAvailable() && !nativeQueueFailedRef.current && active?.track_id) {
+      if (nativeAudioRef.current && !nativeAudioRef.current.paused) {
+        nativeAudioRef.current.pause();
+      }
+      const nativeUrl = directCandidate || resolveApiUrl(audioUrl);
+      const sessionToken = ++nativeQueueSessionTokenRef.current;
+      nativeQueueRetriedTrackRef.current.clear();
+      lastAudioUrlRef.current = nativeUrl;
+      userPausedRef.current = !autoplay;
+      isPlayingRef.current = autoplay;
+      trackSwitchTimeRef.current = Date.now();
+      nativeQueueActiveRef.current = true;
+      nativeCapActiveRef.current = false;
+      setIsBuffering(false);
+      setIsPlaying(autoplay);
+
+      const firstItem: NativeQueueTrackItem = {
+        id: active.track_id,
+        url: nativeUrl,
+        title: active.title || 'Travel Moods',
+        artist: active.artist || 'Travel Moods',
+        album: active.album || 'Travel Moods',
+        artworkUrl: active.coverUrl,
+      };
+
+      startNativeQueue({
+        items: [firstItem],
+        startIndex: 0,
+        resumeAtSec: resumeAt,
+        autoplay,
+        volume: isMutedRef.current ? 0 : volumeRef.current,
+        callbacks: {
+          onTrackChange: (ev) => {
+            if (!nativeQueueActiveRef.current) return;
+            const list = currentPlaylistRef.current;
+            const curItem = list[currentTrackIndexRef.current];
+            if (curItem && (curItem.track_id === ev.trackId || curItem.id === ev.trackId)) {
+              return;
+            }
+            const matchedIdx = list.findIndex((t) => t.track_id === ev.trackId || t.id === ev.trackId);
+            if (matchedIdx >= 0) {
+              const matched = list[matchedIdx];
+              playHistoryRef.current = [...playHistoryRef.current.slice(-49), currentTrackIndexRef.current];
+              currentTrackIndexRef.current = matchedIdx;
+              setCurrentTrackIndex(matchedIdx);
+              currentTimeRef.current = 0;
+              durationRef.current = 0;
+              setCurrentTime(0);
+              setProgress(0);
+              trackSwitchTimeRef.current = Date.now();
+              const cached = matched.track_id ? resolvedUrlCacheRef.current.get(matched.track_id) : undefined;
+              if (cached?.audioUrl) {
+                setActiveAudioOverride({
+                  ...matched,
+                  audioUrl: cached.audioUrl,
+                  rawAudioUrl: cached.rawAudioUrl,
+                  coverUrl: cached.coverUrl || matched.coverUrl,
+                });
+              } else {
+                setActiveAudioOverride(matched);
+              }
+              if (onTrackChangeRef.current) onTrackChangeRef.current(matchedIdx, matched);
+              enqueueNextTracksIncrementally(matchedIdx, nativeQueueSessionTokenRef.current, false);
+            }
+          },
+          onStateChange: (ev) => {
+            if (!nativeQueueActiveRef.current) return;
+            const { isPlaying: nextPlaying, reason } = ev;
+            if (reason === 'audioFocusLossTransient') {
+              audioFocusLossReasonRef.current = 'transient';
+              isPlayingRef.current = false;
+              setIsPlaying(false);
+              return;
+            }
+            if (reason === 'audioFocusLoss' || reason === 'becomingNoisy') {
+              audioFocusLossReasonRef.current = 'permanent';
+              userPausedRef.current = true;
+              isPlayingRef.current = false;
+              setIsPlaying(false);
+              return;
+            }
+            if (reason === 'audioFocusGain') {
+              audioFocusLossReasonRef.current = 'none';
+              if (!userPausedRef.current) {
+                isPlayingRef.current = true;
+                setIsPlaying(true);
+              }
+              return;
+            }
+            if (!nextPlaying) {
+              if (isSeekingRef.current) return;
+              if (reason === 'user' || reason === 'remotePause') {
+                userPausedRef.current = true;
+              }
+              isPlayingRef.current = false;
+              setIsPlaying(false);
+            } else {
+              audioFocusLossReasonRef.current = 'none';
+              userPausedRef.current = false;
+              isPlayingRef.current = true;
+              setIsPlaying(true);
+            }
+          },
+          onQueueEnded: () => {
+            if (!nativeQueueActiveRef.current) return;
+            handleTrackCompletedRef.current();
+          },
+          onTrackError: async (ev) => {
+            if (!nativeQueueActiveRef.current) return;
+            const failedId = ev.trackId || active?.track_id || '';
+            console.warn('[NativeQueue trackError]', failedId, ev.errorCodeName, ev.message);
+            if (failedId && !nativeQueueRetriedTrackRef.current.has(failedId)) {
+              nativeQueueRetriedTrackRef.current.add(failedId);
+              const target =
+                currentPlaylistRef.current.find((t) => t.track_id === failedId || t.id === failedId) ||
+                currentPlaylistRef.current[currentTrackIndexRef.current];
+              if (target) {
+                const fresh = await resolveTrackForNativeQueue(target, true);
+                if (fresh?.url && nativeQueueSessionTokenRef.current === sessionToken) {
+                  playTrackItemRef.current(
+                    { ...target, audioUrl: fresh.url, rawAudioUrl: fresh.url },
+                    currentPlaylistNameRef.current,
+                    true
+                  );
+                  return;
+                }
+              }
+            }
+            handleTrackCompletedRef.current();
+          },
+        },
+      })
+        .then((started) => {
+          if (!started) {
+            nativeQueueActiveRef.current = false;
+            nativeQueueFailedRef.current = true;
+            startHtml5Audio(false);
+            return;
+          }
+          nativeQueueSetRate(playbackSpeed);
+          nativeQueueSetRepeatMode(repeatModeRef.current === 'one' ? 'one' : 'off');
+          if (nativeQueueSessionTokenRef.current === sessionToken) {
+            enqueueNextTracksIncrementally(currentTrackIndexRef.current, sessionToken, false);
+          }
+        })
+        .catch((err) => {
+          console.warn('[NativeQueue start error, falling back]', err);
+          nativeQueueActiveRef.current = false;
+          nativeQueueFailedRef.current = true;
+          startHtml5Audio(false);
+        });
+      return;
     }
 
     if (isNativeAudioPluginAvailable() && !nativeCapFailedRef.current) {
@@ -1180,6 +1524,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     [startNativeAudio]
   );
 
+  playTrackItemRef.current = (trk: Track, label: string, auto: boolean) => {
+    playTrackItem(trk, label, auto);
+  };
+
   const autoResumedAfterOsKillRef = useRef<boolean>(false);
   useEffect(() => {
     if (autoResumedAfterOsKillRef.current) return;
@@ -1371,7 +1719,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       currentTimeRef.current < durationRef.current - 5
     ) {
       console.warn('[Playback] Ignoring premature ended/complete during/after seek');
-      if (nativeCapActiveRef.current) {
+      if (nativeQueueActiveRef.current) {
+        nativeQueueSeek(currentTimeRef.current);
+        nativeQueuePlay();
+      } else if (nativeCapActiveRef.current) {
         seekNativeCapAudio(currentTimeRef.current, durationRef.current);
         resumeNativeCapAudio();
       } else if (nativeAudioRef.current) {
@@ -1383,6 +1734,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
     syncSilentKeepAlive(false);
     if (repeatModeRef.current === 'one') {
+      if (nativeQueueActiveRef.current) {
+        userPausedRef.current = false;
+        trackSwitchTimeRef.current = now;
+        nativeQueueSeek(0);
+        nativeQueuePlay();
+        setIsPlaying(true);
+        return;
+      }
       if (nativeCapActiveRef.current) {
         userPausedRef.current = false;
         trackSwitchTimeRef.current = now;
@@ -1466,6 +1825,32 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           pausedWhileHiddenRef.current = true;
         }
       } else if (document.visibilityState === 'visible') {
+        if (nativeQueueActiveRef.current) {
+          getNativeQueueState().then((st) => {
+            if (!st || !nativeQueueActiveRef.current) return;
+            const list = currentPlaylistRef.current;
+            if (st.trackId) {
+              const matchedIdx = list.findIndex((t) => t.track_id === st.trackId || t.id === st.trackId);
+              if (matchedIdx >= 0 && matchedIdx !== currentTrackIndexRef.current) {
+                currentTrackIndexRef.current = matchedIdx;
+                setCurrentTrackIndex(matchedIdx);
+                const matched = list[matchedIdx];
+                setActiveAudioOverride(matched);
+                if (onTrackChangeRef.current) onTrackChangeRef.current(matchedIdx, matched);
+                enqueueNextTracksIncrementally(matchedIdx, nativeQueueSessionTokenRef.current, false);
+              }
+            }
+            currentTimeRef.current = st.currentTime;
+            setCurrentTime(st.currentTime);
+            if (st.duration > 0) {
+              durationRef.current = st.duration;
+              setDuration(st.duration);
+              setProgress((st.currentTime / st.duration) * 100);
+            }
+            isPlayingRef.current = st.isPlaying;
+            setIsPlaying(st.isPlaying);
+          });
+        }
         if (isPlayingRef.current && keepScreenAwake) {
           requestWakeLock();
         }
@@ -1504,6 +1889,42 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         const isHidden = document.visibilityState === 'hidden';
         const pollMs = isHidden ? 1500 : showNowPlaying || showLyrics ? 250 : 500;
         progressIntervalRef.current = window.setInterval(() => {
+          if (nativeQueueActiveRef.current) {
+            getNativeQueueState().then((st) => {
+              if (!st || !nativeQueueActiveRef.current) return;
+              const nowTs = Date.now();
+              currentTimeRef.current = st.currentTime;
+              if (st.duration > 0) {
+                durationRef.current = st.duration;
+              }
+              if (st.trackId) {
+                const curList = currentPlaylistRef.current;
+                const activeItem = curList[currentTrackIndexRef.current];
+                if (!activeItem || (activeItem.track_id !== st.trackId && activeItem.id !== st.trackId)) {
+                  const matchedIdx = curList.findIndex((t) => t.track_id === st.trackId || t.id === st.trackId);
+                  if (matchedIdx >= 0) {
+                    currentTrackIndexRef.current = matchedIdx;
+                    setCurrentTrackIndex(matchedIdx);
+                    setActiveAudioOverride(curList[matchedIdx]);
+                    enqueueNextTracksIncrementally(matchedIdx, nativeQueueSessionTokenRef.current, false);
+                  }
+                }
+              }
+              if (nowTs - lastSavedPosAtRef.current >= 2500) {
+                lastSavedPosAtRef.current = nowTs;
+                savePlaybackPosition(st.currentTime, st.duration);
+              }
+              if (document.visibilityState === 'visible') {
+                setCurrentTime(st.currentTime);
+                window.dispatchEvent(new CustomEvent('travel-moods-playback-time', { detail: st.currentTime }));
+                if (st.duration > 0) {
+                  setDuration(st.duration);
+                  setProgress((st.currentTime / st.duration) * 100);
+                }
+              }
+            });
+            return;
+          }
           if (nativeCapActiveRef.current) {
             getNativeCapPosition().then((pos) => {
               if (!pos) return;
@@ -1633,6 +2054,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (remaining <= 0) {
         userPausedRef.current = true;
         isPlayingRef.current = false;
+        if (nativeQueueActiveRef.current) {
+          nativeQueueStop();
+        }
         if (nativeCapActiveRef.current) {
           stopNativeCapAudio();
         }
@@ -1717,6 +2141,29 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         return;
       }
 
+      if (nativeQueueActiveRef.current) {
+        if (!lastAudioUrlRef.current) {
+          userPausedRef.current = false;
+          if (currentTrack) {
+            playTrackItem(currentTrack, currentPlaylistNameRef.current, true);
+          }
+          return;
+        }
+        if (isPlayingRef.current) {
+          userPausedRef.current = true;
+          isPlayingRef.current = false;
+          nativeQueuePause();
+          savePlaybackPosition(currentTimeRef.current || 0, durationRef.current || 0);
+          setIsPlaying(false);
+        } else {
+          userPausedRef.current = false;
+          isPlayingRef.current = true;
+          nativeQueuePlay();
+          setIsPlaying(true);
+        }
+        return;
+      }
+
       if (nativeCapActiveRef.current) {
         if (!lastAudioUrlRef.current) {
           userPausedRef.current = false;
@@ -1776,10 +2223,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   );
 
   const handleNext = useCallback(
-    (e?: React.MouseEvent) => {
+    async (e?: React.MouseEvent) => {
       if (e) e.stopPropagation();
       retroAudio.playKeyClick();
       if (!isNativeAudioTrack) syncSilentKeepAlive(true);
+      if (nativeQueueActiveRef.current) {
+        userPausedRef.current = false;
+        const moved = await nativeQueueNext();
+        if (moved) return;
+      }
       const list = currentPlaylistRef.current;
     const idx = currentTrackIndexRef.current;
     const active = list[idx];
@@ -1804,10 +2256,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   );
 
   const handlePrev = useCallback(
-    (e?: React.MouseEvent) => {
+    async (e?: React.MouseEvent) => {
       if (e) e.stopPropagation();
       retroAudio.playKeyClick();
       if (!isNativeAudioTrack) syncSilentKeepAlive(true);
+      if (nativeQueueActiveRef.current) {
+        userPausedRef.current = false;
+        const moved = await nativeQueuePrev();
+        if (moved) return;
+      }
       goToTrack('prev', true);
     },
     [goToTrack, syncSilentKeepAlive, isNativeAudioTrack]
@@ -1823,6 +2280,55 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handleSeekSeconds = useCallback(
     (seconds: number) => {
       markSeekingActive();
+      if (nativeQueueActiveRef.current) {
+        const total = durationRef.current || 0;
+        if (!lastAudioUrlRef.current) {
+          const safeStart = Number.isFinite(seconds) && total > 0 ? Math.max(0, Math.min(seconds, total - 0.5)) : 0;
+          const target = activeAudioOverride || currentPlaylist[currentTrackIndex];
+          if (target) {
+            pendingResumeRef.current = { trackId: target.id, time: safeStart };
+            userPausedRef.current = false;
+            playTrackItem(target, currentPlaylistNameRef.current, true);
+          }
+          return;
+        }
+        if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(seconds)) {
+          if (!isPlayingRef.current) {
+            userPausedRef.current = false;
+            isPlayingRef.current = true;
+            nativeQueuePlay();
+            setIsPlaying(true);
+          }
+          return;
+        }
+        const clamped = Math.max(0, Math.min(seconds, Math.max(0, total - 0.5)));
+        currentTimeRef.current = clamped;
+        setCurrentTime(clamped);
+        setProgress((clamped / total) * 100);
+        savePlaybackPosition(clamped, total);
+        nativeQueueSetScrubbing(true);
+        if (nativeSeekTimerRef.current) window.clearTimeout(nativeSeekTimerRef.current);
+        nativeSeekTimerRef.current = window.setTimeout(async () => {
+          markSeekingActive();
+          const ok = await nativeQueueSeek(clamped);
+          await nativeQueueSetScrubbing(false);
+          if (!ok) {
+            const active = activeAudioOverride || currentPlaylistRef.current[currentTrackIndexRef.current];
+            if (active) {
+              pendingResumeRef.current = { trackId: active.id, time: 0 };
+              playTrackItem(active, currentPlaylistNameRef.current, true);
+            }
+            return;
+          }
+          if (!isPlayingRef.current) {
+            userPausedRef.current = false;
+            isPlayingRef.current = true;
+            nativeQueuePlay();
+            setIsPlaying(true);
+          }
+        }, 120);
+        return;
+      }
       if (nativeCapActiveRef.current) {
         const total = durationRef.current || 0;
         if (!lastAudioUrlRef.current) {
@@ -1943,6 +2449,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   handleMediaPlayRef.current = () => {
     userPausedRef.current = false;
     ensurePlaybackAudioSession();
+    if (nativeQueueActiveRef.current) {
+      isPlayingRef.current = true;
+      nativeQueuePlay();
+      setIsPlaying(true);
+      return;
+    }
     if (nativeCapActiveRef.current) {
       isPlayingRef.current = true;
       resumeNativeCapAudio();
@@ -1968,6 +2480,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   handleMediaPauseRef.current = () => {
     userPausedRef.current = true;
     isPlayingRef.current = false;
+    if (nativeQueueActiveRef.current) {
+      nativeQueuePause();
+      savePlaybackPosition(currentTimeRef.current || 0, durationRef.current || 0);
+    }
     if (nativeCapActiveRef.current) {
       pauseNativeCapAudio();
       savePlaybackPosition(currentTimeRef.current || 0, durationRef.current || 0);
@@ -3374,6 +3890,37 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           </div>
         </div>
       )}
+      {/* Android APK: One-Tap Unrestricted Battery Prompt */}
+      {showBatteryPrompt && (
+        <div className="fixed bottom-[86px] left-1/2 -translate-x-1/2 z-[115] w-[92vw] max-w-md bg-[#181818] border border-[#1ed760]/40 rounded-xl px-3.5 py-2.5 shadow-2xl flex items-center justify-between gap-2.5 text-white">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold text-[#1ed760] truncate">
+              Lock-Screen Playback Guard
+            </p>
+            <p className="text-[11px] text-[#d4d4d4] leading-snug">
+              Tap Allow for Unrestricted Battery so music plays non-stop when locked.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              requestUnrestrictedBattery();
+            }}
+            className="px-3 py-1.5 rounded-full bg-[#1ed760] text-black text-xs font-bold shrink-0 cursor-pointer"
+          >
+            Allow
+          </button>
+          <button
+            type="button"
+            aria-label="Dismiss battery prompt"
+            onClick={() => setShowBatteryPrompt(false)}
+            className="p-1 text-[#a3a3a3] hover:text-white cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Spotify-Style Floating Liked Songs Toast (Desktop Only — Mobile uses "Saved in" bottom sheet) */}
       {likeToast && (
         <div
