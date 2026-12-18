@@ -2702,21 +2702,23 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   onClick={() => openArtistProfile(art.id)}
                   className="w-[144px] sm:w-[164px] shrink-0 p-2.5 sm:p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
                 >
-                  <div className="relative w-full aspect-square rounded-full overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
-                    <img
-                      src={
-                        art.coverUrl && !art.coverUrl.includes('artist-default-')
-                          ? art.coverUrl
-                          : `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`
-                      }
-                      alt={art.name}
-                      onError={(e) => {
-                        e.currentTarget.onerror = null;
-                        e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`;
-                      }}
-                      className="w-full h-full object-cover"
-                    />
-                    <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
+                  <div className="relative w-full aspect-square mb-2.5">
+                    <div className="w-full h-full rounded-full overflow-hidden bg-[#282828] shadow-lg">
+                      <img
+                        src={
+                          art.coverUrl && !art.coverUrl.includes('artist-default-')
+                            ? art.coverUrl
+                            : `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`
+                        }
+                        alt={art.name}
+                        onError={(e) => {
+                          e.currentTarget.onerror = null;
+                          e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`;
+                        }}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <span className="absolute bottom-1 right-1 z-10 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
                       <Play className="w-4 h-4 fill-current ml-0.5" />
                     </span>
                   </div>
