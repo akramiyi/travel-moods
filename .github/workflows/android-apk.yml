@@ -10,6 +10,7 @@ on:
       - 'android/**'
       - 'capacitor.config.ts'
       - 'package.json'
+      - 'patches/**'
       - '.github/workflows/android-apk.yml'
 
 jobs:
@@ -32,8 +33,11 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install dependencies (Linux-safe)
-        run: npm install --no-audit --no-fund
+      - name: Install dependencies & verify native audio patch
+        run: |
+          npm install --no-audit --no-fund
+          npx patch-package
+          grep -q "removeListener(this)" node_modules/@capgo/capacitor-native-audio/android/src/main/java/ee/forgr/audio/RemoteAudioAsset.java && echo "RemoteAudioAsset.java patch verified"
 
       - name: Build web app
         run: npm run build

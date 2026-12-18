@@ -1,0 +1,184 @@
+diff --git a/node_modules/@capgo/capacitor-native-audio/android/.classpath b/node_modules/@capgo/capacitor-native-audio/android/.classpath
+new file mode 100644
+index 0000000..d9b92d6
+--- /dev/null
++++ b/node_modules/@capgo/capacitor-native-audio/android/.classpath
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<classpath>
++	<classpathentry kind="con" path="org.eclipse.jdt.launching.JRE_CONTAINER/org.eclipse.jdt.internal.debug.ui.launcher.StandardVMType/JavaSE-25/"/>
++	<classpathentry kind="con" path="org.eclipse.buildship.core.gradleclasspathcontainer"/>
++	<classpathentry kind="output" path="bin/default"/>
++</classpath>
+diff --git a/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.2.0/checksums/checksums.lock b/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.2.0/checksums/checksums.lock
+new file mode 100644
+index 0000000..3631d05
+Binary files /dev/null and b/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.2.0/checksums/checksums.lock differ
+diff --git a/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.2.0/fileChanges/last-build.bin b/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.2.0/fileChanges/last-build.bin
+new file mode 100644
+index 0000000..f76dd23
+Binary files /dev/null and b/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.2.0/fileChanges/last-build.bin differ
+diff --git a/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.2.0/fileHashes/fileHashes.bin b/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.2.0/fileHashes/fileHashes.bin
+new file mode 100644
+index 0000000..bbc89a3
+Binary files /dev/null and b/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.2.0/fileHashes/fileHashes.bin differ
+diff --git a/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.2.0/fileHashes/fileHashes.lock b/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.2.0/fileHashes/fileHashes.lock
+new file mode 100644
+index 0000000..9d3e233
+Binary files /dev/null and b/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.2.0/fileHashes/fileHashes.lock differ
+diff --git a/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.2.0/gc.properties b/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.2.0/gc.properties
+new file mode 100644
+index 0000000..e69de29
+diff --git a/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.7.1/checksums/checksums.lock b/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.7.1/checksums/checksums.lock
+new file mode 100644
+index 0000000..84631e8
+Binary files /dev/null and b/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.7.1/checksums/checksums.lock differ
+diff --git a/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.7.1/fileChanges/last-build.bin b/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.7.1/fileChanges/last-build.bin
+new file mode 100644
+index 0000000..f76dd23
+Binary files /dev/null and b/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.7.1/fileChanges/last-build.bin differ
+diff --git a/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.7.1/fileHashes/fileHashes.lock b/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.7.1/fileHashes/fileHashes.lock
+new file mode 100644
+index 0000000..d9ea874
+Binary files /dev/null and b/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.7.1/fileHashes/fileHashes.lock differ
+diff --git a/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.7.1/gc.properties b/node_modules/@capgo/capacitor-native-audio/android/.gradle/9.7.1/gc.properties
+new file mode 100644
+index 0000000..e69de29
+diff --git a/node_modules/@capgo/capacitor-native-audio/android/.gradle/buildOutputCleanup/buildOutputCleanup.lock b/node_modules/@capgo/capacitor-native-audio/android/.gradle/buildOutputCleanup/buildOutputCleanup.lock
+new file mode 100644
+index 0000000..c23fcef
+Binary files /dev/null and b/node_modules/@capgo/capacitor-native-audio/android/.gradle/buildOutputCleanup/buildOutputCleanup.lock differ
+diff --git a/node_modules/@capgo/capacitor-native-audio/android/.gradle/buildOutputCleanup/cache.properties b/node_modules/@capgo/capacitor-native-audio/android/.gradle/buildOutputCleanup/cache.properties
+new file mode 100644
+index 0000000..cb9800b
+--- /dev/null
++++ b/node_modules/@capgo/capacitor-native-audio/android/.gradle/buildOutputCleanup/cache.properties
+@@ -0,0 +1,2 @@
++#Fri Dec 18 17:08:19 IST 2026
++gradle.version=9.2.0
+diff --git a/node_modules/@capgo/capacitor-native-audio/android/.gradle/vcs-1/gc.properties b/node_modules/@capgo/capacitor-native-audio/android/.gradle/vcs-1/gc.properties
+new file mode 100644
+index 0000000..e69de29
+diff --git a/node_modules/@capgo/capacitor-native-audio/android/.project b/node_modules/@capgo/capacitor-native-audio/android/.project
+new file mode 100644
+index 0000000..6ee23e0
+--- /dev/null
++++ b/node_modules/@capgo/capacitor-native-audio/android/.project
+@@ -0,0 +1,34 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<projectDescription>
++	<name>capgo-capacitor-native-audio</name>
++	<comment>Project capgo-capacitor-native-audio created by Buildship.</comment>
++	<projects>
++	</projects>
++	<buildSpec>
++		<buildCommand>
++			<name>org.eclipse.jdt.core.javabuilder</name>
++			<arguments>
++			</arguments>
++		</buildCommand>
++		<buildCommand>
++			<name>org.eclipse.buildship.core.gradleprojectbuilder</name>
++			<arguments>
++			</arguments>
++		</buildCommand>
++	</buildSpec>
++	<natures>
++		<nature>org.eclipse.jdt.core.javanature</nature>
++		<nature>org.eclipse.buildship.core.gradleprojectnature</nature>
++	</natures>
++	<filteredResources>
++		<filter>
++			<id>1797593878955</id>
++			<name></name>
++			<type>30</type>
++			<matcher>
++				<id>org.eclipse.core.resources.regexFilterMatcher</id>
++				<arguments>node_modules|\.git|__CREATED_BY_JAVA_LANGUAGE_SERVER__</arguments>
++			</matcher>
++		</filter>
++	</filteredResources>
++</projectDescription>
+diff --git a/node_modules/@capgo/capacitor-native-audio/android/.settings/org.eclipse.buildship.core.prefs b/node_modules/@capgo/capacitor-native-audio/android/.settings/org.eclipse.buildship.core.prefs
+new file mode 100644
+index 0000000..68c9fab
+--- /dev/null
++++ b/node_modules/@capgo/capacitor-native-audio/android/.settings/org.eclipse.buildship.core.prefs
+@@ -0,0 +1,2 @@
++connection.project.dir=../../../../android
++eclipse.preferences.version=1
+diff --git a/node_modules/@capgo/capacitor-native-audio/android/gradle.properties b/node_modules/@capgo/capacitor-native-audio/android/gradle.properties
+new file mode 100644
+index 0000000..489bf36
+--- /dev/null
++++ b/node_modules/@capgo/capacitor-native-audio/android/gradle.properties
+@@ -0,0 +1,5 @@
++
++
++# NativeAudio Optional Dependencies (auto-generated)
++# Generated by NativeAudio hook script
++nativeAudio.hls.include=true
+diff --git a/node_modules/@capgo/capacitor-native-audio/android/src/main/java/ee/forgr/audio/RemoteAudioAsset.java b/node_modules/@capgo/capacitor-native-audio/android/src/main/java/ee/forgr/audio/RemoteAudioAsset.java
+index a513df1..5a0e707 100644
+--- a/node_modules/@capgo/capacitor-native-audio/android/src/main/java/ee/forgr/audio/RemoteAudioAsset.java
++++ b/node_modules/@capgo/capacitor-native-audio/android/src/main/java/ee/forgr/audio/RemoteAudioAsset.java
+@@ -5,6 +5,7 @@ import android.net.Uri;
+ import android.os.Handler;
+ import android.os.Looper;
+ import android.util.Log;
++import androidx.media3.common.C;
+ import androidx.media3.common.MediaItem;
+ import androidx.media3.common.PlaybackParameters;
+ import androidx.media3.common.Player;
+@@ -495,19 +496,39 @@ public class RemoteAudioAsset extends AudioAsset {
+ 
+     @Override
+     public void setCurrentTime(double time) throws Exception {
+-        if (players.isEmpty()) {
++        if (players.isEmpty() || playIndex < 0 || playIndex >= players.size()) {
+             throw new Exception("No ExoPlayer available");
+         }
++        if (owner == null || owner.getActivity() == null) {
++            return;
++        }
+ 
+         final ExoPlayer player = players.get(playIndex);
++        if (player == null) {
++            return;
++        }
++        final double requestedSec = Double.isFinite(time) ? Math.max(0d, time) : 0d;
+         owner
+             .getActivity()
+             .runOnUiThread(
+                 new Runnable() {
++                    private void safeSeek(ExoPlayer p) {
++                        try {
++                            long targetMs = Math.max(0L, Math.round(requestedSec * 1000.0d));
++                            long durMs = p.getDuration();
++                            if (durMs != C.TIME_UNSET && durMs > 0L) {
++                                targetMs = Math.min(targetMs, Math.max(0L, durMs - 500L));
++                            }
++                            p.seekTo(targetMs);
++                        } catch (Exception e) {
++                            Log.w(TAG, "Safe seek failed", e);
++                        }
++                    }
++
+                     @Override
+                     public void run() {
+                         if (isPrepared) {
+-                            player.seekTo(Math.round(time * 1000));
++                            safeSeek(player);
+                         } else {
+                             player.addListener(
+                                 new Player.Listener() {
+@@ -515,7 +536,8 @@ public class RemoteAudioAsset extends AudioAsset {
+                                     public void onPlaybackStateChanged(int playbackState) {
+                                         if (playbackState == Player.STATE_READY) {
+                                             isPrepared = true;
+-                                            player.seekTo(Math.round(time * 1000));
++                                            player.removeListener(this);
++                                            safeSeek(player);
+                                         }
+                                     }
+                                 }
