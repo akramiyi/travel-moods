@@ -45,7 +45,7 @@ import {
   EqPresetKey,
 } from '../utils/backgroundAudio';
 import {
-  isNativeCapacitor,
+  isNativeAudioPluginAvailable,
   resolveApiUrl,
   playNativeCapTrack,
   pauseNativeCapAudio,
@@ -438,6 +438,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handleMediaPauseRef = useRef<() => void>(() => {});
   const handleSeekSecondsRef = useRef<(sec: number) => void>(() => {});
   const handleTrackCompletedRef = useRef<() => void>(() => {});
+  const nativeCapActiveRef = useRef<boolean>(false);
+  const nativeCapFailedRef = useRef<boolean>(false);
   const resolvedUrlCacheRef = useRef<Map<string, { audioUrl: string; rawAudioUrl?: string; coverUrl?: string; fetchedAt: number }>>(new Map());
   const nextTrackPreResolvedRef = useRef<{ trackId: string; audioUrl: string; rawAudioUrl?: string; coverUrl?: string; resolvedAt: number } | null>(null);
   const plannedNextIdxRef = useRef<number | null>(null);
@@ -757,23 +759,84 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   }, [maybeAttachEq, playbackSpeed, syncSilentKeepAlive]);
 
   const startNativeAudio = useCallback((audioUrl: string, autoplay: boolean, resumeAt = 0, rawUrl?: string) => {
-    if (isNativeCapacitor()) {
-      const active = currentPlaylistRef.current[currentTrackIndexRef.current];
+    const startHtml5Audio = () => {
+      const na = nativeAudioRef.current;
+      if (!na) return;
+      ensurePlaybackAudioSession();
+      syncSilentKeepAlive(false);
+      const resolvedHtmlUrl = resolveApiUrl(audioUrl);
+      lastAudioUrlRef.current = resolvedHtmlUrl;
+      lastWatchdogPosRef.current = { time: resumeAt || 0, wallAt: Date.now() };
+      na.volume = isMutedRef.current ? 0 : volumeRef.current;
+      na.src = resolvedHtmlUrl;
+      na.playbackRate = playbackSpeed;
+      const isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+      if (!autoplay && userPausedRef.current && !isHidden) {
+        na.pause();
+        na.load();
+      }
+      if (resumeAt > 0) {
+        const applyResume = () => {
+          if (Number.isFinite(na.duration) && na.duration > 0) {
+            const target = Math.min(resumeAt, Math.max(0, na.duration - 1));
+            na.currentTime = target;
+            currentTimeRef.current = target;
+            durationRef.current = na.duration;
+            setCurrentTime(target);
+            setDuration(na.duration);
+            setProgress((target / na.duration) * 100);
+          }
+        };
+        na.addEventListener('loadedmetadata', applyResume, { once: true });
+      }
+      if (autoplay) {
+        userPausedRef.current = false;
+        trackSwitchTimeRef.current = Date.now();
+        updateMediaSessionPlaybackState('playing');
+        setIsBuffering(true);
+        setIsPlaying(true);
+        maybeAttachEq(na);
+        na.play().catch((err) => {
+          if (err?.name === 'AbortError') return;
+          console.warn('[Native Audio Play Error]', err);
+          if (!userPausedRef.current) {
+            window.setTimeout(() => {
+              if (!userPausedRef.current && nativeAudioRef.current && nativeAudioRef.current.src === resolvedHtmlUrl) {
+                ensurePlaybackAudioSession();
+                updateMediaSessionPlaybackState('playing');
+                nativeAudioRef.current.play().catch(() => {});
+              }
+            }, 180);
+            return;
+          }
+          setIsBuffering(false);
+          setIsPlaying(false);
+        });
+      } else {
+        setIsPlaying(false);
+        setIsBuffering(false);
+      }
+    };
+
+    const active = currentPlaylistRef.current[currentTrackIndexRef.current];
+    if (active?.duration && active.duration.includes(':')) {
+      const parts = active.duration.split(':').map(Number);
+      if (parts.length === 2 && !Number.isNaN(parts[0]) && !Number.isNaN(parts[1])) {
+        const parsedDur = parts[0] * 60 + parts[1];
+        if (parsedDur > 0) {
+          durationRef.current = parsedDur;
+          setDuration(parsedDur);
+        }
+      }
+    }
+
+    if (isNativeAudioPluginAvailable() && !nativeCapFailedRef.current) {
       const nativeUrl = rawUrl || active?.rawAudioUrl || resolveApiUrl(audioUrl);
       lastAudioUrlRef.current = nativeUrl;
       userPausedRef.current = !autoplay;
       isPlayingRef.current = autoplay;
       trackSwitchTimeRef.current = Date.now();
-      if (active?.duration && active.duration.includes(':')) {
-        const parts = active.duration.split(':').map(Number);
-        if (parts.length === 2 && !Number.isNaN(parts[0]) && !Number.isNaN(parts[1])) {
-          const parsedDur = parts[0] * 60 + parts[1];
-          if (parsedDur > 0) {
-            durationRef.current = parsedDur;
-            setDuration(parsedDur);
-          }
-        }
-      }
+      nativeCapActiveRef.current = true;
       setIsBuffering(false);
       setIsPlaying(autoplay);
       playNativeCapTrack({
@@ -814,74 +877,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           }
         },
       }).catch((err) => {
-        console.warn('[Capacitor NativeAudio play error]', err);
+        console.warn('[Capacitor NativeAudio error, falling back to HTML5 audio]', err);
+        nativeCapActiveRef.current = false;
+        nativeCapFailedRef.current = true;
+        startHtml5Audio();
       });
       return;
     }
 
-    const na = nativeAudioRef.current;
-    if (!na) return;
-
-    ensurePlaybackAudioSession();
-    syncSilentKeepAlive(false);
-    lastAudioUrlRef.current = audioUrl;
-    lastWatchdogPosRef.current = { time: resumeAt || 0, wallAt: Date.now() };
-
-    na.volume = isMutedRef.current ? 0 : volumeRef.current;
-    na.src = audioUrl;
-    na.playbackRate = playbackSpeed;
-
-    // Strict rule: never call pause() or load() while hidden/locked or auto-transitioning
-    const isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
-    if (!autoplay && userPausedRef.current && !isHidden) {
-      na.pause();
-      na.load();
-    }
-
-    if (resumeAt > 0) {
-      const applyResume = () => {
-        if (Number.isFinite(na.duration) && na.duration > 0) {
-          const target = Math.min(resumeAt, Math.max(0, na.duration - 1));
-          na.currentTime = target;
-          currentTimeRef.current = target;
-          durationRef.current = na.duration;
-          setCurrentTime(target);
-          setDuration(na.duration);
-          setProgress((target / na.duration) * 100);
-        }
-      };
-      na.addEventListener('loadedmetadata', applyResume, { once: true });
-    }
-
-    if (autoplay) {
-      userPausedRef.current = false;
-      trackSwitchTimeRef.current = Date.now();
-      updateMediaSessionPlaybackState('playing');
-      setIsBuffering(true);
-      setIsPlaying(true);
-      maybeAttachEq(na);
-      na.play().catch((err) => {
-        if (err?.name === 'AbortError') return;
-        console.warn('[Native Audio Play Error]', err);
-        if (!userPausedRef.current) {
-          // Retry once after 180ms for lock-screen / OS audio focus handoff
-          window.setTimeout(() => {
-            if (!userPausedRef.current && nativeAudioRef.current && nativeAudioRef.current.src === audioUrl) {
-              ensurePlaybackAudioSession();
-              updateMediaSessionPlaybackState('playing');
-              nativeAudioRef.current.play().catch(() => {});
-            }
-          }, 180);
-          return;
-        }
-        setIsBuffering(false);
-        setIsPlaying(false);
-      });
-    } else {
-      setIsPlaying(false);
-      setIsBuffering(false);
-    }
-  }, [playbackSpeed, syncSilentKeepAlive]);
+    nativeCapActiveRef.current = false;
+    startHtml5Audio();
+  }, [maybeAttachEq, playbackSpeed, savePlaybackPosition, syncSilentKeepAlive]);
 
   const playTrackItem = useCallback(
     async (
@@ -1356,7 +1362,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         const isHidden = document.visibilityState === 'hidden';
         const pollMs = isHidden ? 1500 : showNowPlaying || showLyrics ? 250 : 500;
         progressIntervalRef.current = window.setInterval(() => {
-          if (isNativeCapacitor()) {
+          if (nativeCapActiveRef.current) {
             if (document.visibilityState === 'visible') {
               getNativeCapPosition().then((pos) => {
                 if (!pos) return;
@@ -1543,7 +1549,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         return;
       }
 
-      if (isNativeCapacitor()) {
+      if (nativeCapActiveRef.current) {
         if (!lastAudioUrlRef.current) {
           userPausedRef.current = false;
           if (currentTrack) {
@@ -1648,7 +1654,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   const handleSeekSeconds = useCallback(
     (seconds: number) => {
-      if (isNativeCapacitor()) {
+      if (nativeCapActiveRef.current) {
         const total = durationRef.current || 0;
         const clamped = total > 0 ? Math.max(0, Math.min(seconds, total)) : Math.max(0, seconds);
         currentTimeRef.current = clamped;
@@ -1720,6 +1726,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
     if (total > 0) {
       handleSeekSeconds((newPct / 100) * total);
+    } else if (currentTrack) {
+      userPausedRef.current = false;
+      playTrackItem(currentTrack, currentPlaylistNameRef.current, true);
     }
   };
 

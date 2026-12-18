@@ -15,6 +15,14 @@ export function isNativeCapacitor(): boolean {
   }
 }
 
+export function isNativeAudioPluginAvailable(): boolean {
+  try {
+    return Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('NativeAudio');
+  } catch {
+    return false;
+  }
+}
+
 export function resolveApiUrl(path: string): string {
   if (!path) return path;
   if (isNativeCapacitor() && path.startsWith('/')) {
@@ -124,7 +132,7 @@ export async function playNativeCapTrack(params: {
   await configureNativeAudio();
   await ensureListeners();
 
-  const nextId = `tm_${params.assetId}`;
+  const nextId = `tm_${params.assetId}_${Date.now()}`;
   const prevId = currentAssetId;
   currentAssetId = nextId;
 
