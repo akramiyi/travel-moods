@@ -18,6 +18,7 @@ import {
   getPlaylistByIdDirect,
   getArtistByIdDirect,
   getSuggestionsDirect,
+  ALAN_WALKER_TOP_SONGS,
 } from './jiosaavnDirect.js';
 import { fetchPinterestBoardImages } from './pinterest.js';
 import { generateMoodPlaylist } from './moodPlaylist.js';
@@ -192,6 +193,10 @@ export async function handleSearchRequest(req: Request, env: EdgeEnv = {}): Prom
           const altTracks = await searchSongsDirect(query.replace(/\btum\s+hi\b/gi, 'tu hi'), 15);
           if (altTracks.length > 0) tracks = [...altTracks, ...tracks];
         }
+      }
+
+      if (/\b(alan\s+walker|faded|on\s+my\s+way|headlights|the\s+spectre|darkside|sing\s+me\s+to\s+sleep)\b/i.test(query)) {
+        tracks = [...ALAN_WALKER_TOP_SONGS, ...tracks];
       }
     } catch {
       // Ignore
