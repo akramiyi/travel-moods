@@ -148,6 +148,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
   const [topAlbums, setTopAlbums] = useState<CatalogAlbum[]>([]);
   const [topArtists, setTopArtists] = useState<CatalogArtist[]>([]);
+  const [likedArtists, setLikedArtists] = useState<CatalogArtist[]>(() => {
+    try {
+      const raw = localStorage.getItem('travel_moods_liked_artists');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [artistSearchQuery, setArtistSearchQuery] = useState('');
+  const [artistSearchResults, setArtistSearchResults] = useState<CatalogArtist[]>([]);
+  const [artistSearching, setArtistSearching] = useState(false);
   const [selectedArtist, setSelectedArtist] = useState<ArtistProfileData | null>(null);
   const [artistVisibleCount, setArtistVisibleCount] = useState(10);
   const [artistLoadingMore, setArtistLoadingMore] = useState(false);
@@ -1100,22 +1112,98 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   };
 
   useEffect(() => {
-    Promise.all([
-      fetchCatalogAlbums('hindi top', 8),
-      fetchCatalogArtists('hindi', 12),
-      fetchCatalogArtists('Alan Walker', 3),
-    ]).then(([albs, arts, alanArts]) => {
-      setTopAlbums(albs);
-      const alan =
-        alanArts.find((a) => a.name.toLowerCase().includes('alan walker')) || alanArts[0];
-      const withPhotos = arts.filter((a) => a.coverUrl && !a.coverUrl.includes('ui-avatars.com'));
-      const baseList = (withPhotos.length >= 4 ? withPhotos : arts).slice(0, 8);
-      if (alan) {
-        const merged = [alan, ...baseList.filter((a) => a.id !== alan.id && a.name.toLowerCase() !== alan.name.toLowerCase())];
-        setTopArtists(merged.slice(0, 9));
-      } else {
-        setTopArtists(baseList);
+    try {
+      localStorage.setItem('travel_moods_liked_artists', JSON.stringify(likedArtists));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [likedArtists]);
+
+  const likedArtistIdSet = useMemo(
+    () => new Set(likedArtists.map((a) => a.id)),
+    [likedArtists]
+  );
+
+  const toggleLikeArtist = useCallback((art: CatalogArtist) => {
+    setLikedArtists((prev) => {
+      const exists = prev.some((a) => a.id === art.id);
+      if (exists) return prev.filter((a) => a.id !== art.id);
+      return [art, ...prev];
+    });
+  }, []);
+
+  useEffect(() => {
+    if (expandedShelf !== 'artists') return;
+    const q = artistSearchQuery.trim();
+    if (!q) {
+      setArtistSearchResults([]);
+      setArtistSearching(false);
+      return;
+    }
+    setArtistSearching(true);
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetchCatalogArtists(q, 15);
+        if (cancelled) return;
+        const ql = q.toLowerCase();
+        const curatedMatches = topArtists.filter((a) => a.name.toLowerCase().includes(ql));
+        const seen = new Set<string>();
+        const combined: CatalogArtist[] = [];
+        for (const item of [...curatedMatches, ...res]) {
+          if (!item?.id || seen.has(item.id)) continue;
+          seen.add(item.id);
+          combined.push(item);
+        }
+        setArtistSearchResults(combined);
+      } catch {
+        if (!cancelled) setArtistSearchResults([]);
+      } finally {
+        if (!cancelled) setArtistSearching(false);
       }
+    }, 280);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [artistSearchQuery, expandedShelf, topArtists]);
+
+  useEffect(() => {
+    const CURATED_ARTISTS: CatalogArtist[] = [
+      {
+        id: '1335467',
+        name: 'Alan Walker',
+        coverUrl: 'https://c.saavncdn.com/artists/Alan_Walker_003_20231116095443_500x500.jpg',
+        role: 'Artist',
+      },
+      {
+        id: '459320',
+        name: 'Arijit Singh',
+        coverUrl: 'https://c.saavncdn.com/artists/Arijit_Singh_004_20241118063717_500x500.jpg',
+        role: 'Artist',
+      },
+      {
+        id: 'atif-aslam',
+        name: 'Atif Aslam',
+        coverUrl: 'https://ui-avatars.com/api/?name=Atif+Aslam&background=1db954&color=000000&bold=true&size=512',
+        role: 'Artist',
+      },
+      {
+        id: 'rahat-fateh-ali-khan',
+        name: 'Rahat Fateh Ali Khan',
+        coverUrl: 'https://c.saavncdn.com/796/Sufi-Splendors-Hindi-2014-500x500.jpg',
+        role: 'Artist',
+      },
+      {
+        id: '455130',
+        name: 'Shreya Ghoshal',
+        coverUrl: 'https://c.saavncdn.com/artists/Shreya_Ghoshal_007_20241101074144_500x500.jpg',
+        role: 'Artist',
+      },
+    ];
+    setTopArtists(CURATED_ARTISTS);
+    fetchCatalogAlbums('hindi top', 8).then((albs) => {
+      setTopAlbums(albs);
     });
   }, []);
 
@@ -3485,18 +3573,49 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     <h3 className="text-2xl sm:text-3xl font-black text-white truncate">
                       {selectedArtist.name}
                     </h3>
-                    {selectedArtist.topSongs.length > 0 && (
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      {selectedArtist.topSongs.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onPlayQueue(selectedArtist.topSongs, 0, selectedArtist.name);
+                          }}
+                          className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#1ed760] hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
+                        >
+                          <Play className="w-4 h-4 fill-current" />
+                          <span>Play Top Songs</span>
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => {
-                          onPlayQueue(selectedArtist.topSongs, 0, selectedArtist.name);
-                        }}
-                        className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#1ed760] hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
+                        onClick={() =>
+                          toggleLikeArtist({
+                            id: selectedArtist.id,
+                            name: selectedArtist.name,
+                            coverUrl: selectedArtist.coverUrl,
+                            role: 'Artist',
+                          })
+                        }
+                        className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold border transition-colors cursor-pointer ${
+                          likedArtistIdSet.has(selectedArtist.id)
+                            ? 'bg-[#1ed760]/15 border-[#1ed760] text-[#1ed760]'
+                            : 'border-white/30 text-white hover:border-white'
+                        }`}
+                        title={likedArtistIdSet.has(selectedArtist.id) ? 'Liked Artist' : 'Like Artist'}
                       >
-                        <Play className="w-4 h-4 fill-current" />
-                        <span>Play Top Songs</span>
+                        {likedArtistIdSet.has(selectedArtist.id) ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Liked</span>
+                          </>
+                        ) : (
+                          <>
+                            <Heart className="w-3.5 h-3.5" />
+                            <span>Like</span>
+                          </>
+                        )}
                       </button>
-                    )}
+                    </div>
                   </div>
                 </div>
                 <div className="space-y-1">
@@ -4147,34 +4266,112 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               </div>
             )}
 
-            {expandedShelf === 'artists' && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
-                {topArtists.map((art) => (
-                  <button
-                    key={`exp-art-${art.id}`}
-                    type="button"
-                    onClick={() => {
-                      setExpandedShelf(null);
-                      openArtistProfile(art.id);
-                    }}
-                    className="p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
-                  >
-                    <div className="relative w-full aspect-square rounded-full overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
-                      <img
-                        src={
-                          art.coverUrl ||
-                          `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`
-                        }
-                        alt={art.name}
-                        className="w-full h-full object-cover"
-                      />
+            {expandedShelf === 'artists' && (() => {
+              const displayArtists = artistSearchQuery.trim()
+                ? artistSearchResults
+                : [
+                    ...topArtists,
+                    ...likedArtists.filter((la) => !topArtists.some((ta) => ta.id === la.id)),
+                  ];
+              return (
+                <div className="space-y-4">
+                  <div className="relative max-w-md">
+                    <Search className="w-4 h-4 text-[#b3b3b3] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={artistSearchQuery}
+                      onChange={(e) => setArtistSearchQuery(e.target.value)}
+                      placeholder="Search any artist by name (e.g. Jubin Nautiyal, Sonu Nigam)..."
+                      className="w-full pl-10 pr-9 py-2.5 rounded-full bg-[#242424] border border-white/10 focus:border-white/40 outline-none text-sm text-white placeholder-[#8e8e8e]"
+                    />
+                    {artistSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setArtistSearchQuery('')}
+                        aria-label="Clear artist search"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[#b3b3b3] hover:text-white cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  {artistSearching ? (
+                    <p className="text-xs text-[#b3b3b3]">Searching artists...</p>
+                  ) : displayArtists.length === 0 ? (
+                    <p className="text-sm text-[#b3b3b3]">No matching artists found.</p>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
+                      {displayArtists.map((art) => {
+                        const isArtLiked = likedArtistIdSet.has(art.id);
+                        return (
+                          <div
+                            key={`exp-art-${art.id}`}
+                            onClick={() => {
+                              setExpandedShelf(null);
+                              openArtistProfile(art.id);
+                            }}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setExpandedShelf(null);
+                                openArtistProfile(art.id);
+                              }
+                            }}
+                            className="p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer relative"
+                          >
+                            <div className="relative w-full aspect-square rounded-full overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
+                              <img
+                                src={
+                                  art.coverUrl && !art.coverUrl.includes('artist-default-')
+                                    ? art.coverUrl
+                                    : `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`
+                                }
+                                alt={art.name}
+                                onError={(e) => {
+                                  e.currentTarget.onerror = null;
+                                  e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`;
+                                }}
+                                className="w-full h-full object-cover"
+                              />
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleLikeArtist(art);
+                                }}
+                                aria-label={isArtLiked ? `Unlike ${art.name}` : `Like ${art.name}`}
+                                title={isArtLiked ? 'Liked Artist (click to remove)' : 'Like Artist'}
+                                className={`absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center shadow-lg transition-all cursor-pointer ${
+                                  isArtLiked
+                                    ? 'bg-[#1ed760] text-black scale-100'
+                                    : 'bg-black/70 text-white/80 hover:bg-black hover:text-white border border-white/25'
+                                }`}
+                              >
+                                {isArtLiked ? (
+                                  <Check className="w-4 h-4 stroke-[2.5]" />
+                                ) : (
+                                  <Heart className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                            <div className="flex items-center justify-between gap-1">
+                              <p className="text-sm font-semibold text-white truncate">{art.name}</p>
+                              {isArtLiked && (
+                                <Check className="w-3.5 h-3.5 text-[#1ed760] shrink-0" />
+                              )}
+                            </div>
+                            <p className="text-xs text-[#b3b3b3] truncate mt-0.5">Artist</p>
+                          </div>
+                        );
+                      })}
                     </div>
-                    <p className="text-sm font-semibold text-white truncate">{art.name}</p>
-                    <p className="text-xs text-[#b3b3b3] truncate mt-0.5">Artist</p>
-                  </button>
-                ))}
-              </div>
-            )}
+                  )}
+                </div>
+              );
+            })()}
 
             {expandedShelf === 'recent' && (() => {
               const now = new Date();

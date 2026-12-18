@@ -399,7 +399,114 @@ export const ALAN_WALKER_TOP_SONGS = [
   },
 ];
 
+const ATIF_ASLAM_FALLBACK_SONGS = [
+  {
+    id: 'W4TvfxU4',
+    track_id: 'W4TvfxU4',
+    youtubeId: 'W4TvfxU4',
+    title: 'KINARAY',
+    artist: 'Atif Aslam',
+    album: 'KINARAY',
+    year: '2024',
+    duration: '5:42',
+    coverUrl: 'https://c.saavncdn.com/335/KINARAY-Hindi-2024-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 500000,
+    language: 'hindi',
+  },
+];
+
+const RAHAT_FATEH_ALI_KHAN_FALLBACK_SONGS = [
+  {
+    id: 'FN7RvfQc',
+    track_id: 'FN7RvfQc',
+    youtubeId: 'FN7RvfQc',
+    title: 'Mast Qalandar',
+    artist: 'Sami Yusuf, Rahat Fateh Ali Khan',
+    album: 'Mast Qalandar',
+    year: '2016',
+    duration: '4:21',
+    coverUrl: 'https://c.saavncdn.com/491/Sami-Yusuf-Mast-Qalandar-Hindi-2016-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 2500000,
+    language: 'hindi',
+  },
+  {
+    id: 'M7hU37Gx',
+    track_id: 'M7hU37Gx',
+    youtubeId: 'M7hU37Gx',
+    title: 'Meri Sajna Re (feat. Rahat Fateh Ali Khan)',
+    artist: 'Azaan Sami Khan, Rahat Fateh Ali Khan',
+    album: 'Main Tera',
+    year: '2021',
+    duration: '4:12',
+    coverUrl: 'https://c.saavncdn.com/189/Main-Tera-Urdu-2021-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 1200000,
+    language: 'urdu',
+  },
+  {
+    id: 'xe58uAYu',
+    track_id: 'xe58uAYu',
+    youtubeId: 'xe58uAYu',
+    title: 'Leh Gaya Haaseh',
+    artist: 'Tarli Digital, Rahat Fateh Ali Khan',
+    album: 'Leh Gaya Haaseh',
+    year: '2019',
+    duration: '5:03',
+    coverUrl: 'https://c.saavncdn.com/633/Leh-Gaya-Haaseh-Punjabi-2019-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 900000,
+    language: 'punjabi',
+  },
+];
+
 export async function getArtistByIdDirect(id: string) {
+  const lowerId = id.trim().toLowerCase();
+  if (lowerId === 'atif-aslam' || lowerId === 'rahat-fateh-ali-khan') {
+    const isAtif = lowerId === 'atif-aslam';
+    const artistName = isAtif ? 'Atif Aslam' : 'Rahat Fateh Ali Khan';
+    const seedSongs = isAtif ? ATIF_ASLAM_FALLBACK_SONGS : RAHAT_FATEH_ALI_KHAN_FALLBACK_SONGS;
+    let searchHits: any[] = [];
+    try {
+      const rawHits = await searchSongsDirect(artistName, 25);
+      const token = isAtif ? 'atif' : 'rahat fateh';
+      searchHits = rawHits.filter((s: any) => (s.artist || '').toLowerCase().includes(token));
+    } catch {
+      // Keep seed songs
+    }
+    const seenIds = new Set<string>();
+    const mergedSongs = [...seedSongs, ...searchHits].filter((s) => {
+      if (!s?.id || seenIds.has(s.id)) return false;
+      seenIds.add(s.id);
+      return true;
+    });
+    return {
+      id: lowerId,
+      name: artistName,
+      bio: 'Verified Artist',
+      followerCount: isAtif ? 18500000 : 12400000,
+      isVerified: true,
+      coverUrl: isAtif
+        ? 'https://ui-avatars.com/api/?name=Atif+Aslam&background=1db954&color=000000&bold=true&size=512'
+        : 'https://c.saavncdn.com/796/Sufi-Splendors-Hindi-2014-500x500.jpg',
+      topSongs: mergedSongs,
+      topAlbums: [],
+    };
+  }
+
   const url = `${JIOSAAVN_API}?__call=artist.getArtistPageDetails&artistId=${encodeURIComponent(
     id
   )}&n_song=30&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
