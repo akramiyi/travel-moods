@@ -5,6 +5,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import androidx.annotation.NonNull;
@@ -38,13 +40,21 @@ public class NativeQueuePlugin extends Plugin {
     private MediaController controller;
     private ListenableFuture<MediaController> controllerFuture;
     private final List<Consumer<MediaController>> pendingActions = new ArrayList<>();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private String lastPauseReason = "none";
 
     private synchronized void withController(Consumer<MediaController> action) {
-        getActivity().runOnUiThread(() -> {
+        mainHandler.post(() -> {
             if (controller != null && controller.isConnected()) {
-                action.accept(controller);
+                try {
+                    action.accept(controller);
+                } catch (Throwable ignored) {
+                }
                 return;
+            }
+            if (controller != null && !controller.isConnected()) {
+                controller = null;
+                controllerFuture = null;
             }
             pendingActions.add(action);
             ensureControllerConnecting();
@@ -142,6 +152,16 @@ public class NativeQueuePlugin extends Plugin {
 
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
+                if (!isPlaying && mc.getPlayWhenReady()
+                        && mc.getPlaybackSuppressionReason() == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                        && mc.getPlaybackState() == Player.STATE_BUFFERING) {
+                    JSObject buf = new JSObject();
+                    buf.put("isPlaying", true);
+                    buf.put("state", "playing");
+                    buf.put("reason", "buffering");
+                    notifyListeners("stateChange", buf);
+                    return;
+                }
                 JSObject data = new JSObject();
                 data.put("isPlaying", isPlaying);
                 data.put("state", isPlaying ? "playing" : "paused");
@@ -151,7 +171,14 @@ public class NativeQueuePlugin extends Plugin {
 
             @Override
             public void onPlaybackStateChanged(int playbackState) {
-                if (playbackState == Player.STATE_ENDED) {
+                if (playbackState == Player.STATE_READY && mc.getPlayWhenReady()
+                        && mc.getPlaybackSuppressionReason() == Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                    JSObject ready = new JSObject();
+                    ready.put("isPlaying", true);
+                    ready.put("state", "playing");
+                    ready.put("reason", "playing");
+                    notifyListeners("stateChange", ready);
+                } else if (playbackState == Player.STATE_ENDED) {
                     JSObject data = new JSObject();
                     data.put("index", mc.getCurrentMediaItemIndex());
                     notifyListeners("queueEnded", data);

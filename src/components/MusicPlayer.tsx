@@ -923,7 +923,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   );
 
   const enqueueNextTracksIncrementally = useCallback(
-    async (fromIndex: number, sessionToken: number, replaceTail = false) => {
+    async (fromIndex: number, sessionToken: number, replaceTail = false, depth = 3) => {
       if (!isNativeQueueAvailable() || !nativeQueueActiveRef.current) return;
       let list = currentPlaylistRef.current || [];
       if (list.length === 0) return;
@@ -952,7 +952,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       const pickedIndices = new Set<number>([fromIndex]);
       if (isShuffleRef.current && list.length > 1) {
         let attempts = 0;
-        while (candidateTracks.length < 3 && pickedIndices.size < list.length && attempts < 20) {
+        while (candidateTracks.length < depth && pickedIndices.size < list.length && attempts < depth * 6) {
           attempts++;
           const rIdx = Math.floor(Math.random() * list.length);
           if (!pickedIndices.has(rIdx) && list[rIdx]?.track_id) {
@@ -961,7 +961,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           }
         }
       } else {
-        for (let offset = 1; offset <= 3; offset++) {
+        for (let offset = 1; offset <= depth; offset++) {
           const nextIdx = fromIndex + offset;
           if (nextIdx < list.length && list[nextIdx]?.track_id) {
             candidateTracks.push(list[nextIdx]);
@@ -1131,7 +1131,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               currentTrackIndexRef.current = matchedIdx;
               setCurrentTrackIndex(matchedIdx);
               currentTimeRef.current = 0;
-              durationRef.current = 0;
+              let parsedMatchedDur = 0;
+              if (matched.duration && matched.duration.includes(':')) {
+                const p = matched.duration.split(':').map(Number);
+                if (p.length === 2 && !Number.isNaN(p[0]) && !Number.isNaN(p[1])) {
+                  parsedMatchedDur = p[0] * 60 + p[1];
+                }
+              }
+              durationRef.current = parsedMatchedDur;
+              setDuration(parsedMatchedDur);
               setCurrentTime(0);
               setProgress(0);
               trackSwitchTimeRef.current = Date.now();
@@ -1153,6 +1161,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           onStateChange: (ev) => {
             if (!nativeQueueActiveRef.current) return;
             const { isPlaying: nextPlaying, reason } = ev;
+            if (reason === 'buffering') {
+              isPlayingRef.current = true;
+              setIsPlaying(true);
+              return;
+            }
             if (reason === 'audioFocusLossTransient') {
               audioFocusLossReasonRef.current = 'transient';
               isPlayingRef.current = false;
@@ -1227,7 +1240,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           nativeQueueSetRate(playbackSpeed);
           nativeQueueSetRepeatMode(repeatModeRef.current === 'one' ? 'one' : 'off');
           if (nativeQueueSessionTokenRef.current === sessionToken) {
-            enqueueNextTracksIncrementally(currentTrackIndexRef.current, sessionToken, false);
+            enqueueNextTracksIncrementally(currentTrackIndexRef.current, sessionToken, false, 3).then(() => {
+              // Deep lock-screen buffer: after 1st+next 3 are queued, quietly top up to 6 ahead
+              window.setTimeout(() => {
+                if (nativeQueueSessionTokenRef.current === sessionToken && nativeQueueActiveRef.current) {
+                  enqueueNextTracksIncrementally(currentTrackIndexRef.current, sessionToken, false, 6);
+                }
+              }, 1500);
+            });
           }
         })
         .catch((err) => {
