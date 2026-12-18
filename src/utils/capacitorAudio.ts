@@ -124,7 +124,7 @@ let stateHandle: PluginListenerHandle | null = null;
 type NativeCallbacks = {
   onComplete?: () => void;
   onTimeUpdate?: (currentTime: number, duration: number) => void;
-  onPlaybackState?: (state: 'playing' | 'paused' | 'stopped') => void;
+  onPlaybackState?: (state: 'playing' | 'paused' | 'stopped', reason?: string) => void;
 };
 
 const activeCallbacks: NativeCallbacks = {};
@@ -173,7 +173,7 @@ async function ensureListeners(): Promise<void> {
   stateHandle = await NativeAudio.addListener('playbackState', (ev) => {
     if (!currentAssetId || ev.assetId !== currentAssetId) return;
     const resolved = ev.state || (ev.isPlaying ? 'playing' : 'paused');
-    activeCallbacks.onPlaybackState?.(resolved);
+    activeCallbacks.onPlaybackState?.(resolved, ev.reason);
   });
 }
 
@@ -205,7 +205,7 @@ export async function playNativeCapTrack(params: {
   autoplay?: boolean;
   onComplete?: () => void;
   onTimeUpdate?: (currentTime: number, duration: number) => void;
-  onPlaybackState?: (state: 'playing' | 'paused' | 'stopped') => void;
+  onPlaybackState?: (state: 'playing' | 'paused' | 'stopped', reason?: string) => void;
   onLoadFailed?: (reason: string) => void;
 }): Promise<boolean> {
   if (!isNativeCapacitor()) return false;
@@ -305,7 +305,7 @@ export async function stopNativeCapAudio(): Promise<void> {
   const id = currentAssetId;
   currentAssetId = null;
   try {
-    await NativeAudio.stop({ assetId: id, deactivateAudioSession: false });
+    await NativeAudio.stop({ assetId: id, deactivateAudioSession: true });
   } catch {
     // Ignore
   }
@@ -314,6 +314,7 @@ export async function stopNativeCapAudio(): Promise<void> {
   } catch {
     // Ignore
   }
+  await syncCapMediaPlaybackState('none');
 }
 
 export async function pauseNativeCapAudio(): Promise<void> {

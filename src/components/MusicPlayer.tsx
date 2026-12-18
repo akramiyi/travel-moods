@@ -463,6 +463,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const nativeCapFailedRef = useRef<boolean>(false);
   const lastSeekAtRef = useRef<number>(0);
   const nativeSeekTimerRef = useRef<number | null>(null);
+  const audioFocusLossReasonRef = useRef<'none' | 'transient' | 'permanent'>('none');
   const resolvedUrlCacheRef = useRef<Map<string, { audioUrl: string; rawAudioUrl?: string; coverUrl?: string; fetchedAt: number }>>(new Map());
   const nextTrackPreResolvedRef = useRef<{ trackId: string; audioUrl: string; rawAudioUrl?: string; coverUrl?: string; resolvedAt: number } | null>(null);
   const plannedNextIdxRef = useRef<number | null>(null);
@@ -907,18 +908,52 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             savePlaybackPosition(cur, dur);
           }
         },
-        onPlaybackState: (st) => {
+        onPlaybackState: (st, reason) => {
+          if (reason === 'audioFocusLossTransient') {
+            audioFocusLossReasonRef.current = 'transient';
+            isPlayingRef.current = false;
+            setIsPlaying(false);
+            syncCapMediaPlaybackState('paused');
+            return;
+          }
+          if (reason === 'audioFocusLoss') {
+            audioFocusLossReasonRef.current = 'permanent';
+            userPausedRef.current = true;
+            isPlayingRef.current = false;
+            setIsPlaying(false);
+            syncCapMediaPlaybackState('paused');
+            return;
+          }
+          if (reason === 'audioFocusGain') {
+            audioFocusLossReasonRef.current = 'none';
+            if (!userPausedRef.current) {
+              isPlayingRef.current = true;
+              setIsPlaying(true);
+              syncCapMediaPlaybackState('playing');
+            }
+            return;
+          }
           if (st === 'paused' || st === 'stopped') {
-            if (!userPausedRef.current && isPlayingRef.current) {
-              // OS tried to auto-pause on screen lock -> ignore & resume immediately
+            const isExplicitPause =
+              userPausedRef.current ||
+              audioFocusLossReasonRef.current !== 'none' ||
+              reason === 'pause' ||
+              reason === 'remotePause' ||
+              reason === 'stop';
+            if (!isExplicitPause && isPlayingRef.current) {
+              // Lock-screen ghost pause (no focus loss, no user action) -> resume cleanly
               resumeNativeCapAudio();
               syncCapMediaPlaybackState('playing');
               return;
             }
-            userPausedRef.current = true;
+            if (reason === 'pause' || reason === 'remotePause') {
+              userPausedRef.current = true;
+            }
             isPlayingRef.current = false;
             setIsPlaying(false);
+            syncCapMediaPlaybackState(st === 'stopped' ? 'none' : 'paused');
           } else if (st === 'playing') {
+            audioFocusLossReasonRef.current = 'none';
             userPausedRef.current = false;
             isPlayingRef.current = true;
             setIsPlaying(true);
@@ -1563,7 +1598,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       const remaining = sleepTimer - Date.now();
       if (remaining <= 0) {
         userPausedRef.current = true;
+        isPlayingRef.current = false;
+        if (nativeCapActiveRef.current) {
+          stopNativeCapAudio();
+        }
         if (nativeAudioRef.current) nativeAudioRef.current.pause();
+        syncCapMediaPlaybackState('none');
+        updateMediaSessionPlaybackState('none');
         setIsPlaying(false);
         setSleepTimer(null);
         setSleepTimerDisplay('');
