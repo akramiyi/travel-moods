@@ -890,7 +890,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       const next = exists ? prev.filter((t) => !isSameTrack(t, track)) : [track, ...prev];
       if (exists) removeLikedSongFromDb(user!.id, track.id);
       else upsertLikedSongInDb(user!.id, track);
-      const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+      const isMobileViewport = (typeof window !== 'undefined' && window.innerWidth < 768) || isNativeCapacitor();
       try {
         localStorage.setItem('travel_moods_liked_songs', JSON.stringify(next));
         queueMicrotask(() => {

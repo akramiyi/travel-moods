@@ -45,6 +45,7 @@ import {
   EqPresetKey,
 } from '../utils/backgroundAudio';
 import {
+  isNativeCapacitor,
   isNativeAudioPluginAvailable,
   configureNativeAudio,
   resolveApiUrl,
@@ -364,8 +365,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         return;
       }
 
-      // On mobile (< 768px), always open the "Saved in" bottom sheet on Like too (after adding to Liked Songs)
-      const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+      // On mobile (< 768px) or inside Android APK, always open the "Saved in" bottom sheet on Like too
+      const isMobileViewport = (typeof window !== 'undefined' && window.innerWidth < 768) || isNativeCapacitor();
 
       setLikedSongs((prev) => {
         const exists = prev.some((t) => isMatch(t, track));
