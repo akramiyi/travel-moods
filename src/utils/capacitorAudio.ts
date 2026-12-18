@@ -234,7 +234,10 @@ export async function playNativeCapTrack(params: {
     }
   }
 
-  const vol = Math.max(0.1, Math.min(1.0, params.volume ?? 1.0));
+  // Abort if user switched tracks while stopping previous track
+  if (currentAssetId !== nextId) return false;
+
+  const vol = Math.max(0, Math.min(1.0, params.volume ?? 1.0));
   const resolvedUrl = resolveApiUrl(params.url);
 
   await NativeAudio.preload({
@@ -250,6 +253,12 @@ export async function playNativeCapTrack(params: {
     },
   });
 
+  // If user tapped another track while preloading, unload this stale asset and exit
+  if (currentAssetId !== nextId) {
+    NativeAudio.unload({ assetId: nextId }).catch(() => {});
+    return false;
+  }
+
   if (params.autoplay !== false) {
     await NativeAudio.play({
       assetId: nextId,
@@ -262,7 +271,7 @@ export async function playNativeCapTrack(params: {
       if (pos && currentAssetId === nextId) {
         activeCallbacks.onTimeUpdate?.(pos.currentTime, pos.duration);
       }
-    }, 450);
+    }, 500);
 
     window.setTimeout(async () => {
       if (currentAssetId !== nextId) return;
@@ -274,7 +283,7 @@ export async function playNativeCapTrack(params: {
         const cur = pos?.currentTime || 0;
         const dur = pos?.duration || 0;
         if (cur <= 0.05 && dur <= 0 && !stateRes?.isPlaying) {
-          console.warn('[Capacitor NativeAudio] Stream stuck at 0:00 after 2.2s, falling back to HTML5 audio');
+          console.warn('[Capacitor NativeAudio] Stream stuck at 0:00 after 4.5s, falling back to HTML5 audio');
           try {
             await NativeAudio.stop({ assetId: nextId });
             await NativeAudio.unload({ assetId: nextId });
@@ -286,9 +295,25 @@ export async function playNativeCapTrack(params: {
       } catch {
         // Ignore check error
       }
-    }, 2200);
+    }, 4500);
   }
   return true;
+}
+
+export async function stopNativeCapAudio(): Promise<void> {
+  if (!isNativeCapacitor() || !currentAssetId) return;
+  const id = currentAssetId;
+  currentAssetId = null;
+  try {
+    await NativeAudio.stop({ assetId: id, deactivateAudioSession: false });
+  } catch {
+    // Ignore
+  }
+  try {
+    await NativeAudio.unload({ assetId: id });
+  } catch {
+    // Ignore
+  }
 }
 
 export async function pauseNativeCapAudio(): Promise<void> {
@@ -323,7 +348,7 @@ export async function setNativeCapVolume(volume: number): Promise<void> {
   try {
     await NativeAudio.setVolume({
       assetId: currentAssetId,
-      volume: Math.max(0.1, Math.min(1.0, volume)),
+      volume: Math.max(0, Math.min(1.0, volume)),
     });
   } catch {
     // Ignore

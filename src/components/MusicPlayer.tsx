@@ -52,6 +52,7 @@ import {
   playNativeCapTrack,
   pauseNativeCapAudio,
   resumeNativeCapAudio,
+  stopNativeCapAudio,
   seekNativeCapAudio,
   getNativeCapPosition,
   setNativeCapVolume,
@@ -791,6 +792,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   const startNativeAudio = useCallback((audioUrl: string, autoplay: boolean, resumeAt = 0, rawUrl?: string) => {
     const startHtml5Audio = () => {
+      stopNativeCapAudio();
       const na = nativeAudioRef.current;
       if (!na) return;
       ensurePlaybackAudioSession();
@@ -862,6 +864,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
 
     if (isNativeAudioPluginAvailable() && !nativeCapFailedRef.current) {
+      // Ensure HTML5 <audio> fallback element is silent before NativeAudio starts
+      if (nativeAudioRef.current && !nativeAudioRef.current.paused) {
+        nativeAudioRef.current.pause();
+      }
       const nativeUrl = resolveApiUrl(audioUrl) || rawUrl || active?.rawAudioUrl || '';
       lastAudioUrlRef.current = nativeUrl;
       userPausedRef.current = !autoplay;
@@ -884,7 +890,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         onLoadFailed: (reason) => {
           console.warn('[NativeAudio Fallback]', reason);
           nativeCapActiveRef.current = false;
-          nativeCapFailedRef.current = true;
           startHtml5Audio();
         },
         onTimeUpdate: (cur, dur) => {
@@ -1495,6 +1500,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             if (Number.isFinite(total) && total > 0) {
               durationRef.current = total;
               updateMediaSessionPosition(total, current);
+              syncCapMediaPosition(total, current, playbackSpeed);
               const activeTrackItem = currentPlaylistRef.current[currentTrackIndexRef.current];
               // Pre-resolve upcoming track at >= 5s or >= 70% completion while active
               if (
@@ -2037,6 +2043,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         }}
         onWaiting={() => setIsBuffering(true)}
         onStalled={() => {
+          if (nativeCapActiveRef.current) return;
           const na = nativeAudioRef.current;
           if (!na || !isPlayingRef.current || userPausedRef.current) return;
           if (na.paused) {
@@ -2046,16 +2053,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           }
         }}
         onPause={() => {
+          if (nativeCapActiveRef.current) return;
           // Strict rule: never emit 'paused' automatically on track end/switch/background glitch; only when user explicitly paused
           if (!userPausedRef.current) return;
           setIsPlaying(false);
           updateMediaSessionPlaybackState('paused');
         }}
         onEnded={() => {
+          if (nativeCapActiveRef.current) return;
           setIsBuffering(false);
           handleTrackCompleted();
         }}
         onError={async () => {
+          if (nativeCapActiveRef.current) return;
           // Strict rule: keep only single native stream active, keep session 'playing', never pause while recovering/advancing
           syncSilentKeepAlive(false);
           userPausedRef.current = false;
@@ -2076,11 +2086,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           if (!currentTrack?.stream_url && !streamExpiredRetriedRef.current && (currentTrack?.track_id || currentTrack?.title)) {
             streamExpiredRetriedRef.current = true;
             try {
-              const resolveUrl = currentTrack.track_id
-                ? `/api/music/resolve?id=${encodeURIComponent(currentTrack.track_id)}`
-                : `/api/music/resolve?title=${encodeURIComponent(
-                    currentTrack.title
-                  )}&artist=${encodeURIComponent(currentTrack.artist)}`;
+              const resolveUrl = resolveApiUrl(
+                currentTrack.track_id
+                  ? `/api/music/resolve?id=${encodeURIComponent(currentTrack.track_id)}`
+                  : `/api/music/resolve?title=${encodeURIComponent(
+                      currentTrack.title
+                    )}&artist=${encodeURIComponent(currentTrack.artist)}`
+              );
               const res = await fetch(resolveUrl);
               if (res.ok) {
                 const data = await res.json();
