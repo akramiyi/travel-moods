@@ -39,24 +39,56 @@ if (typeof window !== 'undefined' && isNativeCapacitor() && Capacitor.isPluginAv
     }
     try {
       const parsed = new URL(url.replace('com.travelmoods.app://', 'https://localhost/'));
+      const errDesc = parsed.searchParams.get('error_description') || parsed.searchParams.get('error');
+      if (errDesc) {
+        window.dispatchEvent(new CustomEvent('travel-moods-auth-error', { detail: errDesc }));
+        return;
+      }
       const code = parsed.searchParams.get('code');
       if (code) {
-        await supabase.auth.exchangeCodeForSession(code);
+        const { error } = await supabase.auth.exchangeCodeForSession(code);
+        if (error) {
+          window.dispatchEvent(new CustomEvent('travel-moods-auth-error', { detail: error.message }));
+        } else {
+          window.dispatchEvent(new CustomEvent('travel-moods-auth-finished'));
+        }
         return;
       }
       const hashStr = url.includes('#') ? url.split('#')[1] : '';
       if (hashStr) {
         const hashParams = new URLSearchParams(hashStr);
+        const hashErr = hashParams.get('error_description') || hashParams.get('error');
+        if (hashErr) {
+          window.dispatchEvent(new CustomEvent('travel-moods-auth-error', { detail: hashErr }));
+          return;
+        }
         const access_token = hashParams.get('access_token');
         const refresh_token = hashParams.get('refresh_token');
         if (access_token && refresh_token) {
-          await supabase.auth.setSession({ access_token, refresh_token });
+          const { error } = await supabase.auth.setSession({ access_token, refresh_token });
+          if (error) {
+            window.dispatchEvent(new CustomEvent('travel-moods-auth-error', { detail: error.message }));
+          } else {
+            window.dispatchEvent(new CustomEvent('travel-moods-auth-finished'));
+          }
+          return;
         }
       }
-    } catch (err) {
+      window.dispatchEvent(new CustomEvent('travel-moods-auth-finished'));
+    } catch (err: any) {
       console.error('[Capacitor OAuth Callback Error]', err);
+      window.dispatchEvent(
+        new CustomEvent('travel-moods-auth-error', { detail: err?.message || 'Google login failed' })
+      );
     }
   });
+  if (Capacitor.isPluginAvailable('Browser')) {
+    Browser.addListener('browserFinished', () => {
+      window.setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('travel-moods-auth-finished'));
+      }, 900);
+    });
+  }
 }
 
 export interface CustomPlaylist {

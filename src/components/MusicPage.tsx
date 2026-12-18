@@ -2612,8 +2612,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   <div className="relative w-full aspect-square rounded-full overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
                     <img
                       src={
-                        art.coverUrl ||
-                        `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`
+                        art.coverUrl && !art.coverUrl.includes('artist-default-')
+                          ? art.coverUrl
+                          : `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`
                       }
                       alt={art.name}
                       onError={(e) => {

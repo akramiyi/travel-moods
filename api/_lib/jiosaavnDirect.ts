@@ -21,7 +21,7 @@ export function decodeHtml(text: unknown): string {
 
 export function upgradeImage(img: unknown): string {
   if (typeof img !== 'string') return '';
-  return img.replace(/_50x50\.jpg/i, '_500x500.jpg').replace(/_150x150\.jpg/i, '_500x500.jpg');
+  return img.replace(/([_-])(?:50x50|150x150)(\.[a-z0-9]+)$/i, '$1500x500$2');
 }
 
 export function formatSec(sec: unknown): string {
@@ -112,13 +112,13 @@ export async function searchSongsDirect(query: string, limit = 20) {
 export async function searchArtistsDirect(query: string, limit = 4) {
   const url = `${JIOSAAVN_API}?__call=search.getArtistResults&q=${encodeURIComponent(
     query
-  )}&n=${limit}&_format=json&_marker=0&ctx=web6dot0&api_version=4`;
+  )}&n=${Math.max(limit * 2, 8)}&_format=json&_marker=0&ctx=web6dot0&api_version=4`;
   const res = await fetch(url, { headers: COMMON_HEADERS });
   if (!res.ok) return [];
   const data: any = await res.json();
   const list = Array.isArray(data?.results) ? data.results : [];
   return list
-    .filter((a: any) => a?.id && a?.name)
+    .filter((a: any) => a?.id && a?.name && !String(a?.image || '').includes('artist-default-'))
     .slice(0, limit)
     .map((a: any) => ({
       id: String(a.id),

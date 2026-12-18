@@ -65,6 +65,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
   }, [usernameDraft, editingUsername, user]);
 
   useEffect(() => {
+    const onAuthErr = (e: Event) => {
+      const msg = (e as CustomEvent<string>).detail;
+      setLoading(false);
+      if (msg) setErrorMsg(msg);
+    };
+    const onAuthDone = () => {
+      setLoading(false);
+    };
+    window.addEventListener('travel-moods-auth-error', onAuthErr);
+    window.addEventListener('travel-moods-auth-finished', onAuthDone);
+    return () => {
+      window.removeEventListener('travel-moods-auth-error', onAuthErr);
+      window.removeEventListener('travel-moods-auth-finished', onAuthDone);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!user) {
       setUsername('');
       return;
