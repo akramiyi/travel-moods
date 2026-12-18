@@ -1,4 +1,5 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
+import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { Track } from '../types';
@@ -15,7 +16,7 @@ export const supabase: SupabaseClient | null =
   supabaseUrl && supabaseAnonKey ? createClient(supabaseUrl, supabaseAnonKey) : null;
 
 // Handle OAuth deep-link callback & shared URL deep-links inside Capacitor Android APK
-if (typeof window !== 'undefined' && isNativeCapacitor() && supabase) {
+if (typeof window !== 'undefined' && isNativeCapacitor() && Capacitor.isPluginAvailable('App') && supabase) {
   CapApp.addListener('appUrlOpen', async ({ url }) => {
     if (!url) return;
     if (!url.startsWith('com.travelmoods.app://auth-callback')) {
@@ -29,10 +30,12 @@ if (typeof window !== 'undefined' && isNativeCapacitor() && supabase) {
       }
       return;
     }
-    try {
-      await Browser.close();
-    } catch {
-      // Ignore if already closed
+    if (Capacitor.isPluginAvailable('Browser')) {
+      try {
+        await Browser.close();
+      } catch {
+        // Ignore if already closed
+      }
     }
     try {
       const parsed = new URL(url.replace('com.travelmoods.app://', 'https://localhost/'));
@@ -67,7 +70,7 @@ export interface CustomPlaylist {
 
 export async function signInWithGoogle() {
   if (!supabase) throw new Error('Supabase is not configured');
-  if (isNativeCapacitor()) {
+  if (isNativeCapacitor() && Capacitor.isPluginAvailable('App')) {
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
@@ -77,7 +80,15 @@ export async function signInWithGoogle() {
     });
     if (error) throw error;
     if (data?.url) {
-      await Browser.open({ url: data.url });
+      if (Capacitor.isPluginAvailable('Browser')) {
+        try {
+          await Browser.open({ url: data.url });
+          return;
+        } catch {
+          // Fall through to system browser open
+        }
+      }
+      window.open(data.url, '_blank');
     }
     return;
   }
