@@ -1,5 +1,6 @@
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { NativeAudio } from '@capgo/capacitor-native-audio';
+import { MediaSession } from '@capgo/capacitor-media-session';
 
 const PRODUCTION_API_ORIGIN = 'https://travel-moods.vercel.app';
 
@@ -20,6 +21,88 @@ export function isNativeAudioPluginAvailable(): boolean {
     return Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('NativeAudio');
   } catch {
     return false;
+  }
+}
+
+export function isNativeMediaSessionAvailable(): boolean {
+  try {
+    return Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('MediaSession');
+  } catch {
+    return false;
+  }
+}
+
+export async function syncCapMediaMetadata(params: {
+  title: string;
+  artist: string;
+  album?: string;
+  coverUrl?: string;
+}): Promise<void> {
+  if (!isNativeMediaSessionAvailable()) return;
+  try {
+    await MediaSession.setMetadata({
+      title: params.title || 'Travel Moods',
+      artist: params.artist || 'Travel Moods',
+      album: params.album || 'Travel Moods',
+      artwork: params.coverUrl
+        ? [{ src: params.coverUrl, sizes: '512x512', type: 'image/png' }]
+        : undefined,
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+export async function syncCapMediaPlaybackState(state: 'playing' | 'paused' | 'none'): Promise<void> {
+  if (!isNativeMediaSessionAvailable()) return;
+  try {
+    await MediaSession.setPlaybackState({ playbackState: state });
+  } catch {
+    // Ignore
+  }
+}
+
+export async function syncCapMediaPosition(
+  duration: number,
+  position: number,
+  playbackRate = 1
+): Promise<void> {
+  if (!isNativeMediaSessionAvailable()) return;
+  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(position) || position < 0) return;
+  try {
+    await MediaSession.setPositionState({
+      duration,
+      position: Math.min(position, duration),
+      playbackRate: playbackRate || 1,
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+export function registerCapMediaHandlers(handlers: {
+  onPlay: () => void;
+  onPause: () => void;
+  onNext: () => void;
+  onPrev: () => void;
+  onSeekTo?: (sec: number) => void;
+  onSeekBy?: (delta: number) => void;
+}): void {
+  if (!isNativeMediaSessionAvailable()) return;
+  try {
+    MediaSession.setActionHandler({ action: 'play' }, () => handlers.onPlay());
+    MediaSession.setActionHandler({ action: 'pause' }, () => handlers.onPause());
+    MediaSession.setActionHandler({ action: 'nexttrack' }, () => handlers.onNext());
+    MediaSession.setActionHandler({ action: 'previoustrack' }, () => handlers.onPrev());
+    MediaSession.setActionHandler({ action: 'seekto' }, (d) => {
+      if (typeof d?.seekTime === 'number' && handlers.onSeekTo) {
+        handlers.onSeekTo(d.seekTime);
+      }
+    });
+    MediaSession.setActionHandler({ action: 'seekbackward' }, () => handlers.onSeekBy?.(-10));
+    MediaSession.setActionHandler({ action: 'seekforward' }, () => handlers.onSeekBy?.(10));
+  } catch {
+    // Ignore
   }
 }
 

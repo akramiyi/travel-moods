@@ -55,6 +55,10 @@ import {
   getNativeCapPosition,
   setNativeCapVolume,
   setNativeCapRate,
+  syncCapMediaMetadata,
+  syncCapMediaPlaybackState,
+  syncCapMediaPosition,
+  registerCapMediaHandlers,
 } from '../utils/capacitorAudio';
 import { xaliPlaylist } from '../data/xaliPlaylist';
 import { MoodMixSelector } from './MoodMixSelector';
@@ -653,9 +657,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     };
   }, [releaseWakeLock]);
 
-  // Sync MediaSession metadata when track changes
+  // Sync MediaSession metadata (Web + Native Android MediaSession) when track changes
   useEffect(() => {
     updateMediaSessionMetadata(currentTrack);
+    if (currentTrack && currentTrack.id !== 'placeholder') {
+      syncCapMediaMetadata({
+        title: currentTrack.title,
+        artist: currentTrack.artist,
+        album: currentTrack.album,
+        coverUrl: currentTrack.coverUrl,
+      });
+    }
     onActiveTrackChange?.(currentTrack);
   }, [currentTrack, onActiveTrackChange]);
 
@@ -670,6 +682,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           : 'none'
         : 'paused';
     updateMediaSessionPlaybackState(effectivePlaybackState);
+    syncCapMediaPlaybackState(effectivePlaybackState);
     // Only keep silent audio active for YouTube iframe tracks; when native <audio> owns playback, keep silentAudioRef paused so OS audio focus never conflicts
     syncSilentKeepAlive(isPlaying && !isNativeAudioTrack);
 
@@ -888,6 +901,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         },
         onPlaybackState: (st) => {
           if (st === 'paused' || st === 'stopped') {
+            if (!userPausedRef.current && isPlayingRef.current) {
+              // OS tried to auto-pause on screen lock -> ignore & resume immediately
+              resumeNativeCapAudio();
+              syncCapMediaPlaybackState('playing');
+              return;
+            }
             userPausedRef.current = true;
             isPlayingRef.current = false;
             setIsPlaying(false);
@@ -895,6 +914,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             userPausedRef.current = false;
             isPlayingRef.current = true;
             setIsPlaying(true);
+            syncCapMediaPlaybackState('playing');
           }
         },
       }).catch((err) => {
@@ -1391,6 +1411,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               if (pos.duration > 0) {
                 durationRef.current = pos.duration;
                 updateMediaSessionPosition(pos.duration, pos.currentTime);
+                syncCapMediaPosition(pos.duration, pos.currentTime, playbackSpeed);
                 const activeTrackItem = currentPlaylistRef.current[currentTrackIndexRef.current];
                 if (
                   activeTrackItem &&
@@ -1776,12 +1797,21 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   handleMediaPlayRef.current = () => {
     userPausedRef.current = false;
     ensurePlaybackAudioSession();
+    if (nativeCapActiveRef.current) {
+      isPlayingRef.current = true;
+      resumeNativeCapAudio();
+      setIsPlaying(true);
+      updateMediaSessionPlaybackState('playing');
+      syncCapMediaPlaybackState('playing');
+      return;
+    }
     const na = nativeAudioRef.current;
     if (na && na.src && na.src !== window.location.href) {
       maybeAttachEq(na);
       na.play().catch(() => {});
       setIsPlaying(true);
       updateMediaSessionPlaybackState('playing');
+      syncCapMediaPlaybackState('playing');
     } else {
       const active = activeAudioOverride || currentPlaylistRef.current[currentTrackIndexRef.current];
       if (active) {
@@ -1791,6 +1821,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   };
   handleMediaPauseRef.current = () => {
     userPausedRef.current = true;
+    isPlayingRef.current = false;
+    if (nativeCapActiveRef.current) {
+      pauseNativeCapAudio();
+      savePlaybackPosition(currentTimeRef.current || 0, durationRef.current || 0);
+    }
     if (nativeAudioRef.current) {
       nativeAudioRef.current.pause();
       savePlaybackPosition(nativeAudioRef.current.currentTime || 0, nativeAudioRef.current.duration || 0);
@@ -1800,6 +1835,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
     setIsPlaying(false);
     updateMediaSessionPlaybackState('paused');
+    syncCapMediaPlaybackState('paused');
   };
 
   // Register Lock Screen / Hardware Media Controls ONCE on mount [] using stable refs (never tear down!)
@@ -1807,6 +1843,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     if (isNativeAudioPluginAvailable()) {
       configureNativeAudio();
     }
+    registerCapMediaHandlers({
+      onPlay: () => handleMediaPlayRef.current(),
+      onPause: () => handleMediaPauseRef.current(),
+      onNext: () => handleNextRef.current(),
+      onPrev: () => handlePrevRef.current(),
+      onSeekTo: (sec) => handleSeekSecondsRef.current(sec),
+      onSeekBy: (delta) => {
+        const cur = currentTimeRef.current || nativeAudioRef.current?.currentTime || 0;
+        handleSeekSecondsRef.current(cur + delta);
+      },
+    });
     return registerMediaSessionHandlers({
       onPlay: () => handleMediaPlayRef.current(),
       onPause: () => handleMediaPauseRef.current(),
@@ -1814,7 +1861,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       onPrev: () => handlePrevRef.current(),
       onSeekTo: (sec) => handleSeekSecondsRef.current(sec),
       onSeekBy: (delta) => {
-        const cur = nativeAudioRef.current?.currentTime || 0;
+        const cur = currentTimeRef.current || nativeAudioRef.current?.currentTime || 0;
         handleSeekSecondsRef.current(cur + delta);
       },
     });

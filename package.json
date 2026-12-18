@@ -15,6 +15,7 @@
     "@capacitor/app": "^9.0.2",
     "@capacitor/browser": "^9.0.2",
     "@capacitor/core": "^9.2.0",
+    "@capgo/capacitor-media-session": "^9.0.1",
     "@capgo/capacitor-native-audio": "^9.0.1",
     "@google/genai": "^2.4.0",
     "@supabase/supabase-js": "^2.120.1",
