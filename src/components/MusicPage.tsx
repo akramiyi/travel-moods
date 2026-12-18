@@ -4322,20 +4322,22 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                             }}
                             className="p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer relative"
                           >
-                            <div className="relative w-full aspect-square rounded-full overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
-                              <img
-                                src={
-                                  art.coverUrl && !art.coverUrl.includes('artist-default-')
-                                    ? art.coverUrl
-                                    : `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`
-                                }
-                                alt={art.name}
-                                onError={(e) => {
-                                  e.currentTarget.onerror = null;
-                                  e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`;
-                                }}
-                                className="w-full h-full object-cover"
-                              />
+                            <div className="relative w-full aspect-square mb-2.5">
+                              <div className="w-full h-full rounded-full overflow-hidden bg-[#282828] shadow-lg">
+                                <img
+                                  src={
+                                    art.coverUrl && !art.coverUrl.includes('artist-default-')
+                                      ? art.coverUrl
+                                      : `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`
+                                  }
+                                  alt={art.name}
+                                  onError={(e) => {
+                                    e.currentTarget.onerror = null;
+                                    e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`;
+                                  }}
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -4344,10 +4346,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                                 }}
                                 aria-label={isArtLiked ? `Unlike ${art.name}` : `Like ${art.name}`}
                                 title={isArtLiked ? 'Liked Artist (click to remove)' : 'Like Artist'}
-                                className={`absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center shadow-lg transition-all cursor-pointer ${
+                                className={`absolute top-1 right-1 z-10 w-7 h-7 rounded-full flex items-center justify-center shadow-lg transition-all cursor-pointer ${
                                   isArtLiked
                                     ? 'bg-[#1ed760] text-black scale-100'
-                                    : 'bg-black/70 text-white/80 hover:bg-black hover:text-white border border-white/25'
+                                    : 'bg-black/80 text-white/90 hover:bg-black hover:text-white border border-white/25'
                                 }`}
                               >
                                 {isArtLiked ? (
