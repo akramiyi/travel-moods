@@ -14,10 +14,21 @@ const supabaseAnonKey =
 export const supabase: SupabaseClient | null =
   supabaseUrl && supabaseAnonKey ? createClient(supabaseUrl, supabaseAnonKey) : null;
 
-// Handle OAuth deep-link callback (com.travelmoods.app://auth-callback) inside Capacitor Android APK
+// Handle OAuth deep-link callback & shared URL deep-links inside Capacitor Android APK
 if (typeof window !== 'undefined' && isNativeCapacitor() && supabase) {
   CapApp.addListener('appUrlOpen', async ({ url }) => {
-    if (!url || !url.startsWith('com.travelmoods.app://auth-callback')) return;
+    if (!url) return;
+    if (!url.startsWith('com.travelmoods.app://auth-callback')) {
+      try {
+        const parsedShare = new URL(url.replace('com.travelmoods.app://', 'https://travel-moods.vercel.app/'));
+        if (parsedShare.pathname || parsedShare.search) {
+          window.location.href = `${parsedShare.pathname}${parsedShare.search}${parsedShare.hash}`;
+        }
+      } catch {
+        // Ignore malformed deep link
+      }
+      return;
+    }
     try {
       await Browser.close();
     } catch {

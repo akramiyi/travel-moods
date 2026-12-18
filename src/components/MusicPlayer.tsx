@@ -52,6 +52,8 @@ import {
   resumeNativeCapAudio,
   seekNativeCapAudio,
   getNativeCapPosition,
+  setNativeCapVolume,
+  setNativeCapRate,
 } from '../utils/capacitorAudio';
 import { xaliPlaylist } from '../data/xaliPlaylist';
 import { MoodMixSelector } from './MoodMixSelector';
@@ -400,10 +402,22 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     isMutedRef.current = muted;
     setVolume(nextVol);
     setIsMuted(muted);
+    if (nativeCapActiveRef.current) {
+      setNativeCapVolume(muted ? 0 : nextVol);
+    }
     if (nativeAudioRef.current) {
       nativeAudioRef.current.volume = muted ? 0 : nextVol;
     }
   }, []);
+
+  useEffect(() => {
+    if (nativeCapActiveRef.current) {
+      setNativeCapRate(playbackSpeed);
+    }
+    if (nativeAudioRef.current) {
+      nativeAudioRef.current.playbackRate = playbackSpeed;
+    }
+  }, [playbackSpeed]);
 
   const nativeAudioRef = useRef<HTMLAudioElement | null>(null);
   const silentAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -1363,18 +1377,34 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         const pollMs = isHidden ? 1500 : showNowPlaying || showLyrics ? 250 : 500;
         progressIntervalRef.current = window.setInterval(() => {
           if (nativeCapActiveRef.current) {
-            if (document.visibilityState === 'visible') {
-              getNativeCapPosition().then((pos) => {
-                if (!pos) return;
-                currentTimeRef.current = pos.currentTime;
-                if (pos.duration > 0) durationRef.current = pos.duration;
+            getNativeCapPosition().then((pos) => {
+              if (!pos) return;
+              const nowTs = Date.now();
+              currentTimeRef.current = pos.currentTime;
+              if (pos.duration > 0) {
+                durationRef.current = pos.duration;
+                updateMediaSessionPosition(pos.duration, pos.currentTime);
+                const activeTrackItem = currentPlaylistRef.current[currentTrackIndexRef.current];
+                if (
+                  activeTrackItem &&
+                  preResolvedForTrackRef.current !== activeTrackItem.id &&
+                  (pos.currentTime / pos.duration >= 0.7 || pos.currentTime >= 5)
+                ) {
+                  preResolveUpcomingTrack();
+                }
+              }
+              if (nowTs - lastSavedPosAtRef.current >= 2500) {
+                lastSavedPosAtRef.current = nowTs;
+                savePlaybackPosition(pos.currentTime, pos.duration);
+              }
+              if (document.visibilityState === 'visible') {
                 setCurrentTime(pos.currentTime);
                 if (pos.duration > 0) {
                   setDuration(pos.duration);
                   setProgress((pos.currentTime / pos.duration) * 100);
                 }
-              });
-            }
+              }
+            });
             return;
           }
           if (nativeAudioRef.current) {

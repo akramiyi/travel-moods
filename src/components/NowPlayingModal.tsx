@@ -23,6 +23,8 @@ import {
 } from 'lucide-react';
 import { Track } from '../types';
 import { AudioEqualizer, EQ_PRESETS, EqPresetKey } from '../utils/backgroundAudio';
+import { Browser } from '@capacitor/browser';
+import { isNativeCapacitor, resolveApiUrl } from '../utils/capacitorAudio';
 import { buildSongShareUrl, openWhatsAppShare, copyShareLink, nativeShare } from '../utils/shareUtils';
 import { fetchLyricsCached } from '../utils/lyricsCache';
 
@@ -242,9 +244,17 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   };
 
   const handleDownload = () => {
-    if (!track.audioUrl) return;
+    const dlUrl = track.rawAudioUrl || track.audioUrl;
+    if (!dlUrl) return;
+    const resolved = resolveApiUrl(dlUrl);
+    if (isNativeCapacitor()) {
+      Browser.open({ url: resolved }).catch(() => {
+        window.open(resolved, '_blank');
+      });
+      return;
+    }
     const a = document.createElement('a');
-    a.href = track.audioUrl;
+    a.href = resolved;
     a.download = `${track.title || 'track'}.mp4`;
     document.body.appendChild(a);
     a.click();
