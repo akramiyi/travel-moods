@@ -203,7 +203,17 @@ export async function fetchArtistDetails(id: string): Promise<ArtistProfileData 
   try {
     const res = await fetch(resolveApiUrl(`/api/music/catalog?type=artist&id=${encodeURIComponent(id)}`));
     if (!res.ok) return null;
-    return await res.json();
+    const raw = await res.json();
+    const meta = raw?.artist || raw;
+    if (!meta || (!meta.id && !meta.name && !Array.isArray(raw?.topSongs))) return null;
+    return {
+      id: String(meta.id || id),
+      name: String(meta.name || 'Artist'),
+      coverUrl: String(meta.coverUrl || ''),
+      followerCount: meta.followerCount,
+      topSongs: Array.isArray(raw?.topSongs) ? raw.topSongs : [],
+      topAlbums: Array.isArray(raw?.topAlbums) ? raw.topAlbums : [],
+    };
   } catch {
     return null;
   }

@@ -1143,7 +1143,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         selectedArtist.topSongs.map((t) => t.track_id || t.id)
       );
       const existingTitles = new Set(selectedArtist.topSongs.map((t) => normalizeTrackKey(t)));
+      const artistLower = (selectedArtist.name || '').trim().toLowerCase();
       const fresh = res.tracks.filter((t) => {
+        if (artistLower && artistLower !== 'artist') {
+          const trackArtist = (t.artist || '').toLowerCase();
+          if (!trackArtist.includes(artistLower)) return false;
+        }
         const key = t.track_id || t.id;
         const tKey = normalizeTrackKey(t);
         if (existingKeys.has(key) || existingTitles.has(tKey)) return false;
@@ -3485,7 +3490,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         type="button"
                         onClick={() => {
                           onPlayQueue(selectedArtist.topSongs, 0, selectedArtist.name);
-                          setSelectedArtist(null);
                         }}
                         className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#1ed760] hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
                       >
@@ -3496,29 +3500,37 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   </div>
                 </div>
                 <div className="space-y-1">
-                  {selectedArtist.topSongs.slice(0, artistVisibleCount).map((t, idx) => (
-                    <button
-                      key={`${t.id}-${idx}`}
-                      type="button"
-                      onClick={() => {
-                        onPlayQueue(selectedArtist.topSongs, idx, selectedArtist.name);
-                        setSelectedArtist(null);
-                      }}
-                      className="w-full flex items-center gap-3 p-2.5 rounded-md hover:bg-white/10 text-left cursor-pointer"
-                    >
-                      <span className="w-5 text-xs font-mono text-[#b3b3b3] text-right">{idx + 1}</span>
-                      <img
-                        src={t.coverUrl || '/pwa-512x512.png'}
-                        alt={t.title}
-                        className="w-10 h-10 rounded object-cover"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-white truncate">{t.title}</p>
-                        <p className="text-xs text-[#b3b3b3] truncate">{t.album}</p>
-                      </div>
-                      <span className="text-xs font-mono text-[#b3b3b3]">{t.duration}</span>
-                    </button>
-                  ))}
+                  {selectedArtist.topSongs.slice(0, artistVisibleCount).map((t, idx) => {
+                    const isActive = currentTrackId === t.id;
+                    return (
+                      <button
+                        key={`${t.id}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          onPlayQueue(selectedArtist.topSongs, idx, selectedArtist.name);
+                        }}
+                        className={`w-full flex items-center gap-3 p-2.5 rounded-md hover:bg-white/10 text-left cursor-pointer transition-colors ${
+                          isActive ? 'bg-white/10' : ''
+                        }`}
+                      >
+                        <span className={`w-5 text-xs font-mono text-right ${isActive ? 'text-[#1ed760]' : 'text-[#b3b3b3]'}`}>
+                          {idx + 1}
+                        </span>
+                        <img
+                          src={t.coverUrl || '/pwa-512x512.png'}
+                          alt={t.title}
+                          className="w-10 h-10 rounded object-cover"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className={`text-sm font-semibold truncate ${isActive ? 'text-[#1ed760]' : 'text-white'}`}>
+                            {t.title}
+                          </p>
+                          <p className="text-xs text-[#b3b3b3] truncate">{t.artist || t.album}</p>
+                        </div>
+                        <span className="text-xs font-mono text-[#b3b3b3]">{t.duration}</span>
+                      </button>
+                    );
+                  })}
                 </div>
                 {artistHasMore && selectedArtist.topSongs.length > 0 && (
                   <div className="flex justify-center pt-2">

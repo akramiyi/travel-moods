@@ -236,14 +236,12 @@ export async function getArtistByIdDirect(id: string) {
   const topSongs = Array.isArray(data?.topSongs) ? data.topSongs : [];
   const topAlbums = Array.isArray(data?.topAlbums) ? data.topAlbums : [];
   return {
-    artist: {
-      id: String(data?.artistId || id),
-      name: decodeHtml(data?.name || 'Artist'),
-      bio: decodeHtml(data?.subtitle || ''),
-      followerCount: Number(data?.follower_count || 0) || 0,
-      isVerified: Boolean(data?.isVerified),
-      coverUrl: upgradeImage(data?.image),
-    },
+    id: String(data?.artistId || id),
+    name: decodeHtml(data?.name || 'Artist'),
+    bio: decodeHtml(data?.subtitle || ''),
+    followerCount: Number(data?.follower_count || 0) || 0,
+    isVerified: Boolean(data?.isVerified),
+    coverUrl: upgradeImage(data?.image),
     topSongs: topSongs.map((s: any) => mapDirectSong(s)),
     topAlbums: topAlbums.map((a: any) => ({
       id: String(a?.id || ''),

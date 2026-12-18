@@ -351,14 +351,12 @@ export async function handleCatalogRequest(req: Request, env: EdgeEnv = {}): Pro
           }
           if (type === 'artist') {
             return jsonResponse({
-              artist: {
-                id: String(p?.id || id),
-                name: decodeHtml(p?.name || 'Artist'),
-                bio: decodeHtml(p?.bio?.[0]?.text || ''),
-                followerCount: Number(p?.followerCount || 0) || 0,
-                isVerified: Boolean(p?.isVerified),
-                coverUrl: Array.isArray(p?.image) ? p.image[p.image.length - 1]?.url || '' : '',
-              },
+              id: String(p?.id || id),
+              name: decodeHtml(p?.name || 'Artist'),
+              bio: decodeHtml(p?.bio?.[0]?.text || ''),
+              followerCount: Number(p?.followerCount || 0) || 0,
+              isVerified: Boolean(p?.isVerified),
+              coverUrl: Array.isArray(p?.image) ? p.image[p.image.length - 1]?.url || '' : '',
               topSongs: (Array.isArray(p?.topSongs) ? p.topSongs : []).map(mapThirdPartySong),
               topAlbums: (Array.isArray(p?.topAlbums) ? p.topAlbums : []).map((a: any) => ({
                 id: String(a?.id || ''),
