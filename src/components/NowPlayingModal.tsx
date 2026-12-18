@@ -185,6 +185,9 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const [showEqOptions, setShowEqOptions] = useState(false);
   const [shareToast, setShareToast] = useState<string | null>(null);
   const [showShareOptions, setShowShareOptions] = useState(false);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [scrubPct, setScrubPct] = useState<number | null>(null);
+  const scrubbingPointerRef = useRef(false);
   const lyricsContainerRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
   const touchStartXRef = useRef<number | null>(null);
@@ -411,21 +414,57 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           </button>
         </div>
 
-        {/* Seekable Progress Bar */}
+        {/* Seekable Progress Bar (Scrub-Preview while dragging, Commit on release to prevent ExoPlayer crash) */}
         <div className="space-y-1.5">
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={0.1}
-            value={Number.isFinite(progress) ? progress : 0}
-            onChange={(e) => onSeekPct(parseFloat(e.target.value))}
-            className="w-full accent-white cursor-pointer h-1.5"
-          />
-          <div className="flex justify-between text-[11px] font-mono text-white/70">
-            <span>{formatClock(currentTime)}</span>
-            <span>{formatClock(duration)}</span>
-          </div>
+          {(() => {
+            const displayPct = isScrubbing && scrubPct !== null ? scrubPct : Number.isFinite(progress) ? progress : 0;
+            const displayCurrent =
+              isScrubbing && scrubPct !== null && duration > 0 ? (scrubPct / 100) * duration : currentTime;
+            const commitScrub = () => {
+              if (!scrubbingPointerRef.current) return;
+              scrubbingPointerRef.current = false;
+              setIsScrubbing(false);
+              if (scrubPct !== null) {
+                onSeekPct(scrubPct);
+                setScrubPct(null);
+              }
+            };
+            return (
+              <>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={0.1}
+                  value={displayPct}
+                  onPointerDown={() => {
+                    scrubbingPointerRef.current = true;
+                    setIsScrubbing(true);
+                  }}
+                  onTouchStart={() => {
+                    scrubbingPointerRef.current = true;
+                    setIsScrubbing(true);
+                  }}
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value);
+                    if (scrubbingPointerRef.current) {
+                      setScrubPct(val);
+                    } else {
+                      onSeekPct(val);
+                    }
+                  }}
+                  onPointerUp={commitScrub}
+                  onTouchEnd={commitScrub}
+                  onBlur={commitScrub}
+                  className="w-full accent-white cursor-pointer h-1.5 touch-none"
+                />
+                <div className="flex justify-between text-[11px] font-mono text-white/70">
+                  <span>{formatClock(displayCurrent)}</span>
+                  <span>{formatClock(duration)}</span>
+                </div>
+              </>
+            );
+          })()}
         </div>
 
         {/* Primary Controls */}

@@ -335,12 +335,27 @@ export async function resumeNativeCapAudio(): Promise<void> {
   }
 }
 
-export async function seekNativeCapAudio(timeSec: number): Promise<void> {
-  if (!isNativeCapacitor() || !currentAssetId) return;
+export async function seekNativeCapAudio(timeSec: number, durationSec?: number): Promise<boolean> {
+  if (!isNativeCapacitor() || !currentAssetId) return false;
+  let total = Number(durationSec || 0);
+  if (!Number.isFinite(total) || total <= 0) {
+    try {
+      const durRes = await NativeAudio.getDuration({ assetId: currentAssetId });
+      total = Number(durRes?.duration || 0);
+    } catch {
+      return false;
+    }
+  }
+  if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(timeSec)) {
+    return false;
+  }
+  const safeTime = Math.max(0, Math.min(timeSec, Math.max(0, total - 0.5)));
   try {
-    await NativeAudio.setCurrentTime({ assetId: currentAssetId, time: Math.max(0, timeSec) });
-  } catch {
-    // Ignore
+    await NativeAudio.setCurrentTime({ assetId: currentAssetId, time: safeTime });
+    return true;
+  } catch (err) {
+    console.warn('[Capacitor NativeAudio] seek failed:', err);
+    return false;
   }
 }
 
