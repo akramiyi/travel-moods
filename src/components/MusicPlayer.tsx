@@ -231,7 +231,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [activeAudioOverride, setActiveAudioOverride] = useState<Track | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [isBuffering, setIsBuffering] = useState<boolean>(false);
-  const [isShuffle, setIsShuffle] = useState<boolean>(true);
+  const [isShuffle, setIsShuffle] = useState<boolean>(false);
   const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>('all');
   const [progress, setProgress] = useState<number>(() =>
     restoredState?.savedTime && restoredState?.savedDuration
@@ -579,6 +579,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   useEffect(() => {
     if (!externalPlayRequest) return;
     const { tracks, index, label } = externalPlayRequest;
+    // Play playlists / Liked Songs / collections strictly line-by-line in order
+    setIsShuffle(false);
+    isShuffleRef.current = false;
     handlePlaylistSwitch(
       label,
       label === 'default' || label === 'xali' ? undefined : tracks,
