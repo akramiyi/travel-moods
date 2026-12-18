@@ -231,7 +231,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     return null;
   });
 
-``  const [currentPlaylist, setCurrentPlaylist] = useState<Track[]>(
+  const [currentPlaylist, setCurrentPlaylist] = useState<Track[]>(
     () => restoredState?.playlist || TRACK_LIST
   );
   const [currentPlaylistName, setCurrentPlaylistName] = useState<string>(
