@@ -69,10 +69,21 @@ jobs:
       - name: Copy APK as travel-moods.apk
         run: cp android/app/build/outputs/apk/debug/app-debug.apk travel-moods.apk
 
+      - name: Refresh latest tag so release date updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --cleanup-tag --yes || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f latest HEAD
+          git push -f origin refs/tags/latest:refs/tags/latest
+
       - name: Publish public APK to GitHub Releases (latest)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: Travel Moods Android APK (Latest)
-          body: Direct Android APK build with background & lock-screen audio support. Enable "Allow Install from Unknown Sources" if prompted on Android.
+          make_latest: true
+          body: Latest Android APK build for Travel Moods — Personal Music Player (commit ${{ github.sha }}).
           files: travel-moods.apk
