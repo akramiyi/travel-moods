@@ -11,9 +11,10 @@ export const API_BASE_URL =
 export const STREAM_PROXY_URL =
   (import.meta.env.VITE_STREAM_PROXY_URL as string | undefined) || '';
 
-export const ANDROID_APK_URL =
-  import.meta.env.VITE_ANDROID_APK_URL ||
-  'https://github.com/akramiyi/travel-moods/releases/latest/download/travel-moods.apk';
+export const GITHUB_REPO_URL = 'https://github.com/akramiyi/travel-moods';
+
+export const GITHUB_RELEASES_URL =
+  'https://github.com/akramiyi/travel-moods/releases/latest';
 
 export interface NativeQueueTrackItem {
   id: string;

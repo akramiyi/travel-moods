@@ -4,6 +4,7 @@ import { MusicPlayer } from './components/MusicPlayer';
 import { MusicPage } from './components/MusicPage';
 import { InstallPrompt } from './components/InstallPrompt';
 import { AuthModal } from './components/AuthModal';
+import { GITHUB_REPO_URL } from './utils/capacitorAudio';
 import { supabase, User, getOrCreateUsername } from './utils/supabaseClient';
 import { Track } from './types';
 import travelHeroImage from './assets/images/travel_jeep_mountain_1786438872225.jpg';
@@ -356,8 +357,17 @@ export default function App() {
               ट्रैवल मूड्स
             </h2>
           </div>
-          <p className="mt-0.5 sm:mt-1 text-[8px] sm:text-[10px] font-mono text-slate-200 tracking-widest uppercase">
-            TRAVEL MOODS • ROAD TRIP RADIO
+          <p className="mt-0.5 sm:mt-1 text-[8px] sm:text-[10px] font-mono text-slate-200 tracking-wider uppercase flex items-center gap-1.5">
+            <span>Travel Moods — Personal Music Player</span>
+            <span>•</span>
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-emerald-300 hover:text-white underline underline-offset-2"
+            >
+              GitHub
+            </a>
           </p>
         </div>
       </div>

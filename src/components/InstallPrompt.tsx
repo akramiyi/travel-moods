@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Download, Smartphone, X } from 'lucide-react';
-import { ANDROID_APK_URL, isNativeCapacitor } from '../utils/capacitorAudio';
+import { Download, ExternalLink, Smartphone, X } from 'lucide-react';
+import { GITHUB_RELEASES_URL, GITHUB_REPO_URL, isNativeCapacitor } from '../utils/capacitorAudio';
 
 interface BeforeInstallPromptEvent extends Event {
   readonly platforms: Array<string>;
@@ -88,19 +88,27 @@ export const InstallPrompt: React.FC = () => {
             </button>
           )}
           <a
-            href={ANDROID_APK_URL}
+            href={GITHUB_RELEASES_URL}
             target="_blank"
             rel="noopener noreferrer"
-            download="travel-moods.apk"
             className="flex items-center gap-1.5 bg-[#1ed760] hover:bg-[#1fdf64] text-black px-3 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer"
+            title="Get Android App (GitHub)"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>Download Android APK</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>Get Android App (GitHub)</span>
           </a>
         </div>
 
-        <p className="text-[10px] text-[#b3b3b3]">
-          Enable &ldquo;Allow Install from Unknown Sources&rdquo;. If Play Protect asks, tap &ldquo;Scan app&rdquo; — verified safe.
+        <p className="text-[10px] text-[#b3b3b3] flex items-center justify-between gap-2">
+          <span>Travel Moods — Personal Music Player</span>
+          <a
+            href={GITHUB_REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-white/85 hover:text-white underline underline-offset-2 shrink-0"
+          >
+            GitHub
+          </a>
         </p>
       </div>
     </div>

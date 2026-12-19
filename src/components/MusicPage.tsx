@@ -52,9 +52,9 @@ import {
   PanelRightClose,
   PanelRightOpen,
   MoreHorizontal,
-  Download,
+  ExternalLink,
 } from 'lucide-react';
-import { ANDROID_APK_URL, isNativeCapacitor } from '../utils/capacitorAudio';
+import { GITHUB_RELEASES_URL, GITHUB_REPO_URL, isNativeCapacitor } from '../utils/capacitorAudio';
 import {
   User as SupabaseUser,
   CustomPlaylist,
@@ -1556,6 +1556,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               Music
             </button>
           </div>
+          <span className="hidden xl:inline text-xs font-semibold text-[#b3b3b3] pl-1 whitespace-nowrap">
+            Travel Moods — Personal Music Player
+          </span>
         </div>
 
         {/* Center: 48px Home Button + 474px Search Pill */}
@@ -1896,19 +1899,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           </form>
         </div>
 
-        {/* Right: Now Playing Toggle + Android APK + User Avatar / Sign In */}
+        {/* Right: Now Playing Toggle + Android App + User Avatar / Sign In */}
         <div className="flex items-center gap-2 shrink-0">
           {!isNativeCapacitor() && (
             <a
-              href={ANDROID_APK_URL}
+              href={GITHUB_RELEASES_URL}
               target="_blank"
               rel="noopener noreferrer"
-              download="travel-moods.apk"
               className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] border border-white/15 text-xs font-bold text-white transition-colors"
-              title="Download Android APK (Allow Install from Unknown Sources)"
+              title="Get Android App (GitHub)"
             >
-              <Download className="w-3.5 h-3.5 text-[#1ed760]" />
-              <span>Download Android APK</span>
+              <ExternalLink className="w-3.5 h-3.5 text-[#1ed760]" />
+              <span>Get Android App (GitHub)</span>
             </a>
           )}
           {rightSidebarCollapsed && activeTrack && activeTrack.id !== 'placeholder' && (
@@ -2821,6 +2823,35 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         </section>
           </>
         )}
+
+        <footer className="mt-8 pt-5 border-t border-white/10 pb-2 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 text-xs text-[#b3b3b3]">
+          <div className="space-y-0.5">
+            <p className="font-bold text-white">Travel Moods — Personal Music Player</p>
+            <p className="text-[11px] text-[#8f8f8f]">
+              Personal web &amp; Android audio streaming player project.
+            </p>
+          </div>
+          <div className="flex items-center gap-4 shrink-0">
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-white/85 hover:text-white underline underline-offset-4 transition-colors"
+            >
+              <span>GitHub</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            <a
+              href={GITHUB_RELEASES_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-[#1ed760] hover:underline underline-offset-4 font-semibold transition-colors"
+            >
+              <span>Get Android App (GitHub)</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+        </footer>
       </div>
     </div>
 

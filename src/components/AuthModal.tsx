@@ -13,6 +13,7 @@ import {
   checkUsernameAvailable,
   isAdminEmail,
 } from '../utils/supabaseClient';
+import { GITHUB_REPO_URL } from '../utils/capacitorAudio';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -493,6 +494,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
                 <span>{mode === 'signin' ? 'Sign In' : 'Create Account'}</span>
               </button>
             </form>
+
+            <p className="text-[11px] text-slate-400 text-center pt-1">
+              Travel Moods — Personal Music Player &bull;{' '}
+              <a
+                href={GITHUB_REPO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-white/80 hover:text-white underline underline-offset-2"
+              >
+                GitHub
+              </a>
+            </p>
           </div>
         )}
       </div>
