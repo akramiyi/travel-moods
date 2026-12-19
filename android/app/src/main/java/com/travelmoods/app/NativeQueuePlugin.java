@@ -3,6 +3,7 @@ package com.travelmoods.app;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -41,10 +42,12 @@ public class NativeQueuePlugin extends Plugin {
     private ListenableFuture<MediaController> controllerFuture;
     private final List<Consumer<MediaController>> pendingActions = new ArrayList<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private String lastPauseReason = "none";
+    private volatile String lastPauseReason = "none";
+    private volatile boolean listenerRegisteredOnService = false;
 
     private synchronized void withController(Consumer<MediaController> action) {
         mainHandler.post(() -> {
+            ensureServiceListenerRegistered();
             if (controller != null && controller.isConnected()) {
                 try {
                     action.accept(controller);
@@ -59,6 +62,48 @@ public class NativeQueuePlugin extends Plugin {
             pendingActions.add(action);
             ensureControllerConnecting();
         });
+    }
+
+    private void ensureServiceListenerRegistered() {
+        if (listenerRegisteredOnService) return;
+        listenerRegisteredOnService = true;
+        NativeQueueService.setEventListener(new NativeQueueService.ServiceEventListener() {
+            @Override
+            public void onAudioFocusReasonChanged(String reason, boolean isPlaying) {
+                String mappedReason = "none".equals(reason) ? "audioFocusGain" : mapFocusReasonForJs(reason);
+                lastPauseReason = mappedReason;
+                JSObject data = new JSObject();
+                data.put("isPlaying", isPlaying);
+                data.put("state", isPlaying ? "playing" : "paused");
+                data.put("reason", mappedReason);
+                data.put("audioFocusLossReason", reason);
+                notifyListeners("stateChange", data);
+            }
+
+            @Override
+            public void onNativeQueueToppedUp(List<String> addedTrackIds) {
+                JSObject data = new JSObject();
+                data.put("count", addedTrackIds.size());
+                notifyListeners("queueToppedUp", data);
+            }
+
+            @Override
+            public void onNativeTrackSkippedOnError(int failedIndex, String failedTrackId, String message, boolean handledNatively) {
+                JSObject data = new JSObject();
+                data.put("index", failedIndex);
+                data.put("trackId", failedTrackId);
+                data.put("handledNatively", handledNatively);
+                data.put("message", message != null ? message : "Native resolve/playback error");
+                notifyListeners("trackError", data);
+            }
+        });
+    }
+
+    private String mapFocusReasonForJs(String serviceReason) {
+        if ("transient".equals(serviceReason)) return "audioFocusLossTransient";
+        if ("duck".equals(serviceReason)) return "audioFocusDuck";
+        if ("permanent".equals(serviceReason)) return "audioFocusLoss";
+        return serviceReason;
     }
 
     private void ensureControllerConnecting() {
@@ -99,6 +144,16 @@ public class NativeQueuePlugin extends Plugin {
             @Override
             public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
                 if (mediaItem == null) return;
+                // Keep playbackState locked to 'playing' during transitions unless user explicitly paused
+                if (!NativeQueueService.isUserPaused()
+                        && "none".equals(NativeQueueService.getAudioFocusLossReason())) {
+                    JSObject st = new JSObject();
+                    st.put("isPlaying", true);
+                    st.put("state", "playing");
+                    st.put("reason", "transition");
+                    st.put("audioFocusLossReason", "none");
+                    notifyListeners("stateChange", st);
+                }
                 JSObject data = new JSObject();
                 data.put("index", mc.getCurrentMediaItemIndex());
                 data.put("trackId", mediaItem.mediaId);
@@ -109,56 +164,50 @@ public class NativeQueuePlugin extends Plugin {
             }
 
             @Override
-            public void onPlaybackSuppressionReasonChanged(int playbackSuppressionReason) {
-                JSObject data = new JSObject();
-                if (playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS) {
-                    lastPauseReason = "audioFocusLossTransient";
-                    data.put("isPlaying", false);
-                    data.put("state", "paused");
-                    data.put("reason", "audioFocusLossTransient");
-                    notifyListeners("stateChange", data);
-                } else if (playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
-                    if ("audioFocusLossTransient".equals(lastPauseReason)) {
-                        lastPauseReason = "none";
-                        data.put("isPlaying", mc.isPlaying());
-                        data.put("state", mc.isPlaying() ? "playing" : "paused");
-                        data.put("reason", "audioFocusGain");
-                        notifyListeners("stateChange", data);
-                    }
-                }
-            }
-
-            @Override
             public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+                String focusReason = NativeQueueService.getAudioFocusLossReason();
                 if (!playWhenReady) {
-                    if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
-                        lastPauseReason = "audioFocusLoss";
-                    } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
+                    if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
                         lastPauseReason = "becomingNoisy";
                     } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE) {
                         lastPauseReason = "remotePause";
+                        NativeQueueService.setUserExplicitPause(true);
                     } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
                         lastPauseReason = "user";
+                        NativeQueueService.setUserExplicitPause(true);
+                    } else if (!"none".equals(focusReason)) {
+                        lastPauseReason = mapFocusReasonForJs(focusReason);
                     }
                     JSObject data = new JSObject();
                     data.put("isPlaying", false);
                     data.put("state", "paused");
                     data.put("reason", lastPauseReason);
+                    data.put("audioFocusLossReason", focusReason);
                     notifyListeners("stateChange", data);
                 } else {
                     lastPauseReason = "none";
+                    JSObject data = new JSObject();
+                    data.put("isPlaying", true);
+                    data.put("state", "playing");
+                    data.put("reason", "playing");
+                    data.put("audioFocusLossReason", focusReason);
+                    notifyListeners("stateChange", data);
                 }
             }
 
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
-                if (!isPlaying && mc.getPlayWhenReady()
-                        && mc.getPlaybackSuppressionReason() == Player.PLAYBACK_SUPPRESSION_REASON_NONE
-                        && mc.getPlaybackState() == Player.STATE_BUFFERING) {
+                String focusReason = NativeQueueService.getAudioFocusLossReason();
+                // Strict State Lock (#9): NEVER emit paused on buffering or track transition unless user/focus paused
+                if (!isPlaying
+                        && !NativeQueueService.isUserPaused()
+                        && "none".equals(focusReason)
+                        && (mc.getPlayWhenReady() || mc.getPlaybackState() == Player.STATE_BUFFERING)) {
                     JSObject buf = new JSObject();
                     buf.put("isPlaying", true);
                     buf.put("state", "playing");
                     buf.put("reason", "buffering");
+                    buf.put("audioFocusLossReason", "none");
                     notifyListeners("stateChange", buf);
                     return;
                 }
@@ -166,17 +215,30 @@ public class NativeQueuePlugin extends Plugin {
                 data.put("isPlaying", isPlaying);
                 data.put("state", isPlaying ? "playing" : "paused");
                 data.put("reason", isPlaying ? "playing" : lastPauseReason);
+                data.put("audioFocusLossReason", focusReason);
                 notifyListeners("stateChange", data);
             }
 
             @Override
             public void onPlaybackStateChanged(int playbackState) {
-                if (playbackState == Player.STATE_READY && mc.getPlayWhenReady()
-                        && mc.getPlaybackSuppressionReason() == Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                String focusReason = NativeQueueService.getAudioFocusLossReason();
+                if (playbackState == Player.STATE_BUFFERING
+                        && !NativeQueueService.isUserPaused()
+                        && "none".equals(focusReason)) {
+                    JSObject buf = new JSObject();
+                    buf.put("isPlaying", true);
+                    buf.put("state", "playing");
+                    buf.put("reason", "buffering");
+                    buf.put("audioFocusLossReason", "none");
+                    notifyListeners("stateChange", buf);
+                } else if (playbackState == Player.STATE_READY
+                        && mc.getPlayWhenReady()
+                        && "none".equals(focusReason)) {
                     JSObject ready = new JSObject();
                     ready.put("isPlaying", true);
                     ready.put("state", "playing");
                     ready.put("reason", "playing");
+                    ready.put("audioFocusLossReason", "none");
                     notifyListeners("stateChange", ready);
                 } else if (playbackState == Player.STATE_ENDED) {
                     JSObject data = new JSObject();
@@ -208,7 +270,8 @@ public class NativeQueuePlugin extends Plugin {
                 JSONObject obj = arr.getJSONObject(i);
                 String url = obj.optString("url", "");
                 if (url.isEmpty()) continue;
-                String id = obj.optString("id", "track_" + i);
+                String id = obj.optString("trackId", "");
+                if (id.isEmpty()) id = obj.optString("id", "track_" + i);
                 String title = obj.optString("title", "Travel Moods");
                 String artist = obj.optString("artist", "Travel Moods");
                 String album = obj.optString("album", "Travel Moods");
@@ -234,6 +297,28 @@ public class NativeQueuePlugin extends Plugin {
         return items;
     }
 
+    private List<NativeQueueService.PendingTrackInfo> parsePendingItems(JSArray arr) {
+        List<NativeQueueService.PendingTrackInfo> items = new ArrayList<>();
+        if (arr == null) return items;
+        for (int i = 0; i < arr.length(); i++) {
+            try {
+                JSONObject obj = arr.getJSONObject(i);
+                String id = obj.optString("trackId", "");
+                if (id.isEmpty()) id = obj.optString("id", "");
+                if (id.isEmpty()) continue;
+                items.add(new NativeQueueService.PendingTrackInfo(
+                        id,
+                        obj.optString("title", "Travel Moods"),
+                        obj.optString("artist", "Travel Moods"),
+                        obj.optString("album", "Travel Moods"),
+                        obj.optString("artworkUrl", "")
+                ));
+            } catch (JSONException ignored) {
+            }
+        }
+        return items;
+    }
+
     @PluginMethod
     public void setQueue(PluginCall call) {
         JSArray rawItems = call.getArray("items");
@@ -242,6 +327,10 @@ public class NativeQueuePlugin extends Plugin {
             call.reject("Empty queue items");
             return;
         }
+        JSArray rawPending = call.getArray("pendingTracks");
+        List<NativeQueueService.PendingTrackInfo> pendingList = parsePendingItems(rawPending);
+        String apiBaseUrl = call.getString("apiBaseUrl", "https://travel-moods.pages.dev");
+
         int requestedIndex = call.getInt("startIndex", 0);
         int safeIndex = Math.max(0, Math.min(requestedIndex, mediaItems.size() - 1));
         double resumeAtSec = call.getDouble("resumeAtSec", 0.0);
@@ -251,7 +340,12 @@ public class NativeQueuePlugin extends Plugin {
 
         withController(mc -> {
             lastPauseReason = autoplay ? "none" : "user";
-            mc.setVolume((float) Math.max(0.0, Math.min(1.0, volume)));
+            NativeQueueService.setUserVolumeLevel((float) volume);
+            if (autoplay) {
+                NativeQueueService.prepareForPlaybackWithFocus();
+            } else {
+                NativeQueueService.setUserExplicitPause(true);
+            }
             mc.setMediaItems(mediaItems, safeIndex, startPosMs);
             mc.prepare();
             if (autoplay) {
@@ -259,8 +353,19 @@ public class NativeQueuePlugin extends Plugin {
             } else {
                 mc.pause();
             }
+            NativeQueueService.updatePendingQueue(apiBaseUrl, pendingList, true);
             call.resolve();
         });
+    }
+
+    @PluginMethod
+    public void updatePendingQueue(PluginCall call) {
+        JSArray rawPending = call.getArray("pendingTracks");
+        List<NativeQueueService.PendingTrackInfo> pendingList = parsePendingItems(rawPending);
+        String apiBaseUrl = call.getString("apiBaseUrl", "https://travel-moods.pages.dev");
+        boolean clear = Boolean.TRUE.equals(call.getBoolean("clear", false));
+        NativeQueueService.updatePendingQueue(apiBaseUrl, pendingList, clear);
+        call.resolve();
     }
 
     @PluginMethod
@@ -295,6 +400,10 @@ public class NativeQueuePlugin extends Plugin {
     public void replaceUpcomingItems(PluginCall call) {
         JSArray rawItems = call.getArray("items");
         List<MediaItem> upcomingItems = parseMediaItems(rawItems);
+        JSArray rawPending = call.getArray("pendingTracks");
+        List<NativeQueueService.PendingTrackInfo> pendingList = parsePendingItems(rawPending);
+        String apiBaseUrl = call.getString("apiBaseUrl", "https://travel-moods.pages.dev");
+
         withController(mc -> {
             int curIdx = mc.getCurrentMediaItemIndex();
             int count = mc.getMediaItemCount();
@@ -318,6 +427,9 @@ public class NativeQueuePlugin extends Plugin {
             } else if (!filtered.isEmpty()) {
                 mc.addMediaItems(filtered);
             }
+            if (!pendingList.isEmpty()) {
+                NativeQueueService.updatePendingQueue(apiBaseUrl, pendingList, true);
+            }
             call.resolve();
         });
     }
@@ -326,6 +438,7 @@ public class NativeQueuePlugin extends Plugin {
     public void play(PluginCall call) {
         withController(mc -> {
             lastPauseReason = "none";
+            NativeQueueService.prepareForPlaybackWithFocus();
             if (mc.getPlaybackState() == Player.STATE_IDLE && mc.getMediaItemCount() > 0) {
                 mc.prepare();
             }
@@ -338,6 +451,7 @@ public class NativeQueuePlugin extends Plugin {
     public void pause(PluginCall call) {
         withController(mc -> {
             lastPauseReason = "user";
+            NativeQueueService.setUserExplicitPause(true);
             mc.pause();
             call.resolve();
         });
@@ -347,6 +461,7 @@ public class NativeQueuePlugin extends Plugin {
     public void next(PluginCall call) {
         withController(mc -> {
             lastPauseReason = "none";
+            NativeQueueService.prepareForPlaybackWithFocus();
             if (mc.hasNextMediaItem()) {
                 mc.seekToNextMediaItem();
                 mc.play();
@@ -361,6 +476,7 @@ public class NativeQueuePlugin extends Plugin {
     public void prev(PluginCall call) {
         withController(mc -> {
             lastPauseReason = "none";
+            NativeQueueService.prepareForPlaybackWithFocus();
             if (mc.hasPreviousMediaItem()) {
                 mc.seekToPreviousMediaItem();
                 mc.play();
@@ -378,6 +494,7 @@ public class NativeQueuePlugin extends Plugin {
             int count = mc.getMediaItemCount();
             if (count > 0 && index >= 0 && index < count) {
                 lastPauseReason = "none";
+                NativeQueueService.prepareForPlaybackWithFocus();
                 mc.seekToDefaultPosition(index);
                 mc.prepare();
                 mc.play();
@@ -412,10 +529,8 @@ public class NativeQueuePlugin extends Plugin {
     @PluginMethod
     public void setVolume(PluginCall call) {
         double volume = call.getDouble("volume", 1.0);
-        withController(mc -> {
-            mc.setVolume((float) Math.max(0.0, Math.min(1.0, volume)));
-            call.resolve();
-        });
+        NativeQueueService.setUserVolumeLevel((float) volume);
+        call.resolve();
     }
 
     @PluginMethod
@@ -446,6 +561,7 @@ public class NativeQueuePlugin extends Plugin {
     public void stop(PluginCall call) {
         withController(mc -> {
             lastPauseReason = "user";
+            NativeQueueService.setUserExplicitPause(true);
             mc.stop();
             mc.clearMediaItems();
             call.resolve();
@@ -464,9 +580,10 @@ public class NativeQueuePlugin extends Plugin {
             res.put("trackId", cur != null ? cur.mediaId : "");
             res.put("currentTime", posMs / 1000.0);
             res.put("duration", durSec);
-            res.put("isPlaying", mc.isPlaying());
+            res.put("isPlaying", mc.isPlaying() || (mc.getPlayWhenReady() && mc.getPlaybackState() == Player.STATE_BUFFERING));
             res.put("queueSize", mc.getMediaItemCount());
             res.put("pauseReason", lastPauseReason);
+            res.put("audioFocusLossReason", NativeQueueService.getAudioFocusLossReason());
             call.resolve(res);
         });
     }
@@ -509,6 +626,41 @@ public class NativeQueuePlugin extends Plugin {
                 call.resolve(new JSObject().put("opened", true).put("fallback", true));
             } catch (Throwable err2) {
                 call.reject("Could not open battery settings");
+            }
+        }
+    }
+
+    @PluginMethod
+    public void getDataSaverStatus(PluginCall call) {
+        boolean enabled = false;
+        int status = ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            ConnectivityManager cm = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                status = cm.getRestrictBackgroundStatus();
+                enabled = (status == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED);
+            }
+        }
+        JSObject res = new JSObject();
+        res.put("enabled", enabled);
+        res.put("status", status);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void openDataSaverSettings(PluginCall call) {
+        try {
+            Intent intent = new Intent(Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS);
+            intent.setData(Uri.parse("package:" + getContext().getPackageName()));
+            getActivity().startActivity(intent);
+            call.resolve(new JSObject().put("opened", true));
+        } catch (Throwable err) {
+            try {
+                Intent fallback = new Intent(Settings.ACTION_WIRELESS_SETTINGS);
+                getActivity().startActivity(fallback);
+                call.resolve(new JSObject().put("opened", true).put("fallback", true));
+            } catch (Throwable err2) {
+                call.reject("Could not open Data Saver settings");
             }
         }
     }

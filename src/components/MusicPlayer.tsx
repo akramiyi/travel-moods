@@ -67,6 +67,8 @@ import {
   getNativeQueueState,
   checkBatteryOptimizationIgnored,
   requestUnrestrictedBattery,
+  checkDataSaverEnabled,
+  openDataSaverSettings,
   playNativeCapTrack,
   pauseNativeCapAudio,
   resumeNativeCapAudio,
@@ -80,6 +82,7 @@ import {
   syncCapMediaPosition,
   registerCapMediaHandlers,
   type NativeQueueTrackItem,
+  type PendingQueueTrackItem,
 } from '../utils/capacitorAudio';
 import { xaliPlaylist } from '../data/xaliPlaylist';
 import { MoodMixSelector } from './MoodMixSelector';
@@ -283,6 +286,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   });
   const [bgStatusBanner, setBgStatusBanner] = useState<string | null>(null);
   const [showBatteryPrompt, setShowBatteryPrompt] = useState<boolean>(false);
+  const [showDataSaverBanner, setShowDataSaverBanner] = useState<boolean>(false);
   const [likeToast, setLikeToast] = useState<{ track: Track; added: boolean; message?: string; nonce: number } | null>(null);
   const [savePickerTrack, setSavePickerTrack] = useState<Track | null>(null);
   const likeToastTimerRef = useRef<number | null>(null);
@@ -495,7 +499,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const nativeSeekTimerRef = useRef<number | null>(null);
   const isSeekingRef = useRef<boolean>(false);
   const seekingTimeoutRef = useRef<number | null>(null);
-  const audioFocusLossReasonRef = useRef<'none' | 'transient' | 'permanent'>('none');
+  const audioFocusLossReasonRef = useRef<'none' | 'transient' | 'duck' | 'permanent'>('none');
   const lastDirectAudioUrlRef = useRef<string>('');
   const directProxyFallbackTriedRef = useRef<boolean>(false);
 
@@ -573,42 +577,43 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   }, [repeatMode]);
 
-  // Android APK: prompt once for Unrestricted Battery & show 1-tap banner until allowed
+  // Android APK: periodic battery optimization & Data Saver guard + 1-tap prompt
   useEffect(() => {
     if (!isNativeQueueAvailable()) return;
     let cancelled = false;
-    checkBatteryOptimizationIgnored().then((ignored) => {
-      if (cancelled || ignored) {
-        setShowBatteryPrompt(false);
-        return;
-      }
-      setShowBatteryPrompt(true);
-      try {
-        if (localStorage.getItem('travel_moods_battery_auto_prompted') !== '1') {
-          localStorage.setItem('travel_moods_battery_auto_prompted', '1');
-          window.setTimeout(() => {
-            if (!cancelled) {
-              requestUnrestrictedBattery();
+    const syncPowerAndDataGuards = () => {
+      checkBatteryOptimizationIgnored().then((ignored) => {
+        if (cancelled) return;
+        setShowBatteryPrompt(!ignored);
+        if (!ignored) {
+          try {
+            if (localStorage.getItem('travel_moods_battery_auto_prompted') !== '1') {
+              localStorage.setItem('travel_moods_battery_auto_prompted', '1');
+              window.setTimeout(() => {
+                if (!cancelled) requestUnrestrictedBattery();
+              }, 1500);
             }
-          }, 1500);
-        }
-      } catch {
-        // Ignore storage errors
-      }
-    });
-    const handleBatteryRecheck = () => {
-      if (document.visibilityState === 'visible') {
-        checkBatteryOptimizationIgnored().then((ignored) => {
-          if (!cancelled && ignored) {
-            setShowBatteryPrompt(false);
+          } catch {
+            // Ignore storage errors
           }
-        });
+        }
+      });
+      checkDataSaverEnabled().then((enabled) => {
+        if (!cancelled) setShowDataSaverBanner(enabled);
+      });
+    };
+    syncPowerAndDataGuards();
+    const periodicTimer = window.setInterval(syncPowerAndDataGuards, 60000);
+    const handleVisibilityRecheck = () => {
+      if (document.visibilityState === 'visible') {
+        syncPowerAndDataGuards();
       }
     };
-    document.addEventListener('visibilitychange', handleBatteryRecheck);
+    document.addEventListener('visibilitychange', handleVisibilityRecheck);
     return () => {
       cancelled = true;
-      document.removeEventListener('visibilitychange', handleBatteryRecheck);
+      window.clearInterval(periodicTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityRecheck);
     };
   }, []);
 
@@ -923,6 +928,46 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     []
   );
 
+  const buildPendingNativeList = useCallback((fromIndex: number): PendingQueueTrackItem[] => {
+    const list = currentPlaylistRef.current || [];
+    if (list.length <= 1) return [];
+    const ordered: PendingQueueTrackItem[] = [];
+    const seen = new Set<number>([fromIndex]);
+    const pushTrack = (trk: Track | undefined) => {
+      if (!trk?.track_id) return;
+      ordered.push({
+        id: trk.track_id,
+        trackId: trk.track_id,
+        title: trk.title || 'Travel Moods',
+        artist: trk.artist || 'Travel Moods',
+        album: trk.album || 'Travel Moods',
+        artworkUrl: trk.coverUrl,
+      });
+    };
+    if (isShuffleRef.current) {
+      const remaining: number[] = [];
+      for (let i = 0; i < list.length; i++) {
+        if (!seen.has(i) && list[i]?.track_id) remaining.push(i);
+      }
+      for (let i = remaining.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = remaining[i];
+        remaining[i] = remaining[j];
+        remaining[j] = tmp;
+      }
+      for (const idx of remaining.slice(0, 20)) pushTrack(list[idx]);
+    } else {
+      for (let offset = 1; offset <= Math.min(20, list.length - 1); offset++) {
+        const nextIdx = (fromIndex + offset) % list.length;
+        if (!seen.has(nextIdx)) {
+          seen.add(nextIdx);
+          pushTrack(list[nextIdx]);
+        }
+      }
+    }
+    return ordered;
+  }, []);
+
   const enqueueNextTracksIncrementally = useCallback(
     async (fromIndex: number, sessionToken: number, replaceTail = false, depth = 3) => {
       if (!isNativeQueueAvailable() || !nativeQueueActiveRef.current) return;
@@ -983,12 +1028,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (validItems.length === 0) return;
 
       if (replaceTail) {
-        await replaceUpcomingNativeQueue(validItems);
+        await replaceUpcomingNativeQueue(validItems, buildPendingNativeList(fromIndex));
       } else {
         await appendNativeQueueItems(validItems);
       }
     },
-    [resolveTrackForNativeQueue]
+    [resolveTrackForNativeQueue, buildPendingNativeList]
   );
 
   useEffect(() => {
@@ -1040,23 +1085,40 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           enqueueNextTracksIncrementally(matchedIdx, nativeQueueSessionTokenRef.current, false);
         }
       },
-      onStateChange: (ev: { isPlaying: boolean; state: 'playing' | 'paused'; reason: string }) => {
+      onStateChange: (ev: {
+        isPlaying: boolean;
+        state: 'playing' | 'paused';
+        reason: string;
+        audioFocusLossReason?: string;
+      }) => {
         if (!nativeQueueActiveRef.current) return;
-        const { isPlaying: nextPlaying, reason } = ev;
-        if (reason === 'buffering') {
+        const { isPlaying: nextPlaying, reason, audioFocusLossReason } = ev;
+        if (
+          audioFocusLossReason === 'transient' ||
+          audioFocusLossReason === 'duck' ||
+          audioFocusLossReason === 'permanent' ||
+          audioFocusLossReason === 'none'
+        ) {
+          audioFocusLossReasonRef.current = audioFocusLossReason;
+        }
+        if (reason === 'buffering' || reason === 'transition') {
           isPlayingRef.current = true;
           setIsPlaying(true);
           return;
         }
-        if (reason === 'audioFocusLossTransient') {
+        if (reason === 'audioFocusDuck' || audioFocusLossReason === 'duck') {
+          audioFocusLossReasonRef.current = 'duck';
+          return;
+        }
+        if (reason === 'audioFocusLossTransient' || audioFocusLossReason === 'transient') {
           audioFocusLossReasonRef.current = 'transient';
           isPlayingRef.current = false;
           setIsPlaying(false);
           return;
         }
-        if (reason === 'audioFocusLoss' || reason === 'becomingNoisy') {
-          audioFocusLossReasonRef.current = 'permanent';
-          userPausedRef.current = true;
+        if (reason === 'audioFocusLoss' || reason === 'becomingNoisy' || audioFocusLossReason === 'permanent') {
+          audioFocusLossReasonRef.current = reason === 'becomingNoisy' ? 'none' : 'permanent';
+          if (reason === 'audioFocusLoss') userPausedRef.current = true;
           isPlayingRef.current = false;
           setIsPlaying(false);
           return;
@@ -1064,13 +1126,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         if (reason === 'audioFocusGain') {
           audioFocusLossReasonRef.current = 'none';
           if (!userPausedRef.current) {
-            isPlayingRef.current = true;
-            setIsPlaying(true);
+            isPlayingRef.current = nextPlaying;
+            setIsPlaying(nextPlaying);
           }
           return;
         }
         if (!nextPlaying) {
           if (isSeekingRef.current) return;
+          if (!userPausedRef.current && audioFocusLossReasonRef.current === 'none') {
+            return;
+          }
           if (reason === 'user' || reason === 'remotePause') {
             userPausedRef.current = true;
           }
@@ -1087,11 +1152,21 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         if (!nativeQueueActiveRef.current) return;
         handleTrackCompletedRef.current();
       },
-      onTrackError: async (ev: { index?: number; trackId?: string; message: string; errorCodeName?: string }) => {
+      onTrackError: async (ev: {
+        index?: number;
+        trackId?: string;
+        message: string;
+        errorCodeName?: string;
+        handledNatively?: boolean;
+      }) => {
         if (!nativeQueueActiveRef.current) return;
-        const tokenAtError = nativeQueueSessionTokenRef.current;
         const failedId = ev.trackId || fallbackTrackId || '';
         console.warn('[NativeQueue trackError]', failedId, ev.errorCodeName, ev.message);
+        if (ev.handledNatively) {
+          // Service already skipped natively to curIdx + 1; trackChange will sync UI cleanly
+          return;
+        }
+        const tokenAtError = nativeQueueSessionTokenRef.current;
         if (failedId && !nativeQueueRetriedTrackRef.current.has(failedId)) {
           nativeQueueRetriedTrackRef.current.add(failedId);
           const target =
@@ -1235,6 +1310,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       const firstItem: NativeQueueTrackItem = {
         id: active.track_id,
+        trackId: active.track_id,
         url: nativeUrl,
         title: active.title || 'Travel Moods',
         artist: active.artist || 'Travel Moods',
@@ -1244,6 +1320,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       startNativeQueue({
         items: [firstItem],
+        pendingTracks: buildPendingNativeList(currentTrackIndexRef.current),
         startIndex: 0,
         resumeAtSec: resumeAt,
         autoplay,
@@ -3959,6 +4036,36 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           </div>
         </div>
       )}
+      {/* Android APK: Persistent Data Saver & One-Tap Unrestricted Battery Guards */}
+      {showDataSaverBanner && (
+        <div
+          className={`fixed ${
+            showBatteryPrompt ? 'bottom-[152px]' : 'bottom-[86px]'
+          } left-1/2 -translate-x-1/2 z-[116] w-[92vw] max-w-md bg-[#2a1515] border border-amber-400/50 rounded-xl px-3.5 py-2.5 shadow-2xl flex items-center justify-between gap-2.5 text-white`}
+        >
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold text-amber-300 truncate">
+              Data Saver ON — background playback ke liye disable karein.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => openDataSaverSettings()}
+            className="px-3 py-1 rounded-full bg-amber-400 text-black text-xs font-bold shrink-0 cursor-pointer"
+          >
+            Fix
+          </button>
+          <button
+            type="button"
+            aria-label="Dismiss data saver warning"
+            onClick={() => setShowDataSaverBanner(false)}
+            className="p-1 text-white/70 hover:text-white cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Android APK: One-Tap Unrestricted Battery Prompt */}
       {showBatteryPrompt && (
         <div className="fixed bottom-[86px] left-1/2 -translate-x-1/2 z-[115] w-[92vw] max-w-md bg-[#181818] border border-[#1ed760]/40 rounded-xl px-3.5 py-2.5 shadow-2xl flex items-center justify-between gap-2.5 text-white">

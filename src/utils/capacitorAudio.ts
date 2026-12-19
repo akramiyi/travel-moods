@@ -17,7 +17,17 @@ export const ANDROID_APK_URL =
 
 export interface NativeQueueTrackItem {
   id: string;
+  trackId?: string;
   url: string;
+  title: string;
+  artist: string;
+  album?: string;
+  artworkUrl?: string;
+}
+
+export interface PendingQueueTrackItem {
+  id: string;
+  trackId: string;
   title: string;
   artist: string;
   album?: string;
@@ -32,18 +42,30 @@ export interface NativeQueuePlaybackState {
   isPlaying: boolean;
   queueSize: number;
   pauseReason: string;
+  audioFocusLossReason?: string;
 }
 
 interface NativeQueuePluginInterface {
   setQueue(opts: {
     items: NativeQueueTrackItem[];
+    pendingTracks?: PendingQueueTrackItem[];
+    apiBaseUrl?: string;
     startIndex?: number;
     resumeAtSec?: number;
     autoplay?: boolean;
     volume?: number;
   }): Promise<void>;
+  updatePendingQueue(opts: {
+    pendingTracks: PendingQueueTrackItem[];
+    apiBaseUrl?: string;
+    clear?: boolean;
+  }): Promise<void>;
   addQueueItems(opts: { items: NativeQueueTrackItem[] }): Promise<void>;
-  replaceUpcomingItems(opts: { items: NativeQueueTrackItem[] }): Promise<void>;
+  replaceUpcomingItems(opts: {
+    items: NativeQueueTrackItem[];
+    pendingTracks?: PendingQueueTrackItem[];
+    apiBaseUrl?: string;
+  }): Promise<void>;
   play(): Promise<void>;
   pause(): Promise<void>;
   next(): Promise<{ moved: boolean }>;
@@ -58,13 +80,20 @@ interface NativeQueuePluginInterface {
   getPlaybackState(): Promise<NativeQueuePlaybackState>;
   isBatteryOptimizationIgnored(): Promise<{ ignored: boolean }>;
   requestIgnoreBatteryOptimizations(): Promise<{ opened: boolean; alreadyIgnored?: boolean }>;
+  getDataSaverStatus(): Promise<{ enabled: boolean; status: number }>;
+  openDataSaverSettings(): Promise<{ opened: boolean }>;
   addListener(
     eventName: 'trackChange',
     cb: (ev: { index: number; trackId: string; title: string; artist: string; reason: number }) => void
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'stateChange',
-    cb: (ev: { isPlaying: boolean; state: 'playing' | 'paused'; reason: string }) => void
+    cb: (ev: {
+      isPlaying: boolean;
+      state: 'playing' | 'paused';
+      reason: string;
+      audioFocusLossReason?: string;
+    }) => void
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'queueEnded',
@@ -72,7 +101,13 @@ interface NativeQueuePluginInterface {
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'trackError',
-    cb: (ev: { index?: number; trackId?: string; message: string; errorCodeName?: string }) => void
+    cb: (ev: {
+      index?: number;
+      trackId?: string;
+      message: string;
+      errorCodeName?: string;
+      handledNatively?: boolean;
+    }) => void
   ): Promise<PluginListenerHandle>;
 }
 
@@ -213,9 +248,20 @@ let nqErrorHandle: PluginListenerHandle | null = null;
 
 type NativeQueueCallbacks = {
   onTrackChange?: (ev: { index: number; trackId: string; title: string; artist: string; reason: number }) => void;
-  onStateChange?: (ev: { isPlaying: boolean; state: 'playing' | 'paused'; reason: string }) => void;
+  onStateChange?: (ev: {
+    isPlaying: boolean;
+    state: 'playing' | 'paused';
+    reason: string;
+    audioFocusLossReason?: string;
+  }) => void;
   onQueueEnded?: (ev: { index: number }) => void;
-  onTrackError?: (ev: { index?: number; trackId?: string; message: string; errorCodeName?: string }) => void;
+  onTrackError?: (ev: {
+    index?: number;
+    trackId?: string;
+    message: string;
+    errorCodeName?: string;
+    handledNatively?: boolean;
+  }) => void;
 };
 
 const nqCallbacks: NativeQueueCallbacks = {};
@@ -245,6 +291,7 @@ export async function ensureNativeQueueListeners(callbacks: NativeQueueCallbacks
 
 export async function startNativeQueue(params: {
   items: NativeQueueTrackItem[];
+  pendingTracks?: PendingQueueTrackItem[];
   startIndex?: number;
   resumeAtSec?: number;
   autoplay?: boolean;
@@ -257,10 +304,14 @@ export async function startNativeQueue(params: {
   await ensureNativeQueueListeners(params.callbacks);
   const normalized = params.items.map((item) => ({
     ...item,
+    trackId: item.trackId || item.id,
     url: resolveApiUrl(item.url),
   }));
+  const baseOrigin = (API_BASE_URL.trim() || DEFAULT_APP_ORIGIN).replace(/\/+$/, '');
   await NativeQueue.setQueue({
     items: normalized,
+    pendingTracks: params.pendingTracks,
+    apiBaseUrl: baseOrigin,
     startIndex: params.startIndex ?? 0,
     resumeAtSec: params.resumeAtSec ?? 0,
     autoplay: params.autoplay ?? true,
@@ -269,22 +320,41 @@ export async function startNativeQueue(params: {
   return true;
 }
 
+export async function updateNativePendingQueue(
+  pendingTracks: PendingQueueTrackItem[],
+  clear = false
+): Promise<void> {
+  if (!isNativeQueueAvailable()) return;
+  const baseOrigin = (API_BASE_URL.trim() || DEFAULT_APP_ORIGIN).replace(/\/+$/, '');
+  try {
+    await NativeQueue.updatePendingQueue({ pendingTracks, apiBaseUrl: baseOrigin, clear });
+  } catch {
+    // Ignore
+  }
+}
+
 export async function appendNativeQueueItems(items: NativeQueueTrackItem[]): Promise<void> {
   if (!isNativeQueueAvailable() || items.length === 0) return;
   try {
     await NativeQueue.addQueueItems({
-      items: items.map((item) => ({ ...item, url: resolveApiUrl(item.url) })),
+      items: items.map((item) => ({ ...item, trackId: item.trackId || item.id, url: resolveApiUrl(item.url) })),
     });
   } catch {
     // Ignore
   }
 }
 
-export async function replaceUpcomingNativeQueue(items: NativeQueueTrackItem[]): Promise<void> {
+export async function replaceUpcomingNativeQueue(
+  items: NativeQueueTrackItem[],
+  pendingTracks?: PendingQueueTrackItem[]
+): Promise<void> {
   if (!isNativeQueueAvailable()) return;
+  const baseOrigin = (API_BASE_URL.trim() || DEFAULT_APP_ORIGIN).replace(/\/+$/, '');
   try {
     await NativeQueue.replaceUpcomingItems({
-      items: items.map((item) => ({ ...item, url: resolveApiUrl(item.url) })),
+      items: items.map((item) => ({ ...item, trackId: item.trackId || item.id, url: resolveApiUrl(item.url) })),
+      pendingTracks,
+      apiBaseUrl: baseOrigin,
     });
   } catch {
     // Ignore
@@ -384,6 +454,26 @@ export async function requestUnrestrictedBattery(): Promise<boolean> {
   if (!isNativeQueueAvailable()) return false;
   try {
     const res = await NativeQueue.requestIgnoreBatteryOptimizations();
+    return Boolean(res?.opened);
+  } catch {
+    return false;
+  }
+}
+
+export async function checkDataSaverEnabled(): Promise<boolean> {
+  if (!isNativeQueueAvailable()) return false;
+  try {
+    const res = await NativeQueue.getDataSaverStatus();
+    return Boolean(res?.enabled);
+  } catch {
+    return false;
+  }
+}
+
+export async function openDataSaverSettings(): Promise<boolean> {
+  if (!isNativeQueueAvailable()) return false;
+  try {
+    const res = await NativeQueue.openDataSaverSettings();
     return Boolean(res?.opened);
   } catch {
     return false;
