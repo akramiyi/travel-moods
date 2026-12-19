@@ -32,6 +32,10 @@ android {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
     }
+    lint {
+        // AGP 9.4.1 SarifReporter.computeContext crashes with ArrayIndexOutOfBoundsException on XML reports
+        sarifReport = false
+    }
 }
 
 dependencies {

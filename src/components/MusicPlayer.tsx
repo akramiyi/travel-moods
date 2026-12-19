@@ -1357,6 +1357,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
 
     if (isNativeAudioPluginAvailable() && !nativeCapFailedRef.current) {
+      // Stop NativeQueue cleanly before falling back to single-track NativeAudio so two engines never play together
+      nativeQueueActiveRef.current = false;
+      nativeQueueStop();
       // Ensure HTML5 <audio> fallback element is silent before NativeAudio starts
       if (nativeAudioRef.current && !nativeAudioRef.current.paused) {
         nativeAudioRef.current.pause();
@@ -2791,6 +2794,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           setIsBuffering(false);
         }}
         onPlaying={() => {
+          if (nativeCapActiveRef.current || nativeQueueActiveRef.current) return;
           if (nativeAudioRef.current) {
             nativeAudioRef.current.volume = isMutedRef.current ? 0 : volumeRef.current;
             lastWatchdogPosRef.current = {
@@ -2815,12 +2819,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           }
         }}
         onWaiting={() => {
+          if (nativeCapActiveRef.current || nativeQueueActiveRef.current) return;
           if (!userPausedRef.current && isPlayingRef.current) {
             setIsBuffering(true);
           }
         }}
         onStalled={() => {
-          if (nativeCapActiveRef.current) return;
+          if (nativeCapActiveRef.current || nativeQueueActiveRef.current) return;
           const na = nativeAudioRef.current;
           if (!na || !isPlayingRef.current || userPausedRef.current) return;
           if (na.paused) {
@@ -2838,12 +2843,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           updateMediaSessionPlaybackState('paused');
         }}
         onEnded={() => {
-          if (nativeCapActiveRef.current) return;
+          if (nativeCapActiveRef.current || nativeQueueActiveRef.current) return;
           setIsBuffering(false);
           handleTrackCompleted();
         }}
         onError={async () => {
-          if (nativeCapActiveRef.current) return;
+          if (nativeCapActiveRef.current || nativeQueueActiveRef.current) return;
           if (isSeekingRef.current && lastAudioUrlRef.current) {
             recoverStalledStream(true);
             return;

@@ -1,6 +1,8 @@
 package com.travelmoods.app;
 
 import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
@@ -52,6 +54,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -86,7 +89,7 @@ public class NativeQueueService extends MediaSessionService {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService resolveExecutor = Executors.newSingleThreadExecutor();
     private final List<PendingTrackInfo> pendingTracks = new CopyOnWriteArrayList<>();
-    private final Set<String> failedResolveIds = new HashSet<>();
+    private final Set<String> failedResolveIds = ConcurrentHashMap.newKeySet();
 
     private ExoPlayer player;
     private MediaSession mediaSession;
@@ -288,6 +291,19 @@ public class NativeQueueService extends MediaSessionService {
                 .setSessionActivity(sessionActivityPendingIntent)
                 .build();
 
+        // Pre-create Media3 notification channel cleanly on Android 8+ (minSdk 26)
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null && nm.getNotificationChannel(DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID) == null) {
+            NotificationChannel ch = new NotificationChannel(
+                    DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID,
+                    "Travel Moods Playback",
+                    NotificationManager.IMPORTANCE_LOW
+            );
+            ch.setShowBadge(false);
+            ch.setDescription("Lock-screen & notification media playback controls");
+            nm.createNotificationChannel(ch);
+        }
+
         final DefaultMediaNotificationProvider defaultProvider = new DefaultMediaNotificationProvider(this);
         setMediaNotificationProvider(new MediaNotification.Provider() {
             @Override
@@ -376,18 +392,16 @@ public class NativeQueueService extends MediaSessionService {
             }
         });
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            AudioAttributes attrs = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build();
-            audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(attrs)
-                    .setAcceptsDelayedFocusGain(true)
-                    .setWillPauseWhenDucked(false)
-                    .setOnAudioFocusChangeListener(focusListener, mainHandler)
-                    .build();
-        }
+        AudioAttributes attrs = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build();
+        audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(attrs)
+                .setAcceptsDelayedFocusGain(true)
+                .setWillPauseWhenDucked(false)
+                .setOnAudioFocusChangeListener(focusListener, mainHandler)
+                .build();
 
         // Auto-resume cleanly when Bluetooth earbuds / wired headset reconnects after noisy disconnect
         audioDeviceCallback = new AudioDeviceCallback() {
@@ -424,7 +438,7 @@ public class NativeQueueService extends MediaSessionService {
     private void requestAudioFocus() {
         if (audioManager == null) return;
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+            if (audioFocusRequest != null) {
                 audioManager.requestAudioFocus(audioFocusRequest);
             }
         } catch (Throwable ignored) {
@@ -434,7 +448,7 @@ public class NativeQueueService extends MediaSessionService {
     private void abandonAudioFocus() {
         if (audioManager == null) return;
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+            if (audioFocusRequest != null) {
                 audioManager.abandonAudioFocusRequest(audioFocusRequest);
             }
         } catch (Throwable ignored) {
@@ -494,6 +508,9 @@ public class NativeQueueService extends MediaSessionService {
 
     private void handleNetworkUpdate(@NonNull Network network, boolean fromOnAvailable) {
         mainHandler.post(() -> {
+            if (fromOnAvailable) {
+                failedResolveIds.clear();
+            }
             if (connectivityManager != null) {
                 try {
                     NetworkCapabilities caps = connectivityManager.getNetworkCapabilities(network);
@@ -620,7 +637,7 @@ public class NativeQueueService extends MediaSessionService {
                 if (player == null) return;
                 int count = player.getMediaItemCount();
                 boolean skippedNatively = false;
-                if (!userExplicitPause && "none".equals(audioFocusLossReason) && curIdx + 1 < count) {
+                if (!userExplicitPause && "none".equals(audioFocusLossReason) && curIdx >= 0 && curIdx + 1 < count) {
                     player.seekToDefaultPosition(curIdx + 1);
                     player.prepare();
                     player.play();
@@ -867,8 +884,8 @@ public class NativeQueueService extends MediaSessionService {
     @Override
     public void onTaskRemoved(@Nullable Intent rootIntent) {
         Player p = mediaSession != null ? mediaSession.getPlayer() : player;
-        // Keep playing uninterrupted if audio is active or pending; only stop service if genuinely idle/paused
-        if (p == null || (!p.getPlayWhenReady() && p.getMediaItemCount() == 0)) {
+        // Keep playing uninterrupted if audio is actively playing; stop cleanly if paused/empty
+        if (p == null || !p.getPlayWhenReady() || p.getMediaItemCount() == 0) {
             stopSelf();
         }
     }

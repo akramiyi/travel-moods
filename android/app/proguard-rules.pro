@@ -8,6 +8,12 @@
 # Keep Travel Moods custom Capacitor plugin & MediaSessionService classes intact in release builds
 -keep class com.travelmoods.app.NativeQueuePlugin { *; }
 -keep class com.travelmoods.app.NativeQueueService { *; }
+-keep class com.travelmoods.app.NativeQueueService$* { *; }
+
+# Keep Media3 / ExoPlayer classes intact for release minification
+-keep class androidx.media3.** { *; }
+-dontwarn androidx.media3.**
+
 
 
 # Uncomment this to preserve the line number information for

@@ -1,11 +1,12 @@
 package com.travelmoods.app;
 
+import android.annotation.SuppressLint;
+import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -591,38 +592,37 @@ public class NativeQueuePlugin extends Plugin {
     @PluginMethod
     public void isBatteryOptimizationIgnored(PluginCall call) {
         boolean ignored = true;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
-            if (pm != null) {
-                ignored = pm.isIgnoringBatteryOptimizations(getContext().getPackageName());
-            }
+        PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+        if (pm != null) {
+            ignored = pm.isIgnoringBatteryOptimizations(getContext().getPackageName());
         }
         JSObject res = new JSObject();
         res.put("ignored", ignored);
         call.resolve(res);
     }
 
+    @SuppressLint("BatteryLife") // Direct APK distribution: 1-tap Unrestricted Battery dialog for uninterrupted lock-screen playback
     @PluginMethod
     public void requestIgnoreBatteryOptimizations(PluginCall call) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-            call.resolve(new JSObject().put("opened", false));
-            return;
-        }
         PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
         String pkg = getContext().getPackageName();
         if (pm != null && pm.isIgnoringBatteryOptimizations(pkg)) {
             call.resolve(new JSObject().put("opened", false).put("alreadyIgnored", true));
             return;
         }
+        Activity act = getActivity();
+        Context launchCtx = act != null ? act : getContext().getApplicationContext();
         try {
             Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
             intent.setData(Uri.parse("package:" + pkg));
-            getActivity().startActivity(intent);
+            if (act == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            launchCtx.startActivity(intent);
             call.resolve(new JSObject().put("opened", true));
         } catch (Throwable err) {
             try {
                 Intent fallback = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
-                getActivity().startActivity(fallback);
+                if (act == null) fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                launchCtx.startActivity(fallback);
                 call.resolve(new JSObject().put("opened", true).put("fallback", true));
             } catch (Throwable err2) {
                 call.reject("Could not open battery settings");
@@ -634,12 +634,10 @@ public class NativeQueuePlugin extends Plugin {
     public void getDataSaverStatus(PluginCall call) {
         boolean enabled = false;
         int status = ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            ConnectivityManager cm = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm != null) {
-                status = cm.getRestrictBackgroundStatus();
-                enabled = (status == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED);
-            }
+        ConnectivityManager cm = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm != null) {
+            status = cm.getRestrictBackgroundStatus();
+            enabled = (status == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED);
         }
         JSObject res = new JSObject();
         res.put("enabled", enabled);
@@ -649,15 +647,19 @@ public class NativeQueuePlugin extends Plugin {
 
     @PluginMethod
     public void openDataSaverSettings(PluginCall call) {
+        Activity act = getActivity();
+        Context launchCtx = act != null ? act : getContext().getApplicationContext();
         try {
             Intent intent = new Intent(Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS);
             intent.setData(Uri.parse("package:" + getContext().getPackageName()));
-            getActivity().startActivity(intent);
+            if (act == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            launchCtx.startActivity(intent);
             call.resolve(new JSObject().put("opened", true));
         } catch (Throwable err) {
             try {
                 Intent fallback = new Intent(Settings.ACTION_WIRELESS_SETTINGS);
-                getActivity().startActivity(fallback);
+                if (act == null) fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                launchCtx.startActivity(fallback);
                 call.resolve(new JSObject().put("opened", true).put("fallback", true));
             } catch (Throwable err2) {
                 call.reject("Could not open Data Saver settings");
@@ -667,6 +669,8 @@ public class NativeQueuePlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        NativeQueueService.setEventListener(null);
+        listenerRegisteredOnService = false;
         if (controllerFuture != null) {
             MediaController.releaseFuture(controllerFuture);
             controllerFuture = null;
