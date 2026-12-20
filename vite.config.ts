@@ -17,7 +17,12 @@ const vercelApiPlugin = () => ({
   configureServer(server: any) {
     server.middlewares.use(async (req: any, res: any, next: any) => {
       const reqUrl = req.url || '';
-      if (!reqUrl.startsWith('/api/')) {
+      const urlPath = reqUrl.split('?')[0];
+      if (
+        !urlPath.startsWith('/api/') ||
+        urlPath.startsWith('/api/_lib/') ||
+        /\.(ts|tsx|js|mjs|jsx|css|map)$/.test(urlPath)
+      ) {
         return next();
       }
 
