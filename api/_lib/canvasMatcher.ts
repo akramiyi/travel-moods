@@ -89,6 +89,44 @@ function scoreItunesVideoMatch(
   return artistMatched ? titleScore : 0;
 }
 
+function fetchItunesJsonp(url: string, timeoutMs: number): Promise<any> {
+  return new Promise((resolve) => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') {
+      resolve(null);
+      return;
+    }
+    const cbName = `__tmItunes_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const script = document.createElement('script');
+    let settled = false;
+    const cleanup = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      try {
+        delete (window as any)[cbName];
+      } catch {
+        (window as any)[cbName] = undefined;
+      }
+      script.remove();
+    };
+    const timer = window.setTimeout(() => {
+      cleanup();
+      resolve(null);
+    }, timeoutMs);
+    (window as any)[cbName] = (payload: any) => {
+      cleanup();
+      resolve(payload);
+    };
+    script.async = true;
+    script.onerror = () => {
+      cleanup();
+      resolve(null);
+    };
+    script.src = `${url}&callback=${encodeURIComponent(cbName)}`;
+    (document.head || document.body || document.documentElement).appendChild(script);
+  });
+}
+
 export async function lookupItunesMusicVideo(
   title: string,
   artist: string,
@@ -110,31 +148,38 @@ export async function lookupItunesMusicVideo(
   const artistHint = targetArtists.slice(0, 2).join(' ').trim();
   const hintQuery = `${cleanTitle || targetBaseTitle} ${artistHint}`.trim();
   const titleOnlyQuery = (cleanTitle || targetBaseTitle).trim();
+  const isBrowserRuntime = typeof document !== 'undefined' && typeof window !== 'undefined';
   const searchTerms =
     artistHint && titleOnlyQuery !== hintQuery
       ? [
           { term: hintQuery, country: 'IN' },
           { term: titleOnlyQuery, country: 'IN' },
-          { term: hintQuery, country: 'US' },
+          ...(isBrowserRuntime ? [] : [{ term: hintQuery, country: 'US' }]),
         ]
       : [
           { term: hintQuery, country: 'IN' },
-          { term: hintQuery, country: 'US' },
+          ...(isBrowserRuntime ? [] : [{ term: hintQuery, country: 'US' }]),
         ];
 
   for (const { term, country } of searchTerms) {
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const controller =
+      !isBrowserRuntime && typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
       const url = `https://itunes.apple.com/search?term=${encodeURIComponent(
         term
       )}&entity=musicVideo&country=${country}&limit=6`;
-      const res = await fetch(url, {
-        headers: { Accept: 'application/json' },
-        ...(controller ? { signal: controller.signal } : {}),
-      });
-      if (!res.ok) continue;
-      const data: any = await res.json();
+      let data: any = null;
+      if (isBrowserRuntime) {
+        data = await fetchItunesJsonp(url, timeoutMs);
+      } else {
+        const res = await fetch(url, {
+          headers: { Accept: 'application/json' },
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        if (!res.ok) continue;
+        data = await res.json();
+      }
       const results = Array.isArray(data?.results) ? data.results : [];
 
       let bestUrl: string | null = null;

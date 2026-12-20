@@ -164,7 +164,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
           setConfirmSignOut(false);
           onClose();
         }}
-        className="fixed inset-0 z-50"
+        className="fixed inset-0 z-[110]"
       >
         <div
           onClick={(e) => e.stopPropagation()}
@@ -385,7 +385,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+      className="fixed inset-0 z-[110] bg-black/75 flex items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
