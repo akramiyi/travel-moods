@@ -37,6 +37,7 @@ import { buildSongShareUrl, openWhatsAppShare, copyShareLink, nativeShare } from
 import { fetchLyricsCached } from '../utils/lyricsCache';
 import { CanvasVideoArt } from './CanvasVideoArt';
 import { romanizeLyricsText } from '../utils/romanizeLyrics';
+import { ScrubSeekSlider } from './ScrubSeekSlider';
 
 interface SyncedLine {
   time: number;
@@ -143,6 +144,8 @@ interface NowPlayingModalProps {
   onNext: () => void;
   onPrev: () => void;
   onSeekPct: (pct: number) => void;
+  onScrubStart?: () => void;
+  onScrubEnd?: () => void;
   onSeekSeconds: (sec: number) => void;
   onToggleShuffle: () => void;
   onCycleRepeat: () => void;
@@ -175,6 +178,8 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   onNext,
   onPrev,
   onSeekPct,
+  onScrubStart,
+  onScrubEnd,
   onSeekSeconds,
   onToggleShuffle,
   onCycleRepeat,
@@ -206,9 +211,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   );
   const [shareToast, setShareToast] = useState<string | null>(null);
   const [showShareOptions, setShowShareOptions] = useState(false);
-  const [isScrubbing, setIsScrubbing] = useState(false);
-  const [scrubPct, setScrubPct] = useState<number | null>(null);
-  const scrubbingPointerRef = useRef(false);
+  const [scrubPreviewPct, setScrubPreviewPct] = useState<number | null>(null);
   const lyricsContainerRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
   const touchStartXRef = useRef<number | null>(null);
@@ -516,48 +519,21 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           </button>
         </div>
 
-        {/* Seekable Progress Bar (Scrub-Preview while dragging, Commit on release to prevent ExoPlayer crash) */}
+        {/* Seekable Progress Bar (Scrub-Preview while dragging, Commit on release to prevent ExoPlayer bounce) */}
         <div className="space-y-1.5">
           {(() => {
-            const displayPct = isScrubbing && scrubPct !== null ? scrubPct : Number.isFinite(progress) ? progress : 0;
             const displayCurrent =
-              isScrubbing && scrubPct !== null && duration > 0 ? (scrubPct / 100) * duration : currentTime;
-            const commitScrub = () => {
-              if (!scrubbingPointerRef.current) return;
-              scrubbingPointerRef.current = false;
-              setIsScrubbing(false);
-              if (scrubPct !== null) {
-                onSeekPct(scrubPct);
-                setScrubPct(null);
-              }
-            };
+              scrubPreviewPct !== null && duration > 0
+                ? (scrubPreviewPct / 100) * duration
+                : currentTime;
             return (
               <>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={0.1}
-                  value={displayPct}
-                  onPointerDown={() => {
-                    scrubbingPointerRef.current = true;
-                    setIsScrubbing(true);
-                  }}
-                  onTouchStart={() => {
-                    scrubbingPointerRef.current = true;
-                    setIsScrubbing(true);
-                  }}
-                  onChange={(e) => {
-                    const val = parseFloat(e.target.value);
-                    if (scrubbingPointerRef.current) {
-                      setScrubPct(val);
-                    } else {
-                      onSeekPct(val);
-                    }
-                  }}
-                  onPointerUp={commitScrub}
-                  onTouchEnd={commitScrub}
-                  onBlur={commitScrub}
+                <ScrubSeekSlider
+                  progress={progress}
+                  onScrubStart={onScrubStart}
+                  onScrubPreviewPct={setScrubPreviewPct}
+                  onSeekCommitPct={onSeekPct}
+                  onScrubEnd={onScrubEnd}
                   className="w-full accent-white cursor-pointer h-1.5 touch-none"
                 />
                 <div className="flex justify-between text-[11px] font-mono text-white/70">

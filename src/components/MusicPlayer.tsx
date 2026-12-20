@@ -101,6 +101,7 @@ import { LyricsModal } from './LyricsModal';
 import { ExploreSection } from './ExploreSection';
 import { NowPlayingModal } from './NowPlayingModal';
 import { SaveToPlaylistModal } from './SaveToPlaylistModal';
+import { ScrubSeekSlider } from './ScrubSeekSlider';
 import { Track } from '../types';
 import {
   User,
@@ -551,10 +552,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const lastSeekAtRef = useRef<number>(0);
   const nativeSeekTimerRef = useRef<number | null>(null);
   const isSeekingRef = useRef<boolean>(false);
+  const isScrubbingRef = useRef<boolean>(false);
+  const pendingSeekTargetRef = useRef<{ sec: number; setAt: number } | null>(null);
   const seekingTimeoutRef = useRef<number | null>(null);
   const audioFocusLossReasonRef = useRef<'none' | 'transient' | 'duck' | 'permanent'>('none');
   const lastDirectAudioUrlRef = useRef<string>('');
   const directProxyFallbackTriedRef = useRef<boolean>(false);
+  const [miniScrubPreviewPct, setMiniScrubPreviewPct] = useState<number | null>(null);
 
   const markSeekingActive = useCallback(() => {
     lastSeekAtRef.current = Date.now();
@@ -563,6 +567,30 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     seekingTimeoutRef.current = window.setTimeout(() => {
       isSeekingRef.current = false;
     }, 2500);
+  }, []);
+
+  const shouldDeferProgressSync = useCallback((reportedSec: number): boolean => {
+    if (isScrubbingRef.current) return true;
+    const pending = pendingSeekTargetRef.current;
+    if (!pending) return false;
+    const elapsed = Date.now() - pending.setAt;
+    if (elapsed > 1800 || Math.abs(reportedSec - pending.sec) <= 2.5) {
+      pendingSeekTargetRef.current = null;
+      return false;
+    }
+    return true;
+  }, []);
+
+  const handleScrubStart = useCallback(() => {
+    isScrubbingRef.current = true;
+    markSeekingActive();
+    if (nativeQueueActiveRef.current) {
+      void nativeQueueSetScrubbing(true);
+    }
+  }, [markSeekingActive]);
+
+  const handleScrubEnd = useCallback(() => {
+    isScrubbingRef.current = false;
   }, []);
   const resolvedUrlCacheRef = useRef<Map<string, { audioUrl: string; rawAudioUrl?: string; coverUrl?: string; fetchedAt: number }>>(new Map());
   const nextTrackPreResolvedRef = useRef<{ trackId: string; audioUrl: string; rawAudioUrl?: string; coverUrl?: string; resolvedAt: number } | null>(null);
@@ -1547,13 +1575,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           startHtml5Audio(false);
         },
         onTimeUpdate: (cur, dur) => {
-          currentTimeRef.current = cur;
           if (dur > 0) durationRef.current = dur;
-          if (document.visibilityState === 'visible') {
-            setCurrentTime(cur);
-            if (dur > 0) {
-              setDuration(dur);
-              setProgress((cur / dur) * 100);
+          if (!shouldDeferProgressSync(cur)) {
+            currentTimeRef.current = cur;
+            if (document.visibilityState === 'visible') {
+              setCurrentTime(cur);
+              if (dur > 0) {
+                setDuration(dur);
+                setProgress((cur / dur) * 100);
+              }
             }
           }
           if (Date.now() - lastSavedPosAtRef.current >= 2500) {
@@ -2114,11 +2144,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               }
             }
             currentTimeRef.current = st.currentTime;
-            setCurrentTime(st.currentTime);
             if (st.duration > 0) {
               durationRef.current = st.duration;
-              setDuration(st.duration);
-              setProgress((st.currentTime / st.duration) * 100);
+            }
+            if (!shouldDeferProgressSync(st.currentTime)) {
+              setCurrentTime(st.currentTime);
+              if (st.duration > 0) {
+                setDuration(st.duration);
+                setProgress((st.currentTime / st.duration) * 100);
+              }
             }
             isPlayingRef.current = st.isPlaying;
             setIsPlaying(st.isPlaying);
@@ -2166,7 +2200,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             getNativeQueueState().then((st) => {
               if (!st || !nativeQueueActiveRef.current) return;
               const nowTs = Date.now();
-              currentTimeRef.current = st.currentTime;
               if (st.duration > 0) {
                 durationRef.current = st.duration;
               }
@@ -2183,6 +2216,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   }
                 }
               }
+              if (shouldDeferProgressSync(st.currentTime)) {
+                return;
+              }
+              currentTimeRef.current = st.currentTime;
               if (nowTs - lastSavedPosAtRef.current >= 2500) {
                 lastSavedPosAtRef.current = nowTs;
                 savePlaybackPosition(st.currentTime, st.duration);
@@ -2202,7 +2239,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             getNativeCapPosition().then((pos) => {
               if (!pos) return;
               const nowTs = Date.now();
-              currentTimeRef.current = pos.currentTime;
               if (pos.duration > 0) {
                 durationRef.current = pos.duration;
                 updateMediaSessionPosition(pos.duration, pos.currentTime);
@@ -2216,6 +2252,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   preResolveUpcomingTrack();
                 }
               }
+              if (shouldDeferProgressSync(pos.currentTime)) {
+                return;
+              }
+              currentTimeRef.current = pos.currentTime;
               if (nowTs - lastSavedPosAtRef.current >= 2500) {
                 lastSavedPosAtRef.current = nowTs;
                 savePlaybackPosition(pos.currentTime, pos.duration);
@@ -2294,8 +2334,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 na.volume = volumeRef.current;
               }
             }
-            // Skip React UI state re-renders while screen is locked / tab is hidden
-            if (document.visibilityState === 'visible') {
+            // Skip React UI state re-renders while screen is locked / tab is hidden or during scrub
+            if (document.visibilityState === 'visible' && !shouldDeferProgressSync(current)) {
               setCurrentTime(current);
               window.dispatchEvent(new CustomEvent('travel-moods-playback-time', { detail: current }));
               if (Number.isFinite(total) && total > 0) {
@@ -2646,17 +2686,23 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           return;
         }
         const clamped = Math.max(0, Math.min(seconds, Math.max(0, total - 0.5)));
+        pendingSeekTargetRef.current = { sec: clamped, setAt: Date.now() };
         currentTimeRef.current = clamped;
         setCurrentTime(clamped);
         setProgress((clamped / total) * 100);
         savePlaybackPosition(clamped, total);
-        nativeQueueSetScrubbing(true);
         if (nativeSeekTimerRef.current) window.clearTimeout(nativeSeekTimerRef.current);
         nativeSeekTimerRef.current = window.setTimeout(async () => {
           markSeekingActive();
-          const ok = await nativeQueueSeek(clamped);
-          await nativeQueueSetScrubbing(false);
+          await nativeQueueSetScrubbing(true);
+          let ok = false;
+          try {
+            ok = await nativeQueueSeek(clamped);
+          } finally {
+            await nativeQueueSetScrubbing(false);
+          }
           if (!ok) {
+            pendingSeekTargetRef.current = null;
             const active = activeAudioOverride || currentPlaylistRef.current[currentTrackIndexRef.current];
             if (active) {
               pendingResumeRef.current = { trackId: active.id, time: 0 };
@@ -2670,7 +2716,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             nativeQueuePlay();
             setIsPlaying(true);
           }
-        }, 120);
+        }, 40);
         return;
       }
       if (nativeCapActiveRef.current) {
@@ -2751,6 +2797,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           return;
         }
         const clamped = Math.max(0, Math.min(seconds, Math.max(0, total - 0.5)));
+        pendingSeekTargetRef.current = { sec: clamped, setAt: Date.now() };
         na.currentTime = clamped;
         currentTimeRef.current = clamped;
         setCurrentTime(clamped);
@@ -3649,30 +3696,33 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 {/* Desktop / Landscape inline seekbar */}
                 <div className="hidden sm:flex [@media(max-height:500px)]:flex flex-col gap-0.5 mt-1">
                   <div className="relative w-full flex items-center h-3.5 cursor-pointer group">
-                    <input
-                      type="range"
-                      aria-label="Seek track progress"
-                      min={0}
-                      max={100}
-                      step={0.1}
-                      value={progress}
-                      onChange={(e) => handleSeek(parseFloat(e.target.value))}
+                    <ScrubSeekSlider
+                      progress={progress}
+                      onScrubStart={handleScrubStart}
+                      onScrubPreviewPct={setMiniScrubPreviewPct}
+                      onSeekCommitPct={handleSeek}
+                      onScrubEnd={handleScrubEnd}
                       className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10 touch-manipulation"
                     />
                     <div className="w-full bg-black/25 h-1.5 rounded-full overflow-hidden relative pointer-events-none">
                       <div
                         className="bg-white/90 h-full rounded-full transition-all duration-150"
-                        style={{ width: `${progress}%` }}
+                        style={{ width: `${miniScrubPreviewPct ?? progress}%` }}
                       />
                     </div>
                     <div
                       className="absolute w-3 h-3 bg-white rounded-full shadow-md pointer-events-none transition-transform group-hover:scale-125"
-                      style={{ left: `calc(${progress}% - 6px)` }}
+                      style={{ left: `calc(${miniScrubPreviewPct ?? progress}% - 6px)` }}
                     />
                   </div>
                   <div className="flex items-center justify-between text-[10px] font-mono text-white/70 select-none">
                     <span>
-                      {formatTime(currentTime)} / {displayedDuration}
+                      {formatTime(
+                        miniScrubPreviewPct !== null && duration > 0
+                          ? (miniScrubPreviewPct / 100) * duration
+                          : currentTime
+                      )}{' '}
+                      / {displayedDuration}
                     </span>
                     {sleepTimerDisplay && (
                       <span className="text-amber-300">Sleep {sleepTimerDisplay}</span>
@@ -3724,28 +3774,30 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             {/* Mobile Portrait Seekbar Row */}
             <div className="sm:hidden [@media(max-height:500px)]:hidden flex items-center gap-2.5 px-1">
               <span className="text-[10px] font-mono text-white/75 tabular-nums shrink-0">
-                {formatTime(currentTime)}
+                {formatTime(
+                  miniScrubPreviewPct !== null && duration > 0
+                    ? (miniScrubPreviewPct / 100) * duration
+                    : currentTime
+                )}
               </span>
               <div className="relative flex-1 flex items-center h-5 cursor-pointer group">
-                <input
-                  type="range"
-                  aria-label="Seek track progress"
-                  min={0}
-                  max={100}
-                  step={0.1}
-                  value={progress}
-                  onChange={(e) => handleSeek(parseFloat(e.target.value))}
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10 touch-manipulation"
+                <ScrubSeekSlider
+                  progress={progress}
+                  onScrubStart={handleScrubStart}
+                  onScrubPreviewPct={setMiniScrubPreviewPct}
+                  onSeekCommitPct={handleSeek}
+                  onScrubEnd={handleScrubEnd}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10 touch-none"
                 />
                 <div className="w-full bg-black/30 h-1.5 rounded-full overflow-hidden relative pointer-events-none">
                   <div
                     className="bg-white/95 h-full rounded-full transition-all duration-150"
-                    style={{ width: `${progress}%` }}
+                    style={{ width: `${miniScrubPreviewPct ?? progress}%` }}
                   />
                 </div>
                 <div
                   className="absolute w-3.5 h-3.5 bg-white rounded-full shadow-md pointer-events-none"
-                  style={{ left: `calc(${progress}% - 7px)` }}
+                  style={{ left: `calc(${miniScrubPreviewPct ?? progress}% - 7px)` }}
                 />
               </div>
               <span className="text-[10px] font-mono text-white/75 tabular-nums shrink-0">
@@ -3967,23 +4019,25 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             </div>
             <div className="w-full flex items-center gap-2">
               <span className="text-[11px] font-mono text-[#b3b3b3] tabular-nums w-9 text-right">
-                {formatTime(currentTime)}
+                {formatTime(
+                  miniScrubPreviewPct !== null && duration > 0
+                    ? (miniScrubPreviewPct / 100) * duration
+                    : currentTime
+                )}
               </span>
               <div className="relative flex-1 flex items-center h-3 group cursor-pointer">
-                <input
-                  type="range"
-                  aria-label="Seek track progress"
-                  min={0}
-                  max={100}
-                  step={0.1}
-                  value={progress}
-                  onChange={(e) => handleSeek(parseFloat(e.target.value))}
+                <ScrubSeekSlider
+                  progress={progress}
+                  onScrubStart={handleScrubStart}
+                  onScrubPreviewPct={setMiniScrubPreviewPct}
+                  onSeekCommitPct={handleSeek}
+                  onScrubEnd={handleScrubEnd}
                   className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
                 />
                 <div className="w-full h-1 bg-[#4d4d4d] rounded-full overflow-hidden">
                   <div
                     className="h-full bg-white group-hover:bg-[#1ed760] rounded-full transition-colors"
-                    style={{ width: `${progress}%` }}
+                    style={{ width: `${miniScrubPreviewPct ?? progress}%` }}
                   />
                 </div>
               </div>
@@ -4405,6 +4459,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         onNext={() => handleNext()}
         onPrev={() => handlePrev()}
         onSeekPct={handleSeek}
+        onScrubStart={handleScrubStart}
+        onScrubEnd={handleScrubEnd}
         onSeekSeconds={handleSeekSeconds}
         onToggleShuffle={() => setIsShuffle((p) => !p)}
         onCycleRepeat={() => handleCycleRepeat()}
@@ -4413,10 +4469,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           if (nativeAudioRef.current) nativeAudioRef.current.playbackRate = spd;
         }}
         onToggleCrossfade={() => setCrossfadeEnabled((p) => !p)}
-        onChangeEq={(preset) => {
-          setEqPreset(preset);
-          equalizerRef.current.setPreset(preset);
-        }}
+        onChangeEq={handleSelectEq}
         onSetSleepTimer={(mins) => startSleepTimer(mins)}
         onToggleLike={toggleLikeTrack}
         onOpenQueue={() => {

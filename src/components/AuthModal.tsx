@@ -199,6 +199,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
               <div className="flex items-center gap-1.5">
                 <input
                   type="text"
+                  autoComplete="off"
                   value={usernameDraft}
                   onChange={(e) => setUsernameDraft(e.target.value)}
                   placeholder="your_username"
@@ -457,11 +458,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
               </button>
             </div>
 
-            <form onSubmit={handleEmailSubmit} className="space-y-3">
+            <form onSubmit={handleEmailSubmit} autoComplete="on" className="space-y-3">
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
+                  id="auth-username"
+                  name="username"
                   type="email"
+                  inputMode="email"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -472,7 +479,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
+                  id="auth-password"
+                  name="password"
                   type="password"
+                  autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
                   required
                   minLength={6}
                   value={password}

@@ -33,6 +33,8 @@ import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -112,6 +114,7 @@ public class NativeQueueService extends MediaSessionService {
     private volatile String lastKnownActiveNetworkKey = "";
 
     private volatile String audioFocusLossReason = "none";
+    private volatile boolean hasAudioFocus = false;
     private volatile boolean wasPlayingBeforeTransientLoss = false;
     private volatile boolean pausedDueToNoisy = false;
     private volatile long pausedDueToNoisyAtMs = 0L;
@@ -292,7 +295,16 @@ public class NativeQueueService extends MediaSessionService {
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
                 .setBufferDurationsMs(30_000, 60_000, 2_500, 5_000)
+                .setBackBuffer(15_000, true)
+                .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
+
+        DefaultHttpDataSource.Factory httpDataSourceFactory = new DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(10_000)
+                .setReadTimeoutMs(15_000)
+                .setUserAgent("TravelMoods/1.0 Android");
+        DefaultDataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(this, httpDataSourceFactory);
 
         LoadErrorHandlingPolicy errorHandlingPolicy = new DefaultLoadErrorHandlingPolicy(5) {
             @Override
@@ -326,7 +338,7 @@ public class NativeQueueService extends MediaSessionService {
         player = new ExoPlayer.Builder(this)
                 .setLoadControl(loadControl)
                 .setMediaSourceFactory(
-                        new DefaultMediaSourceFactory(this).setLoadErrorHandlingPolicy(errorHandlingPolicy)
+                        new DefaultMediaSourceFactory(dataSourceFactory).setLoadErrorHandlingPolicy(errorHandlingPolicy)
                 )
                 // We manage all 3 Audio Focus cases (TRANSIENT, CAN_DUCK 30%, PERMANENT LOSS) explicitly
                 .setAudioAttributes(media3AudioAttrs, false)
@@ -334,6 +346,7 @@ public class NativeQueueService extends MediaSessionService {
                 .setHandleAudioBecomingNoisy(true)
                 .build();
         player.setPauseAtEndOfMediaItems(false);
+        player.setScrubbingModeEnabled(false);
 
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null) {
@@ -426,6 +439,7 @@ public class NativeQueueService extends MediaSessionService {
             if (player == null) return;
             switch (focusChange) {
                 case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+                    hasAudioFocus = false;
                     wasPlayingBeforeTransientLoss = player.getPlayWhenReady();
                     audioFocusLossReason = "transient";
                     if (player.getPlayWhenReady()) {
@@ -441,6 +455,7 @@ public class NativeQueueService extends MediaSessionService {
                     break;
 
                 case AudioManager.AUDIOFOCUS_LOSS:
+                    hasAudioFocus = false;
                     wasPlayingBeforeTransientLoss = false;
                     userExplicitPause = true;
                     audioFocusLossReason = "permanent";
@@ -450,6 +465,7 @@ public class NativeQueueService extends MediaSessionService {
                     break;
 
                 case AudioManager.AUDIOFOCUS_GAIN:
+                    hasAudioFocus = true;
                     String prevReason = audioFocusLossReason;
                     audioFocusLossReason = "none";
                     applyEffectiveVolume();
@@ -509,16 +525,20 @@ public class NativeQueueService extends MediaSessionService {
     }
 
     private void requestAudioFocus() {
-        if (audioManager == null) return;
+        if (audioManager == null || hasAudioFocus) return;
         try {
             if (audioFocusRequest != null) {
-                audioManager.requestAudioFocus(audioFocusRequest);
+                int res = audioManager.requestAudioFocus(audioFocusRequest);
+                if (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                    hasAudioFocus = true;
+                }
             }
         } catch (Throwable ignored) {
         }
     }
 
     private void abandonAudioFocus() {
+        hasAudioFocus = false;
         if (audioManager == null) return;
         try {
             if (audioFocusRequest != null) {
@@ -693,6 +713,15 @@ public class NativeQueueService extends MediaSessionService {
                 final MediaItem curItem = player.getCurrentMediaItem();
                 final String failedId = curItem != null ? curItem.mediaId : "";
                 final String msg = error.getMessage() != null ? error.getMessage() : error.getErrorCodeName();
+
+                // Recover from seek out-of-range locally instead of skipping to next song
+                if (error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
+                        && curIdx >= 0 && curIdx < count && !userExplicitPause) {
+                    player.seekToDefaultPosition(curIdx);
+                    player.prepare();
+                    player.play();
+                    return;
+                }
 
                 // Try native fresh resolve once (handles expired signed CDN URL without JS wake-up)
                 if (!failedId.isEmpty() && !failedResolveIds.contains(failedId)
@@ -1081,6 +1110,12 @@ public class NativeQueueService extends MediaSessionService {
     private void applyEqPresetInternal(int sessionId) {
         if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) return;
 
+        // Avoid attaching OEM AudioEffects during Flat preset so native PCM plays glitch-free
+        if ("flat".equals(currentEqPreset)) {
+            releaseAudioEffects();
+            return;
+        }
+
         if (attachedAudioSessionId != sessionId) {
             releaseAudioEffects();
             attachedAudioSessionId = sessionId;
@@ -1099,11 +1134,6 @@ public class NativeQueueService extends MediaSessionService {
             } catch (Throwable ignored) {
                 virtualizer = null;
             }
-        }
-
-        if ("flat".equals(currentEqPreset)) {
-            setAudioEffectsEnabled(false);
-            return;
         }
 
         float[] presetGains;

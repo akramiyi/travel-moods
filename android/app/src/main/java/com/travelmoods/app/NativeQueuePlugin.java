@@ -524,6 +524,9 @@ public class NativeQueuePlugin extends Plugin {
                 call.resolve(new JSObject().put("ok", false));
                 return;
             }
+            if (mc.getPlaybackState() == Player.STATE_IDLE && mc.getMediaItemCount() > 0) {
+                mc.prepare();
+            }
             long maxMs = Math.max(0L, durMs - 500L);
             long clampedMs = Math.max(0L, Math.min((long) (timeSec * 1000.0), maxMs));
             mc.seekTo(clampedMs);
@@ -535,7 +538,7 @@ public class NativeQueuePlugin extends Plugin {
     public void setScrubbing(PluginCall call) {
         boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
         NativeQueueService.setScrubbingModeEnabled(enabled);
-        call.resolve();
+        call.resolve(new JSObject().put("enabled", enabled));
     }
 
     @PluginMethod

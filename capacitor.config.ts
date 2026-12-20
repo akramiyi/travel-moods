@@ -9,6 +9,7 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   server: {
     url: appUrl,
+    hostname: appHost,
     androidScheme: 'https',
     allowNavigation: [
       appHost,
