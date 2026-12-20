@@ -71,8 +71,14 @@ function scoreItunesVideoMatch(
 
   let artistMatched = targetArtists.length === 0;
   if (targetArtists.length > 0 && candArtistNorm) {
+    const compactCandArtist = candArtistNorm.replace(/\s+/g, '');
     for (const art of targetArtists) {
-      if (art.length >= 3 && (candArtistNorm.includes(art) || art.includes(candArtistNorm))) {
+      const compactArt = art.replace(/\s+/g, '');
+      if (
+        (art.length >= 3 && (candArtistNorm.includes(art) || art.includes(candArtistNorm))) ||
+        (compactArt.length >= 4 &&
+          (compactCandArtist.includes(compactArt) || compactArt.includes(compactCandArtist)))
+      ) {
         artistMatched = true;
         titleScore += 30;
         break;
@@ -102,14 +108,26 @@ export async function lookupItunesMusicVideo(
     .filter((a) => a.length >= 3 && a !== 'unknown artist' && a !== 'various artists');
 
   const artistHint = targetArtists.slice(0, 2).join(' ').trim();
-  const query = `${cleanTitle || targetBaseTitle} ${artistHint}`.trim();
+  const hintQuery = `${cleanTitle || targetBaseTitle} ${artistHint}`.trim();
+  const titleOnlyQuery = (cleanTitle || targetBaseTitle).trim();
+  const searchTerms =
+    artistHint && titleOnlyQuery !== hintQuery
+      ? [
+          { term: hintQuery, country: 'IN' },
+          { term: titleOnlyQuery, country: 'IN' },
+          { term: hintQuery, country: 'US' },
+        ]
+      : [
+          { term: hintQuery, country: 'IN' },
+          { term: hintQuery, country: 'US' },
+        ];
 
-  for (const country of ['IN', 'US']) {
+  for (const { term, country } of searchTerms) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
       const url = `https://itunes.apple.com/search?term=${encodeURIComponent(
-        query
+        term
       )}&entity=musicVideo&country=${country}&limit=6`;
       const res = await fetch(url, {
         headers: { Accept: 'application/json' },
@@ -133,7 +151,7 @@ export async function lookupItunesMusicVideo(
       }
       if (bestUrl) return bestUrl;
     } catch {
-      // Try next region / return null cleanly
+      // Try next region/query cleanly
     } finally {
       if (timer !== null) clearTimeout(timer);
     }
