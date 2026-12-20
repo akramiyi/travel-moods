@@ -3186,6 +3186,56 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     flashBgStatusBanner,
   ]);
 
+  const renderBarDownloadButton = (variant: 'capsule' | 'desktop' | 'mini') => {
+    const isOffline = isCurrentDownloadedOffline;
+    const isBusy = isDownloadingTrack || downloadProgressPct !== null;
+    const label = variant === 'desktop' ? 'Download track' : 'Download current track';
+    const title = isOffline
+      ? 'Saved offline (tap to remove)'
+      : isNativeQueueAvailable()
+      ? 'Save for offline playback'
+      : variant === 'desktop'
+      ? 'Download'
+      : 'Download Track';
+    const className =
+      variant === 'desktop'
+        ? `p-2 rounded-full disabled:opacity-40 cursor-pointer transition-colors inline-flex items-center gap-1 ${
+            isOffline ? 'text-[#1ed760] hover:brightness-110' : 'text-[#b3b3b3] hover:text-white'
+          }`
+        : variant === 'mini'
+        ? `w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer touch-manipulation transition-colors disabled:opacity-40 ${
+            isOffline ? 'text-[#1ed760] hover:bg-white/10' : 'text-white/85 hover:text-white hover:bg-white/10'
+          }`
+        : `p-2 rounded-full transition-colors cursor-pointer touch-manipulation disabled:opacity-40 ${
+            isOffline ? 'text-[#1ed760] hover:bg-white/10' : 'text-white/80 hover:text-white hover:bg-white/10'
+          }`;
+
+    return (
+      <button
+        type="button"
+        aria-label={label}
+        disabled={barDownloadDisabled}
+        onClick={(e) => {
+          e.stopPropagation();
+          void handleBarDownload();
+        }}
+        className={className}
+        title={title}
+      >
+        {isBusy ? (
+          <Loader2 className="w-4 h-4 animate-spin" />
+        ) : isOffline ? (
+          <Check className="w-4 h-4" />
+        ) : (
+          <Download className="w-4 h-4" />
+        )}
+        {variant === 'desktop' && downloadProgressPct !== null && (
+          <span className="text-[10px] font-mono">{downloadProgressPct}%</span>
+        )}
+      </button>
+    );
+  };
+
   const displayedDuration =
     duration > 0
       ? formatTime(duration)
@@ -3892,35 +3942,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 >
                   <ListPlus className="w-4 h-4" />
                 </button>
-                <button
-                  type="button"
-                  aria-label="Download current track"
-                  disabled={barDownloadDisabled}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void handleBarDownload();
-                  }}
-                  className={`p-2 rounded-full transition-colors cursor-pointer touch-manipulation disabled:opacity-40 ${
-                    isCurrentDownloadedOffline
-                      ? 'text-[#1ed760] hover:bg-white/10'
-                      : 'text-white/80 hover:text-white hover:bg-white/10'
-                  }`}
-                  title={
-                    isCurrentDownloadedOffline
-                      ? 'Saved offline (tap to remove)'
-                      : isNativeQueueAvailable()
-                      ? 'Save for offline playback'
-                      : 'Download Track'
-                  }
-                >
-                  {isDownloadingTrack || downloadProgressPct !== null ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : isCurrentDownloadedOffline ? (
-                    <Check className="w-4 h-4" />
-                  ) : (
-                    <Download className="w-4 h-4" />
-                  )}
-                </button>
+                {renderBarDownloadButton('capsule')}
               </div>
             </div>
 
@@ -4224,35 +4246,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             >
               <Timer className="w-4 h-4" />
             </button>
-            <button
-              type="button"
-              aria-label="Download track"
-              disabled={barDownloadDisabled}
-              onClick={() => void handleBarDownload()}
-              className={`p-2 rounded-full disabled:opacity-40 cursor-pointer transition-colors inline-flex items-center gap-1 ${
-                isCurrentDownloadedOffline
-                  ? 'text-[#1ed760] hover:brightness-110'
-                  : 'text-[#b3b3b3] hover:text-white'
-              }`}
-              title={
-                isCurrentDownloadedOffline
-                  ? 'Saved offline (tap to remove)'
-                  : isNativeQueueAvailable()
-                  ? 'Save for offline playback'
-                  : 'Download'
-              }
-            >
-              {isDownloadingTrack || downloadProgressPct !== null ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : isCurrentDownloadedOffline ? (
-                <Check className="w-4 h-4" />
-              ) : (
-                <Download className="w-4 h-4" />
-              )}
-              {downloadProgressPct !== null && (
-                <span className="text-[10px] font-mono">{downloadProgressPct}%</span>
-              )}
-            </button>
+            {renderBarDownloadButton('desktop')}
 
             {/* Spotify-Style Mute + Volume Slider */}
             <div className="flex items-center gap-1.5 group">
@@ -4388,6 +4382,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               </div>
             </div>
           </button>
+
+          {renderBarDownloadButton('mini')}
 
           <button
             type="button"
