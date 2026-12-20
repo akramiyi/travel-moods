@@ -890,8 +890,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   }, [isPlaying, currentTrack]);
 
-  // Sync MediaSession playback state & cloud user activity for Admin live status
-  const lastActivitySyncRef = useRef<number>(0);
+  // Sync MediaSession playback state cleanly (unaffected by activity debounce)
   useEffect(() => {
     // Never emit 'paused' during track transitions/ended/buffering unless user explicitly paused (or placeholder idle)
     const effectivePlaybackState =
@@ -904,24 +903,76 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     syncCapMediaPlaybackState(effectivePlaybackState);
     // Only keep silent audio active for YouTube iframe tracks; when native <audio> owns playback, keep silentAudioRef paused so OS audio focus never conflicts
     syncSilentKeepAlive(isPlaying && !isNativeAudioTrack);
+  }, [isPlaying, isBuffering, isNativeAudioTrack, syncSilentKeepAlive, currentTrack?.id]);
 
-    if (user && currentTrack && currentTrack.id !== 'placeholder') {
-      let recentList: Track[] = [];
-      try {
-        const raw = localStorage.getItem('travel_moods_recent_played');
-        if (raw) recentList = JSON.parse(raw);
-      } catch {
-        // Ignore
+  // Debounced & throttled cloud user activity sync for Admin & Friends feed
+  const lastActivitySyncRef = useRef<number>(0);
+  const activitySyncTimerRef = useRef<number | null>(null);
+  const lastSyncedSignatureRef = useRef<string>('');
+  const lastSyncedTrackIdRef = useRef<string>('');
+  const activityTrackRef = useRef(currentTrack);
+  activityTrackRef.current = currentTrack;
+  const activityUserRef = useRef(user);
+  activityUserRef.current = user;
+
+  useEffect(() => {
+    const activeUser = activityUserRef.current;
+    const trackSnapshot = activityTrackRef.current;
+    if (!activeUser || !trackSnapshot || trackSnapshot.id === 'placeholder') {
+      if (activitySyncTimerRef.current) {
+        window.clearTimeout(activitySyncTimerRef.current);
+        activitySyncTimerRef.current = null;
       }
+      return;
+    }
+
+    const syncSignature = `${activeUser.id}:${trackSnapshot.id}:${isPlaying ? 1 : 0}`;
+    if (syncSignature === lastSyncedSignatureRef.current) return;
+
+    if (activitySyncTimerRef.current) {
+      window.clearTimeout(activitySyncTimerRef.current);
+      activitySyncTimerRef.current = null;
+    }
+
+    const trackChanged = lastSyncedTrackIdRef.current !== trackSnapshot.id;
+    const elapsedSinceLast = Date.now() - lastActivitySyncRef.current;
+    // Debounce rapid skips / pause-resume bursts; enforce >=4s spacing on same-track toggles
+    const delayMs = trackChanged ? 1500 : Math.max(1500, 4000 - elapsedSinceLast);
+
+    activitySyncTimerRef.current = window.setTimeout(() => {
+      activitySyncTimerRef.current = null;
+      const latestUser = activityUserRef.current;
+      const latestTrack = activityTrackRef.current;
+      if (!latestUser || !latestTrack || latestTrack.id === 'placeholder') return;
+
+      lastSyncedSignatureRef.current = `${latestUser.id}:${latestTrack.id}:${isPlaying ? 1 : 0}`;
       lastActivitySyncRef.current = Date.now();
-      syncUserActivityInDb(user, {
-        currentTrack,
+
+      let recentList: Track[] | undefined;
+      if (lastSyncedTrackIdRef.current !== latestTrack.id) {
+        try {
+          const raw = localStorage.getItem('travel_moods_recent_played');
+          if (raw) recentList = JSON.parse(raw);
+        } catch {
+          // Ignore
+        }
+      }
+      lastSyncedTrackIdRef.current = latestTrack.id;
+      void syncUserActivityInDb(latestUser, {
+        currentTrack: latestTrack,
         isPlaying,
         positionSec: currentTimeRef.current || 0,
-        recentTracks: recentList,
+        ...(recentList ? { recentTracks: recentList } : {}),
       });
-    }
-  }, [isPlaying, isNativeAudioTrack, syncSilentKeepAlive, user, currentTrack?.id]);
+    }, delayMs);
+
+    return () => {
+      if (activitySyncTimerRef.current) {
+        window.clearTimeout(activitySyncTimerRef.current);
+        activitySyncTimerRef.current = null;
+      }
+    };
+  }, [user?.id, currentTrack?.id, isPlaying]);
 
   const savePlaybackPosition = useCallback((time: number, total: number) => {
     currentTimeRef.current = time;

@@ -181,6 +181,7 @@ export async function fetchLikedSongsFromDb(userId: string): Promise<Track[]> {
 }
 
 export async function upsertLikedSongInDb(userId: string, track: Track) {
+  likedCache.delete(userId);
   if (!supabase) return;
   await supabase.from('liked_songs').upsert(
     {
@@ -193,6 +194,7 @@ export async function upsertLikedSongInDb(userId: string, track: Track) {
 }
 
 export async function removeLikedSongFromDb(userId: string, trackId: string) {
+  likedCache.delete(userId);
   if (!supabase) return;
   await supabase.from('liked_songs').delete().eq('user_id', userId).eq('track_id', trackId);
 }
@@ -245,71 +247,95 @@ export async function uploadPlaylistCoverToSupabase(
   return dataUrl;
 }
 
+const playlistsInFlight = new Map<string, Promise<CustomPlaylist[]>>();
+const playlistsCache = new Map<string, { ts: number; data: CustomPlaylist[] }>();
+
 export async function fetchUserPlaylistsFromDb(userId: string): Promise<CustomPlaylist[]> {
   if (!supabase) return [];
-  let pls: any[] | null = null;
-  const fullRes = await supabase
-    .from('playlists')
-    .select('id, name, description, cover_url, is_private, created_at')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false });
+  const cached = playlistsCache.get(userId);
+  if (cached && Date.now() - cached.ts < 5000) return cached.data;
+  const pending = playlistsInFlight.get(userId);
+  if (pending) return pending;
 
-  if (!fullRes.error && fullRes.data) {
-    pls = fullRes.data;
-  } else {
-    const basicRes = await supabase
+  const promise = (async (): Promise<CustomPlaylist[]> => {
+    if (!supabase) return [];
+    let pls: any[] | null = null;
+    const fullRes = await supabase
       .from('playlists')
-      .select('id, name, created_at')
+      .select('id, name, description, cover_url, is_private, created_at')
       .eq('user_id', userId)
       .order('created_at', { ascending: false });
-    if (basicRes.error || !basicRes.data) return [];
-    pls = basicRes.data;
-  }
 
-  const { data: items } = await supabase
-    .from('playlist_tracks')
-    .select('playlist_id, track_data, created_at')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: true });
-
-  const tracksByPlaylist = new Map<string, Track[]>();
-  for (const row of items || []) {
-    const list = tracksByPlaylist.get(row.playlist_id) || [];
-    if (row.track_data) {
-      const tr = { ...(row.track_data as Track) } as Track & { addedAt?: string };
-      if (row.created_at && !tr.addedAt) tr.addedAt = row.created_at;
-      list.push(tr);
+    if (!fullRes.error && fullRes.data) {
+      pls = fullRes.data;
+    } else {
+      const basicRes = await supabase
+        .from('playlists')
+        .select('id, name, created_at')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false });
+      if (basicRes.error || !basicRes.data) return [];
+      pls = basicRes.data;
     }
-    tracksByPlaylist.set(row.playlist_id, list);
-  }
 
-  const localMeta = getLocalPlaylistMetaMap();
-  let authMeta: Record<string, LocalPlaylistMeta> = {};
-  try {
-    const { data: authData } = await supabase.auth.getUser();
-    const rawMeta = authData?.user?.user_metadata?.playlist_meta;
-    if (rawMeta && typeof rawMeta === 'object') {
-      authMeta = rawMeta as Record<string, LocalPlaylistMeta>;
+    const { data: items } = await supabase
+      .from('playlist_tracks')
+      .select('playlist_id, track_data, created_at')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: true });
+
+    const tracksByPlaylist = new Map<string, Track[]>();
+    for (const row of items || []) {
+      const list = tracksByPlaylist.get(row.playlist_id) || [];
+      if (row.track_data) {
+        const tr = { ...(row.track_data as Track) } as Track & { addedAt?: string };
+        if (row.created_at && !tr.addedAt) tr.addedAt = row.created_at;
+        list.push(tr);
+      }
+      tracksByPlaylist.set(row.playlist_id, list);
     }
-  } catch {
-    // Ignore
-  }
 
-  return pls.map((p: any) => {
-    const id = String(p.id);
-    const meta = { ...(authMeta[id] || {}), ...(localMeta[id] || {}) };
-    return {
-      id,
-      name: String(p.name),
-      tracks: tracksByPlaylist.get(p.id) || [],
-      description: typeof p.description === 'string' ? p.description : meta.description,
-      coverUrl: typeof p.cover_url === 'string' && p.cover_url ? p.cover_url : meta.coverUrl,
-      isPrivate: typeof p.is_private === 'boolean' ? p.is_private : meta.isPrivate,
-    };
+    const localMeta = getLocalPlaylistMetaMap();
+    let authMeta: Record<string, LocalPlaylistMeta> = {};
+    const needsFallbackMeta = pls.some(
+      (p: any) => typeof p.description !== 'string' && !p.cover_url
+    );
+    if (needsFallbackMeta) {
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const rawMeta = sessionData?.session?.user?.user_metadata?.playlist_meta;
+        if (rawMeta && typeof rawMeta === 'object') {
+          authMeta = rawMeta as Record<string, LocalPlaylistMeta>;
+        }
+      } catch {
+        // Ignore
+      }
+    }
+
+    const result = pls.map((p: any) => {
+      const id = String(p.id);
+      const meta = { ...(authMeta[id] || {}), ...(localMeta[id] || {}) };
+      return {
+        id,
+        name: String(p.name),
+        tracks: tracksByPlaylist.get(p.id) || [],
+        description: typeof p.description === 'string' ? p.description : meta.description,
+        coverUrl: typeof p.cover_url === 'string' && p.cover_url ? p.cover_url : meta.coverUrl,
+        isPrivate: typeof p.is_private === 'boolean' ? p.is_private : meta.isPrivate,
+      };
+    });
+    playlistsCache.set(userId, { ts: Date.now(), data: result });
+    return result;
+  })().finally(() => {
+    playlistsInFlight.delete(userId);
   });
+
+  playlistsInFlight.set(userId, promise);
+  return promise;
 }
 
 export async function createPlaylistInDb(userId: string, name: string): Promise<CustomPlaylist | null> {
+  playlistsCache.delete(userId);
   if (!supabase) return null;
   const { data, error } = await supabase
     .from('playlists')
@@ -321,6 +347,7 @@ export async function createPlaylistInDb(userId: string, name: string): Promise<
 }
 
 export async function deletePlaylistInDb(userId: string, playlistId: string) {
+  playlistsCache.delete(userId);
   if (!supabase) return;
   await supabase.from('playlists').delete().eq('user_id', userId).eq('id', playlistId);
 }
@@ -330,6 +357,7 @@ export async function updatePlaylistDetailsInDb(
   playlistId: string,
   details: { name: string; description?: string; coverUrl?: string; isPrivate?: boolean }
 ): Promise<string | undefined> {
+  playlistsCache.delete(userId);
   let finalCover = details.coverUrl;
   if (finalCover && finalCover.startsWith('data:')) {
     finalCover = await uploadPlaylistCoverToSupabase(userId, playlistId, finalCover);
@@ -360,29 +388,30 @@ export async function updatePlaylistDetailsInDb(
       .update({ name: details.name })
       .eq('user_id', userId)
       .eq('id', playlistId);
-  }
 
-  // Also persist metadata inside Supabase Auth user_metadata as a reliable cross-refresh fallback
-  try {
-    const { data: authData } = await supabase.auth.getUser();
-    const existingMeta = (authData?.user?.user_metadata?.playlist_meta || {}) as Record<string, LocalPlaylistMeta>;
-    const updatedMeta = {
-      ...existingMeta,
-      [playlistId]: {
-        description: details.description,
-        coverUrl: finalCover,
-        isPrivate: details.isPrivate,
-      },
-    };
-    await supabase.auth.updateUser({ data: { playlist_meta: updatedMeta } });
-  } catch {
-    // Ignore
+    // Fallback to user_metadata only if playlists table lacks extra metadata columns
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const existingMeta = (sessionData?.session?.user?.user_metadata?.playlist_meta || {}) as Record<string, LocalPlaylistMeta>;
+      const updatedMeta = {
+        ...existingMeta,
+        [playlistId]: {
+          description: details.description,
+          coverUrl: finalCover,
+          isPrivate: details.isPrivate,
+        },
+      };
+      await supabase.auth.updateUser({ data: { playlist_meta: updatedMeta } });
+    } catch {
+      // Ignore
+    }
   }
 
   return finalCover;
 }
 
 export async function removeTrackFromPlaylistInDb(userId: string, playlistId: string, trackId: string) {
+  playlistsCache.delete(userId);
   if (!supabase) return;
   await supabase
     .from('playlist_tracks')
@@ -393,6 +422,7 @@ export async function removeTrackFromPlaylistInDb(userId: string, playlistId: st
 }
 
 export async function addTrackToPlaylistInDb(userId: string, playlistId: string, track: Track) {
+  playlistsCache.delete(userId);
   if (!supabase) return;
   await supabase.from('playlist_tracks').upsert(
     {
@@ -476,7 +506,7 @@ export async function checkUsernameAvailable(
       const { data, error } = await supabase
         .from('usernames')
         .select('user_id')
-        .ilike('username', normalized)
+        .eq('username', normalized)
         .limit(5);
       if (error) {
         return {
@@ -497,9 +527,16 @@ export async function checkUsernameAvailable(
 }
 
 export async function getOrCreateUsername(user: User): Promise<string> {
-  const existing = getDisplayUsername(user);
-  if (existing) {
+  const existing = sanitizeUsername(getDisplayUsername(user));
+  if (existing && existing.length >= 3) {
     registerLocalUsername(user.id, existing);
+    try {
+      if (localStorage.getItem(`travel_moods_username_synced_${user.id}`) === existing) {
+        return existing;
+      }
+    } catch {
+      // Ignore storage errors
+    }
     if (supabase) {
       try {
         const check = await checkUsernameAvailable(existing, user.id);
@@ -507,6 +544,11 @@ export async function getOrCreateUsername(user: User): Promise<string> {
           await supabase
             .from('usernames')
             .upsert({ user_id: user.id, username: existing }, { onConflict: 'user_id' });
+          try {
+            localStorage.setItem(`travel_moods_username_synced_${user.id}`, existing);
+          } catch {
+            // Ignore
+          }
           return existing;
         }
         // Existing handle was already claimed in DB by another account -> generate a unique one
@@ -538,6 +580,11 @@ export async function getOrCreateUsername(user: User): Promise<string> {
         .from('usernames')
         .upsert({ user_id: user.id, username: generated }, { onConflict: 'user_id' });
       await supabase.auth.updateUser({ data: { username: generated } });
+      try {
+        localStorage.setItem(`travel_moods_username_synced_${user.id}`, generated);
+      } catch {
+        // Ignore
+      }
     } catch {
       // Non-fatal if metadata/table update fails
     }
@@ -569,6 +616,7 @@ export async function updateUsername(user: User, rawUsername: string): Promise<s
   registerLocalUsername(user.id, finalName);
   try {
     localStorage.setItem(`travel_moods_username_${user.id}`, finalName);
+    localStorage.setItem(`travel_moods_username_synced_${user.id}`, finalName);
   } catch {
     // Ignore
   }
@@ -611,6 +659,11 @@ create table if not exists public.user_activity (
   updated_at timestamptz default now()
 );
 
+create index if not exists idx_user_activity_updated_at on public.user_activity (updated_at desc);
+create index if not exists idx_playlists_user_created on public.playlists (user_id, created_at desc);
+create index if not exists idx_playlist_tracks_user_created on public.playlist_tracks (user_id, created_at);
+create index if not exists idx_usernames_lower_username on public.usernames (lower(username));
+
 alter table public.user_activity enable row level security;
 
 grant usage on schema public to anon, authenticated;
@@ -620,25 +673,38 @@ grant select on public.liked_songs to authenticated;
 grant select on public.playlists to authenticated;
 
 drop policy if exists "Users can upsert own activity" on public.user_activity;
-create policy "Users can upsert own activity"
-  on public.user_activity for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
-
 drop policy if exists "Admin can read all activity" on public.user_activity;
-create policy "Admin can read all activity"
-  on public.user_activity for select
-  using (lower(auth.jwt() ->> 'email') = 'meakramiyi@gmail.com');
+drop policy if exists "Public read user_activity" on public.user_activity;
+drop policy if exists "Public can view user_activity" on public.user_activity;
+create policy "Public can view user_activity"
+  on public.user_activity for select to anon, authenticated using (true);
+drop policy if exists "Users can insert own activity" on public.user_activity;
+create policy "Users can insert own activity"
+  on public.user_activity for insert to authenticated
+  with check ((select auth.uid()) = user_id);
+drop policy if exists "Users can update own activity" on public.user_activity;
+create policy "Users can update own activity"
+  on public.user_activity for update to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+drop policy if exists "Users can delete own activity" on public.user_activity;
+create policy "Users can delete own activity"
+  on public.user_activity for delete to authenticated
+  using ((select auth.uid()) = user_id);
 
 drop policy if exists "Admin can read all liked_songs" on public.liked_songs;
-create policy "Admin can read all liked_songs"
-  on public.liked_songs for select
-  using (lower(auth.jwt() ->> 'email') = 'meakramiyi@gmail.com');
+drop policy if exists "Users manage own liked_songs" on public.liked_songs;
+drop policy if exists "Users and admin can view liked_songs" on public.liked_songs;
+create policy "Users and admin can view liked_songs"
+  on public.liked_songs for select to authenticated
+  using ((select auth.uid()) = user_id or lower((select auth.jwt()) ->> 'email') = 'meakramiyi@gmail.com');
 
 drop policy if exists "Admin can read all playlists" on public.playlists;
-create policy "Admin can read all playlists"
-  on public.playlists for select
-  using (lower(auth.jwt() ->> 'email') = 'meakramiyi@gmail.com');`;
+drop policy if exists "Public read non-private playlists" on public.playlists;
+drop policy if exists "Anyone can view public own or admin playlists" on public.playlists;
+create policy "Anyone can view public own or admin playlists"
+  on public.playlists for select to anon, authenticated
+  using (coalesce(is_private, false) = false or (select auth.uid()) = user_id or lower((select auth.jwt()) ->> 'email') = 'meakramiyi@gmail.com');`;
 
 export async function syncUserActivityInDb(
   user: User,
@@ -652,21 +718,21 @@ export async function syncUserActivityInDb(
   if (!supabase || !user?.id) return;
   try {
     const username = getDisplayUsername(user) || user.email?.split('@')[0] || 'user';
-    await supabase.from('user_activity').upsert(
-      {
-        user_id: user.id,
-        username,
-        email: user.email || null,
-        full_name: user.user_metadata?.full_name || null,
-        avatar_url: user.user_metadata?.avatar_url || null,
-        current_track: payload.currentTrack,
-        is_playing: payload.isPlaying,
-        position_sec: Math.max(0, Math.floor(payload.positionSec || 0)),
-        recent_tracks: (payload.recentTracks || []).slice(0, 8),
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'user_id' }
-    );
+    const row: Record<string, any> = {
+      user_id: user.id,
+      username,
+      email: user.email || null,
+      full_name: user.user_metadata?.full_name || null,
+      avatar_url: user.user_metadata?.avatar_url || null,
+      current_track: payload.currentTrack,
+      is_playing: payload.isPlaying,
+      position_sec: Math.max(0, Math.floor(payload.positionSec || 0)),
+      updated_at: new Date().toISOString(),
+    };
+    if (Array.isArray(payload.recentTracks)) {
+      row.recent_tracks = payload.recentTracks.slice(0, 8);
+    }
+    await supabase.from('user_activity').upsert(row, { onConflict: 'user_id' });
   } catch {
     // Non-fatal if user_activity table has not been created yet
   }
@@ -683,11 +749,14 @@ export async function fetchAdminUsersStatus(adminUser: User | null): Promise<{
 
   let needsActivityTableSql = false;
 
-  const [usernamesRes, activityRes, likesRes, playlistsRes] = await Promise.all([
-    supabase.from('usernames').select('user_id, username'),
-    supabase.from('user_activity').select('*').order('updated_at', { ascending: false }),
-    supabase.from('liked_songs').select('user_id'),
-    supabase.from('playlists').select('user_id, name'),
+  const [usernamesRes, activityRes, summaryRes] = await Promise.all([
+    supabase.from('usernames').select('user_id, username').limit(200),
+    supabase
+      .from('user_activity')
+      .select('user_id, username, email, full_name, avatar_url, current_track, is_playing, position_sec, recent_tracks, updated_at')
+      .order('updated_at', { ascending: false })
+      .limit(100),
+    supabase.rpc('get_admin_library_summary'),
   ]);
 
   if (activityRes.error || usernamesRes.error) {
@@ -696,15 +765,35 @@ export async function fetchAdminUsersStatus(adminUser: User | null): Promise<{
   const errorDetail = activityRes.error?.message || usernamesRes.error?.message || null;
 
   const likedCounts = new Map<string, number>();
-  for (const row of likesRes.data || []) {
-    likedCounts.set(row.user_id, (likedCounts.get(row.user_id) || 0) + 1);
-  }
-
   const playlistMap = new Map<string, string[]>();
-  for (const row of playlistsRes.data || []) {
-    const list = playlistMap.get(row.user_id) || [];
-    if (row.name) list.push(row.name);
-    playlistMap.set(row.user_id, list);
+
+  if (!summaryRes.error && Array.isArray(summaryRes.data)) {
+    for (const row of summaryRes.data as Array<{
+      user_id: string;
+      liked_count: number | string;
+      playlist_names: string[] | null;
+    }>) {
+      if (!row?.user_id) continue;
+      likedCounts.set(row.user_id, Number(row.liked_count || 0));
+      playlistMap.set(
+        row.user_id,
+        Array.isArray(row.playlist_names) ? row.playlist_names.filter(Boolean) : []
+      );
+    }
+  } else {
+    // Fallback for environments before get_admin_library_summary migration
+    const [likesRes, playlistsRes] = await Promise.all([
+      supabase.from('liked_songs').select('user_id').limit(2000),
+      supabase.from('playlists').select('user_id, name').limit(500),
+    ]);
+    for (const row of likesRes.data || []) {
+      likedCounts.set(row.user_id, (likedCounts.get(row.user_id) || 0) + 1);
+    }
+    for (const row of playlistsRes.data || []) {
+      const list = playlistMap.get(row.user_id) || [];
+      if (row.name) list.push(row.name);
+      playlistMap.set(row.user_id, list);
+    }
   }
 
   const activityMap = new Map<string, any>();
@@ -796,26 +885,24 @@ CREATE TABLE IF NOT EXISTS public.user_follows (
   created_at timestamptz DEFAULT now(),
   PRIMARY KEY (follower_id, following_id)
 );
+CREATE INDEX IF NOT EXISTS idx_user_follows_following_id ON public.user_follows (following_id);
 ALTER TABLE public.user_follows ENABLE ROW LEVEL SECURITY;
 GRANT SELECT ON public.user_follows TO anon, authenticated;
 GRANT INSERT, UPDATE, DELETE ON public.user_follows TO authenticated;
 GRANT SELECT ON public.user_activity, public.playlists, public.playlist_tracks TO anon, authenticated;
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'user_follows' AND policyname = 'Public read user_follows') THEN
-    CREATE POLICY "Public read user_follows" ON public.user_follows FOR SELECT TO anon, authenticated USING (true);
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'user_follows' AND policyname = 'Public can view user_follows') THEN
+    CREATE POLICY "Public can view user_follows" ON public.user_follows FOR SELECT TO anon, authenticated USING (true);
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'user_follows' AND policyname = 'Users manage own follows') THEN
-    CREATE POLICY "Users manage own follows" ON public.user_follows FOR ALL TO authenticated USING (auth.uid() = follower_id) WITH CHECK (auth.uid() = follower_id);
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'user_follows' AND policyname = 'Users can insert own follows') THEN
+    CREATE POLICY "Users can insert own follows" ON public.user_follows FOR INSERT TO authenticated WITH CHECK ((select auth.uid()) = follower_id);
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'user_activity' AND policyname = 'Public read user_activity') THEN
-    CREATE POLICY "Public read user_activity" ON public.user_activity FOR SELECT TO anon, authenticated USING (true);
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'user_follows' AND policyname = 'Users can update own follows') THEN
+    CREATE POLICY "Users can update own follows" ON public.user_follows FOR UPDATE TO authenticated USING ((select auth.uid()) = follower_id) WITH CHECK ((select auth.uid()) = follower_id);
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'playlists' AND policyname = 'Public read non-private playlists') THEN
-    CREATE POLICY "Public read non-private playlists" ON public.playlists FOR SELECT TO anon, authenticated USING (is_private = false OR auth.uid() = user_id);
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'playlist_tracks' AND policyname = 'Public read non-private playlist_tracks') THEN
-    CREATE POLICY "Public read non-private playlist_tracks" ON public.playlist_tracks FOR SELECT TO anon, authenticated USING (EXISTS (SELECT 1 FROM public.playlists p WHERE p.id = playlist_id AND (p.is_private = false OR p.user_id = auth.uid())));
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'user_follows' AND policyname = 'Users can delete own follows') THEN
+    CREATE POLICY "Users can delete own follows" ON public.user_follows FOR DELETE TO authenticated USING ((select auth.uid()) = follower_id);
   END IF;
 END $$;
 `;
@@ -950,7 +1037,7 @@ export async function fetchPublicProfileByUsername(
     const uRes = await supabase
       .from('usernames')
       .select('user_id, username')
-      .ilike('username', cleanHandle)
+      .eq('username', cleanHandle)
       .limit(1);
     if (uRes.data && uRes.data.length > 0) {
       targetUserId = uRes.data[0].user_id;
