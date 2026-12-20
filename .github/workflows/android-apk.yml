@@ -8,6 +8,7 @@ on:
     paths:
       - 'src/**'
       - 'android/**'
+      - 'api/_lib/canvasMatcher.ts'
       - 'capacitor.config.ts'
       - 'package.json'
       - 'patches/**'
