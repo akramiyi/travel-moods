@@ -36,8 +36,10 @@ const BUILTIN_AUDIO_HOSTS = [
   'jamendo.com',
   'freetouse.com',
   'audio-ssl.itunes.apple.com',
+  'video-ssl.itunes.apple.com',
   'mzstatic.com',
   'saavncdn.com',
+  'canvaz.scdn.co',
 ];
 
 function isPrivateOrUnsafeHost(host: string): boolean {

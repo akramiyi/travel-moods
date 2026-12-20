@@ -22,6 +22,7 @@ import {
 } from './jiosaavnDirect.js';
 import { fetchPinterestBoardImages } from './pinterest.js';
 import { generateMoodPlaylist } from './moodPlaylist.js';
+import { resolveCanvasVideo } from './canvasService.js';
 
 export type EdgeEnv = Record<string, string | undefined>;
 
@@ -434,6 +435,22 @@ export async function handleLyricsRequest(req: Request): Promise<Response> {
   return jsonResponse(lyrics);
 }
 
+export async function handleCanvasRequest(req: Request, env: EdgeEnv = {}): Promise<Response> {
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
+  if (req.method !== 'GET') return jsonResponse({ error: 'Method Not Allowed' }, 405);
+  const url = new URL(req.url);
+  const trackId = url.searchParams.get('trackId') || url.searchParams.get('id') || '';
+  const title = url.searchParams.get('title') || '';
+  const artist = url.searchParams.get('artist') || '';
+  const result = await resolveCanvasVideo({
+    trackId,
+    title,
+    artist,
+    canvasApiBase: getEnv(env, 'CANVAS_API_BASE'),
+  });
+  return jsonResponse(result, 200);
+}
+
 export async function handleStreamRequest(req: Request, env: EdgeEnv = {}): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
   if (req.method !== 'GET' && req.method !== 'HEAD') return jsonResponse({ error: 'Method Not Allowed' }, 405);
@@ -557,6 +574,7 @@ export async function routeApiRequest(req: Request, env: EdgeEnv = {}): Promise<
   if (pathname === '/api/music/catalog') return handleCatalogRequest(req, env);
   if (pathname === '/api/music/tracks') return handleTracksRequest(req, env);
   if (pathname === '/api/music/lyrics') return handleLyricsRequest(req);
+  if (pathname === '/api/music/canvas') return handleCanvasRequest(req, env);
   if (pathname === '/api/music/stream') return handleStreamRequest(req, env);
   if (pathname === '/api/pinterest-board') return handlePinterestRequest(req, env);
   if (pathname === '/api/mood-playlist') return handleMoodPlaylistRequest(req, env);

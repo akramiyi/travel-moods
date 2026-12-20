@@ -69,6 +69,7 @@ export default function App() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [openNowPlayingNonce, setOpenNowPlayingNonce] = useState(0);
+  const [isNowPlayingOpen, setIsNowPlayingOpen] = useState(false);
   const [menuAction, setMenuAction] = useState<{ type: 'profile' | 'recents' | 'liked' | 'admin'; nonce: number } | null>(null);
 
   const openAuthWithNotice = (msg?: string) => {
@@ -312,6 +313,7 @@ export default function App() {
           currentTrackId={activeTrack?.id}
           activeTrack={activeTrack}
           isPlaying={isPlaying}
+          isNowPlayingOpen={isNowPlayingOpen}
           user={user}
           menuAction={menuAction}
           onTabChange={setActiveTab}
@@ -378,6 +380,7 @@ export default function App() {
         user={user}
         onRequireAuth={openAuthWithNotice}
         openNowPlayingNonce={openNowPlayingNonce}
+        onNowPlayingOpenChange={setIsNowPlayingOpen}
         externalPlayRequest={externalPlayRequest}
         onTrackChange={handleTrackChange}
         onActiveTrackChange={setActiveTrack}

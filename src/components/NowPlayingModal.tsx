@@ -27,6 +27,7 @@ import { Browser } from '@capacitor/browser';
 import { isNativeCapacitor, resolveApiUrl } from '../utils/capacitorAudio';
 import { buildSongShareUrl, openWhatsAppShare, copyShareLink, nativeShare } from '../utils/shareUtils';
 import { fetchLyricsCached } from '../utils/lyricsCache';
+import { CanvasVideoArt } from './CanvasVideoArt';
 
 interface SyncedLine {
   time: number;
@@ -331,8 +332,10 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             </button>
 
             <div className="w-full h-full rounded-2xl overflow-hidden shadow-2xl border border-white/15 bg-black/30 select-none">
-              <img
-                src={track.coverUrl || '/pwa-512x512.png'}
+              <CanvasVideoArt
+                track={track}
+                isVisible={isOpen}
+                isPlaying={isPlaying}
                 alt={track.title}
                 className="w-full h-full object-cover"
               />

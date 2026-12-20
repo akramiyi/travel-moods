@@ -82,6 +82,7 @@ import {
   nativeShare,
 } from '../utils/shareUtils';
 import { fetchLyricsCached } from '../utils/lyricsCache';
+import { CanvasVideoArt } from './CanvasVideoArt';
 
 const xaliSeedTracks: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
   id: `xali-${idx}`,
@@ -111,6 +112,7 @@ interface MusicPageProps {
   currentTrackId?: string;
   activeTrack?: Track;
   isPlaying: boolean;
+  isNowPlayingOpen?: boolean;
   user?: SupabaseUser | null;
   menuAction?: { type: 'profile' | 'recents' | 'liked' | 'admin'; nonce: number } | null;
   onTabChange?: (tab: 'moods' | 'music') => void;
@@ -124,6 +126,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   currentTrackId,
   activeTrack,
   isPlaying,
+  isNowPlayingOpen = false,
   user,
   menuAction,
   onTabChange,
@@ -460,6 +463,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [extraRecSongs, setExtraRecSongs] = useState<Track[]>([]);
   const [loadingMoreRecs, setLoadingMoreRecs] = useState(false);
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false);
+  const [isXlViewport, setIsXlViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1280px)').matches : true
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 1280px)');
+    const onChange = () => setIsXlViewport(mq.matches);
+    onChange();
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
 
   useEffect(() => {
     const leftPx = (sidebarCollapsed ? 72 : leftSidebarWidth) + 16;
@@ -2892,10 +2907,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             }`}
           >
             <div className="relative w-full aspect-[4/4.7] shrink-0 rounded-xl overflow-hidden bg-[#1f1f1f] shadow-2xl group">
-              <img
-                src={activeTrack.coverUrl}
+              <CanvasVideoArt
+                track={activeTrack}
+                isVisible={!rightSidebarCollapsed && isXlViewport && !isNowPlayingOpen}
+                isPlaying={isPlaying}
                 alt={activeTrack.title}
-                referrerPolicy="no-referrer"
                 onClick={() => onOpenNowPlaying?.()}
                 className="w-full h-full object-cover cursor-pointer group-hover:scale-105 transition-transform duration-500"
               />

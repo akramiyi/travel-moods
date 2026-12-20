@@ -16,6 +16,7 @@ import {
   resolveBackgroundAudioForTrack,
   fetchSyncedLyrics,
 } from './api/_lib/musicService.js';
+import { resolveCanvasVideo } from './api/_lib/canvasService.js';
 import { proxyAudioStream } from './api/_lib/streamProxy.js';
 
 // Custom plugin to mimic Vercel's API routes locally
@@ -129,6 +130,29 @@ const vercelApiPlugin = () => ({
           res.setHeader('Content-Type', 'application/json');
           res.statusCode = 500;
           res.end(JSON.stringify({ syncedLyrics: null, plainLyrics: null }));
+        }
+        return;
+      }
+
+      if (reqUrl.startsWith('/api/music/canvas')) {
+        try {
+          const urlObj = new URL(reqUrl, 'http://localhost');
+          const trackId = urlObj.searchParams.get('trackId') || urlObj.searchParams.get('id') || '';
+          const title = urlObj.searchParams.get('title') || '';
+          const artist = urlObj.searchParams.get('artist') || '';
+          const result = await resolveCanvasVideo({
+            trackId,
+            title,
+            artist,
+            canvasApiBase: process.env.CANVAS_API_BASE,
+          });
+          res.setHeader('Content-Type', 'application/json');
+          res.statusCode = 200;
+          res.end(JSON.stringify(result));
+        } catch {
+          res.setHeader('Content-Type', 'application/json');
+          res.statusCode = 200;
+          res.end(JSON.stringify({ canvasUrl: null, source: null }));
         }
         return;
       }

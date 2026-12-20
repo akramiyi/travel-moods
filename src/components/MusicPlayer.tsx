@@ -180,6 +180,7 @@ interface MusicPlayerProps {
   user?: User | null;
   onRequireAuth?: (msg?: string) => void;
   openNowPlayingNonce?: number;
+  onNowPlayingOpenChange?: (isOpen: boolean) => void;
 }
 
 const SLEEP_OPTIONS = [0, 15, 30, 45, 60];
@@ -199,6 +200,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   user,
   onRequireAuth,
   openNowPlayingNonce,
+  onNowPlayingOpenChange,
 }) => {
   const [restoredState] = useState<{
     playlist: Track[];
@@ -274,6 +276,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [showEqMenu, setShowEqMenu] = useState<boolean>(false);
   const [showLyrics, setShowLyrics] = useState<boolean>(false);
   const [showNowPlaying, setShowNowPlaying] = useState<boolean>(false);
+
+  useEffect(() => {
+    onNowPlayingOpenChange?.(showNowPlaying);
+  }, [showNowPlaying, onNowPlayingOpenChange]);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [crossfadeEnabled, setCrossfadeEnabled] = useState<boolean>(false);
   const [likedSongs, setLikedSongs] = useState<Track[]>(() => {
