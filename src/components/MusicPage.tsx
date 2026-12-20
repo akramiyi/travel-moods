@@ -141,6 +141,7 @@ const VIBE_CHIPS = [
 interface MusicPageProps {
   currentTrackId?: string;
   activeTrack?: Track;
+  upcomingQueue?: Track[];
   isPlaying: boolean;
   isNowPlayingOpen?: boolean;
   user?: SupabaseUser | null;
@@ -155,6 +156,7 @@ interface MusicPageProps {
 export const MusicPage: React.FC<MusicPageProps> = ({
   currentTrackId,
   activeTrack,
+  upcomingQueue = [],
   isPlaying,
   isNowPlayingOpen = false,
   user,
@@ -3489,9 +3491,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 .map((s) => s.trim())
                 .filter(Boolean)
                 .slice(0, 3);
-              const nextQueuePool = [...popularSongs, ...recentSongs].filter(
-                (t) => t.id !== activeTrack.id
-              );
+              const activeUpcoming = upcomingQueue.filter((t) => t.id !== activeTrack.id);
+              const nextQueuePool =
+                activeUpcoming.length > 0
+                  ? activeUpcoming
+                  : [...popularSongs, ...recentSongs].filter((t) => t.id !== activeTrack.id);
               const nextInQueue = nextQueuePool[0];
               return (
                 <>
@@ -3564,9 +3568,15 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       </div>
                       <button
                         type="button"
-                        onClick={() =>
-                          onPlayQueue(nextQueuePool, 0, nextInQueue.audioUrl ? 'bgradio' : 'xali')
-                        }
+                        onClick={() => {
+                          if (activeUpcoming.length > 0) {
+                            window.dispatchEvent(
+                              new CustomEvent('travel-moods-jump-queue-track', { detail: nextInQueue })
+                            );
+                          } else {
+                            onPlayQueue(nextQueuePool, 0, nextInQueue.audioUrl ? 'bgradio' : 'xali');
+                          }
+                        }}
                         className="w-full flex items-center gap-2.5 p-1.5 -mx-1.5 rounded-lg hover:bg-white/10 text-left cursor-pointer transition-colors"
                       >
                         <img

@@ -57,6 +57,7 @@ export default function App() {
   const [prevBgIndex, setPrevBgIndex] = useState<number | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [activeTrack, setActiveTrack] = useState<Track | undefined>(undefined);
+  const [upcomingQueue, setUpcomingQueue] = useState<Track[]>([]);
   const [externalPlayRequest, setExternalPlayRequest] = useState<{
     tracks: Track[];
     index: number;
@@ -312,6 +313,7 @@ export default function App() {
         <MusicPage
           currentTrackId={activeTrack?.id}
           activeTrack={activeTrack}
+          upcomingQueue={upcomingQueue}
           isPlaying={isPlaying}
           isNowPlayingOpen={isNowPlayingOpen}
           user={user}
@@ -384,6 +386,7 @@ export default function App() {
         externalPlayRequest={externalPlayRequest}
         onTrackChange={handleTrackChange}
         onActiveTrackChange={setActiveTrack}
+        onUpcomingQueueChange={setUpcomingQueue}
         onPlayStateChange={(playing) => setIsPlaying(playing)}
         onSongEnded={changeBackgroundImage}
         onDrawerOpenChange={setIsDrawerOpen}

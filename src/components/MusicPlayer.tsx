@@ -178,6 +178,7 @@ interface ExternalPlayRequest {
 interface MusicPlayerProps {
   onTrackChange?: (index: number) => void;
   onActiveTrackChange?: (track: Track | undefined) => void;
+  onUpcomingQueueChange?: (tracks: Track[]) => void;
   onPlayStateChange?: (isPlaying: boolean) => void;
   onSongEnded?: () => void;
   onDrawerOpenChange?: (isOpen: boolean) => void;
@@ -210,6 +211,7 @@ const PLACEHOLDER_TRACK: Track = {
 export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   onTrackChange,
   onActiveTrackChange,
+  onUpcomingQueueChange,
   onPlayStateChange,
   onSongEnded,
   onDrawerOpenChange,
@@ -533,6 +535,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const streamSameUrlRetriedRef = useRef<boolean>(false);
   const handleKeyDownRef = useRef<any>(null);
   const handleNextRef = useRef<() => void>(() => {});
+  const goToTrackRef = useRef<(direction: 'next' | 'prev' | number, autoplay?: boolean) => void>(() => {});
   const handlePrevRef = useRef<() => void>(() => {});
   const handleMediaPlayRef = useRef<() => void>(() => {});
   const handleMediaPauseRef = useRef<() => void>(() => {});
@@ -816,6 +819,39 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   }, [currentTrack, onActiveTrackChange]);
 
+  const lastUpcomingKeyRef = useRef<string>('');
+  useEffect(() => {
+    if (!onUpcomingQueueChange) return;
+    const list = currentPlaylist || [];
+    const idx = currentTrackIndex;
+    const active = list[idx];
+    let nextTracks: Track[] = [];
+    if (list.length > 1) {
+      const tail = list.slice(idx + 1);
+      const prefix = idx > 0 && (repeatMode === 'all' || isShuffle) ? list.slice(0, idx) : [];
+      nextTracks = [...tail, ...prefix].filter(
+        (t) => t && t.id !== 'placeholder' && t.id !== active?.id
+      );
+      const planned = plannedNextIdxRef.current;
+      if (
+        isShuffle &&
+        typeof planned === 'number' &&
+        planned >= 0 &&
+        planned < list.length &&
+        planned !== idx &&
+        list[planned]
+      ) {
+        const plannedTrack = list[planned];
+        nextTracks = [plannedTrack, ...nextTracks.filter((t) => t.id !== plannedTrack.id)];
+      }
+    }
+    const upcomingKey = nextTracks.map((t) => t.id).join(',');
+    if (lastUpcomingKeyRef.current !== upcomingKey) {
+      lastUpcomingKeyRef.current = upcomingKey;
+      onUpcomingQueueChange(nextTracks);
+    }
+  }, [currentPlaylist, currentTrackIndex, isShuffle, repeatMode, onUpcomingQueueChange]);
+
   useEffect(() => {
     if (isPlaying && currentTrack && currentTrack.id !== 'placeholder') {
       const tid = currentTrack.track_id || currentTrack.id;
@@ -1069,6 +1105,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     },
     []
   );
+
+  const initRecoHydratedForRef = useRef<string>('');
+  useEffect(() => {
+    const first = currentPlaylist?.[0];
+    if (
+      currentPlaylist.length === 1 &&
+      first?.track_id &&
+      initRecoHydratedForRef.current !== first.track_id
+    ) {
+      initRecoHydratedForRef.current = first.track_id;
+      void fetchAndAppendRecommendations(first, 8);
+    }
+  }, [currentPlaylist, fetchAndAppendRecommendations]);
 
   const enqueueNextTracksIncrementally = useCallback(
     async (fromIndex: number, sessionToken: number, replaceTail = false, depth = 3) => {
@@ -2404,6 +2453,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const first = targetList[startIdx];
     if (first) {
       playTrackItem(first, playlistName, true, () => goToTrack('next', true));
+      if (startIdx >= targetList.length - 1 && first.track_id) {
+        void fetchAndAppendRecommendations(first, 8);
+      }
     }
   };
 
@@ -2735,6 +2787,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   };
 
   handleNextRef.current = () => handleNext();
+  goToTrackRef.current = (direction, autoplay = true) => goToTrack(direction, autoplay);
   handlePrevRef.current = () => handlePrev();
   handleSeekSecondsRef.current = (sec: number) => handleSeekSeconds(sec);
   handleTrackCompletedRef.current = () => handleTrackCompleted();
@@ -2862,11 +2915,35 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         handleSeekSecondsRef.current(sec);
       }
     };
+    const jumpQueueHandler = (e: Event) => {
+      const target = (e as CustomEvent<Track>).detail;
+      if (!target) return;
+      const list = currentPlaylistRef.current || [];
+      const curIdx = currentTrackIndexRef.current;
+      const afterIdx = list.findIndex(
+        (t, i) => i > curIdx && (t.id === target.id || (target.track_id && t.track_id === target.track_id))
+      );
+      const anyIdx =
+        afterIdx >= 0
+          ? afterIdx
+          : list.findIndex(
+              (t, i) =>
+                i !== curIdx &&
+                (t.id === target.id || (target.track_id && t.track_id === target.track_id))
+            );
+      if (anyIdx === curIdx + 1) {
+        void handleNextRef.current();
+      } else if (anyIdx >= 0) {
+        goToTrackRef.current(anyIdx, true);
+      }
+    };
     window.addEventListener('keydown', handler);
     window.addEventListener('travel-moods-seek-to', seekHandler);
+    window.addEventListener('travel-moods-jump-queue-track', jumpQueueHandler);
     return () => {
       window.removeEventListener('keydown', handler);
       window.removeEventListener('travel-moods-seek-to', seekHandler);
+      window.removeEventListener('travel-moods-jump-queue-track', jumpQueueHandler);
     };
   }, []);
 
