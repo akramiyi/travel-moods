@@ -4,6 +4,13 @@
 import { Track } from '../types';
 import { SEARCH_TRACKS } from '../data/searchTracks';
 import { resolveApiUrl, STREAM_PROXY_URL } from './capacitorAudio';
+import {
+  getArtistFeedbackMaps,
+  getCachedRecommendations,
+  getLikedGenresFromLibrary,
+  getRecentHistory,
+  setCachedRecommendations,
+} from './recommendationFeedback';
 
 export interface SearchArtistItem {
   id: string;
@@ -220,7 +227,7 @@ export async function fetchArtistDetails(id: string): Promise<ArtistProfileData 
 }
 
 const REMIX_BLOCKLIST_RE =
-  /\b(remix|lofi|lo-fi|slowed|reverb|unplugged|version|mashup|cover|instrumental)\b/i;
+  /\b(remix|re[\s-]?mix|lofi|lo[\s-]?fi|slowed|reverb|unplugged|version|mashup|cover|instrumental|sped[\s-]?up|8d|karaoke|ringtone|reprise)\b/i;
 
 function normalizeBaseTitle(title: string): string {
   return title
@@ -268,14 +275,17 @@ function getLikedArtistHint(excludeArtist: string): string {
   }
 }
 
-export async function fetchSongSuggestions(
+async function fetchLegacySearchSuggestions(
   trackId: string,
-  limit: number = 8,
-  currentTitle: string = '',
-  currentArtist: string = ''
+  limit: number,
+  currentTitle: string,
+  currentArtist: string
 ): Promise<Track[]> {
   const baseCurrent = normalizeBaseTitle(currentTitle);
-  const seenTitles = new Set<string>();
+  const { recentIds, recentTitles } = getRecentHistory();
+  const seenIds = new Set<string>(recentIds);
+  if (trackId) seenIds.add(trackId);
+  const seenTitles = new Set<string>(recentTitles.map((t) => normalizeBaseTitle(t)).filter(Boolean));
   if (baseCurrent) seenTitles.add(baseCurrent);
   const artistCounts = new Map<string, number>();
 
@@ -284,19 +294,19 @@ export async function fetchSongSuggestions(
   const likedArtist = getLikedArtistHint(primaryArtist);
 
   const acceptTrack = (t: Track): boolean => {
-    if (!t?.track_id || !t?.title) return false;
-    // Strictly exclude remix/lofi/slowed/unplugged/version variants
+    const tid = t?.track_id || t?.id;
+    if (!tid || !t?.title || seenIds.has(tid)) return false;
     if (REMIX_BLOCKLIST_RE.test(t.title)) return false;
 
     const base = normalizeBaseTitle(t.title);
     if (!base || seenTitles.has(base)) return false;
     if (baseCurrent && (base.includes(baseCurrent) || baseCurrent.includes(base))) return false;
 
-    // Diversity rule: max 2 songs per primary artist
     const artistKey = (t.artist || 'unknown').split(',')[0].toLowerCase().trim();
     const count = artistCounts.get(artistKey) || 0;
     if (count >= 2) return false;
 
+    seenIds.add(tid);
     seenTitles.add(base);
     artistCounts.set(artistKey, count + 1);
     return true;
@@ -332,7 +342,6 @@ export async function fetchSongSuggestions(
     fetchSearchBucket(likedArtist, 8),
   ]);
 
-  // Interleave across buckets for maximum variety
   const buckets = [suggList, moodList, artistList, likedList].filter((b) => b.length > 0);
   const result: Track[] = [];
   let round = 0;
@@ -354,4 +363,98 @@ export async function fetchSongSuggestions(
   }
 
   return result;
+}
+
+const inFlightRecommendationRequests = new Map<string, Promise<Track[]>>();
+
+export async function fetchSongSuggestions(
+  trackId: string,
+  limit: number = 8,
+  currentTitle: string = '',
+  currentArtist: string = '',
+  metadata?: { album?: string; year?: string; language?: string }
+): Promise<Track[]> {
+  const cleanId = (trackId || '').trim();
+  const desiredLimit = Math.max(limit, 8);
+
+  if (cleanId) {
+    const cached = getCachedRecommendations(cleanId);
+    if (cached && cached.length > 0) {
+      const { recentIds, recentTitles } = getRecentHistory();
+      const recentIdSet = new Set(recentIds);
+      const recentTitleSet = new Set(recentTitles.map((t) => normalizeBaseTitle(t)));
+      const filtered = cached.filter((t) => {
+        const tid = t.track_id || t.id;
+        return !recentIdSet.has(tid) && !recentTitleSet.has(normalizeBaseTitle(t.title));
+      });
+      if (filtered.length > 0) {
+        return filtered.slice(0, limit);
+      }
+    }
+
+    const inFlight = inFlightRecommendationRequests.get(cleanId);
+    if (inFlight) {
+      const res = await inFlight;
+      return res.slice(0, limit);
+    }
+  }
+
+  const task = (async (): Promise<Track[]> => {
+    const { recentIds, recentTitles } = getRecentHistory();
+    const { likeCountsByArtist, skipCountsByArtist } = getArtistFeedbackMaps();
+    const likedGenres = getLikedGenresFromLibrary();
+
+    // Primary: 5-channel hybrid recommendation engine API
+    try {
+      const res = await fetch(resolveApiUrl('/api/music/recommendations'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          trackId: cleanId,
+          title: currentTitle,
+          artist: currentArtist,
+          album: metadata?.album || '',
+          year: metadata?.year || '',
+          language: metadata?.language || '',
+          recentIds,
+          recentTitles,
+          likeCountsByArtist,
+          skipCountsByArtist,
+          likedGenres,
+          limit: desiredLimit,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const engineTracks: Track[] = Array.isArray(data?.tracks) ? data.tracks : [];
+        if (engineTracks.length > 0) {
+          if (cleanId) setCachedRecommendations(cleanId, engineTracks);
+          return engineTracks;
+        }
+      }
+    } catch {
+      // Fall back cleanly to search-based suggestions below
+    }
+
+    // Fallback: existing keyword/search-based suggestions only when engine returns empty
+    const legacyTracks = await fetchLegacySearchSuggestions(
+      cleanId,
+      desiredLimit,
+      currentTitle,
+      currentArtist
+    );
+    if (cleanId && legacyTracks.length > 0) {
+      setCachedRecommendations(cleanId, legacyTracks);
+    }
+    return legacyTracks;
+  })().finally(() => {
+    if (cleanId) inFlightRecommendationRequests.delete(cleanId);
+  });
+
+  if (cleanId) {
+    inFlightRecommendationRequests.set(cleanId, task);
+  }
+
+  const finalTracks = await task;
+  return finalTracks.slice(0, limit);
 }

@@ -2,6 +2,11 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { TRACK_LIST } from '../data/cyberData';
 import { buildProxyStreamUrl, fetchSongSuggestions } from '../utils/musicApi';
 import {
+  recordArtistLike,
+  recordArtistSkip,
+  recordRecentPlayback,
+} from '../utils/recommendationFeedback';
+import {
   Play,
   Pause,
   SkipBack,
@@ -404,7 +409,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         const exists = prev.some((t) => isMatch(t, track));
         const next = exists ? prev.filter((t) => !isMatch(t, track)) : [track, ...prev];
         if (exists) removeLikedSongFromDb(user.id, track.id);
-        else upsertLikedSongInDb(user.id, track);
+        else {
+          upsertLikedSongInDb(user.id, track);
+          recordArtistLike(track);
+        }
         try {
           localStorage.setItem('travel_moods_liked_songs', JSON.stringify(next));
           queueMicrotask(() => {
@@ -762,6 +770,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   }, [releaseWakeLock]);
 
   // Sync MediaSession metadata (Web + Native Android MediaSession) when track changes
+  const lastRecordedRecentIdRef = useRef<string | null>(null);
   useEffect(() => {
     updateMediaSessionMetadata(currentTrack);
     if (currentTrack && currentTrack.id !== 'placeholder') {
@@ -774,6 +783,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
     onActiveTrackChange?.(currentTrack);
   }, [currentTrack, onActiveTrackChange]);
+
+  useEffect(() => {
+    if (isPlaying && currentTrack && currentTrack.id !== 'placeholder') {
+      const tid = currentTrack.track_id || currentTrack.id;
+      if (lastRecordedRecentIdRef.current !== tid) {
+        lastRecordedRecentIdRef.current = tid;
+        recordRecentPlayback(currentTrack);
+      }
+    }
+  }, [isPlaying, currentTrack]);
 
   // Sync MediaSession playback state & cloud user activity for Admin live status
   const lastActivitySyncRef = useRef<number>(0);
@@ -974,6 +993,36 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     return ordered;
   }, []);
 
+  const fetchAndAppendRecommendations = useCallback(
+    async (active: Track | undefined, count = 8): Promise<Track[]> => {
+      if (!active?.track_id) return currentPlaylistRef.current || [];
+      try {
+        const suggestions = await fetchSongSuggestions(
+          active.track_id,
+          count,
+          active.title,
+          active.artist,
+          { album: active.album, year: active.year, language: active.language }
+        );
+        if (suggestions.length > 0) {
+          const cur = currentPlaylistRef.current || [];
+          const existingIds = new Set(cur.map((t) => t.id));
+          const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
+          if (fresh.length > 0) {
+            const updated = [...cur, ...fresh];
+            setCurrentPlaylist(updated);
+            currentPlaylistRef.current = updated;
+            return updated;
+          }
+        }
+      } catch {
+        // Ignore background suggestion error
+      }
+      return currentPlaylistRef.current || [];
+    },
+    []
+  );
+
   const enqueueNextTracksIncrementally = useCallback(
     async (fromIndex: number, sessionToken: number, replaceTail = false, depth = 3) => {
       if (!isNativeQueueAvailable() || !nativeQueueActiveRef.current) return;
@@ -982,22 +1031,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       const active = list[fromIndex];
       if (fromIndex >= list.length - 2 && active?.track_id) {
-        try {
-          const suggestions = await fetchSongSuggestions(active.track_id, 5, active.title, active.artist);
-          if (nativeQueueSessionTokenRef.current !== sessionToken) return;
-          if (suggestions.length > 0) {
-            const cur = currentPlaylistRef.current;
-            const existingIds = new Set(cur.map((t) => t.id));
-            const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
-            if (fresh.length > 0) {
-              list = [...cur, ...fresh];
-              setCurrentPlaylist(list);
-              currentPlaylistRef.current = list;
-            }
-          }
-        } catch {
-          // Ignore background suggestion error
-        }
+        const updated = await fetchAndAppendRecommendations(active, 8);
+        if (nativeQueueSessionTokenRef.current !== sessionToken) return;
+        list = updated;
       }
 
       const candidateTracks: Track[] = [];
@@ -1751,27 +1787,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       playTrackItem(nextTrack, currentPlaylistNameRef.current, autoplay, () => {
         const list = currentPlaylistRef.current;
-    const idx = currentTrackIndexRef.current;
-    const active = list[idx];
-    if (idx >= list.length - 1 && active?.track_id) {
-      fetchSongSuggestions(active.track_id, 5, active.title, active.artist).then((suggestions) => {
-        if (suggestions.length > 0) {
-          const existingIds = new Set(list.map((t) => t.id));
-          const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
-          if (fresh.length > 0) {
-            const updated = [...list, ...fresh];
-            setCurrentPlaylist(updated);
-            currentPlaylistRef.current = updated;
-          }
+        const idx = currentTrackIndexRef.current;
+        const active = list[idx];
+        if (idx >= list.length - 1 && active?.track_id) {
+          fetchAndAppendRecommendations(active, 8).then(() => goToTrack('next', true));
+          return;
         }
         goToTrack('next', true);
       });
-      return;
-    }
-    goToTrack('next', true);
-      });
     },
-    [playTrackItem]
+    [playTrackItem, fetchAndAppendRecommendations]
   );
 
   const preResolveUpcomingTrack = useCallback(async () => {
@@ -1783,22 +1808,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
     preResolveInFlightRef.current = true;
     try {
-      // If on the last track in queue, pre-fetch suggestions early so ended transition has zero network wait
+      // If on the last track in queue, pre-fetch hybrid recommendations early so pre-resolve & ended use top #1 match
       if (idx >= list.length - 1 && active.track_id) {
-        try {
-          const suggestions = await fetchSongSuggestions(active.track_id, 5, active.title, active.artist);
-          if (suggestions.length > 0) {
-            const existingIds = new Set(list.map((t) => t.id));
-            const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
-            if (fresh.length > 0) {
-              list = [...list, ...fresh];
-              setCurrentPlaylist(list);
-              currentPlaylistRef.current = list;
-            }
-          }
-        } catch {
-          // Ignore early suggestion prefetch error
-        }
+        list = await fetchAndAppendRecommendations(active, 8);
       }
 
       if (list.length === 0) return;
@@ -1880,6 +1892,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
     syncSilentKeepAlive(false);
     if (repeatModeRef.current === 'one') {
+      const repeatedTrack = activeAudioOverride || currentPlaylistRef.current?.[currentTrackIndexRef.current];
+      if (repeatedTrack && repeatedTrack.id !== 'placeholder') {
+        recordArtistLike(repeatedTrack);
+      }
       if (nativeQueueActiveRef.current) {
         userPausedRef.current = false;
         trackSwitchTimeRef.current = now;
@@ -1924,41 +1940,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     // Strict rule: if playlist has >1 tracks, switch synchronously on ended with ZERO await; top up suggestions in background if near end
     if (list.length > 1) {
       if (idx >= list.length - 2 && active?.track_id) {
-        fetchSongSuggestions(active.track_id, 5, active.title, active.artist)
-          .then((suggestions) => {
-            if (suggestions.length > 0) {
-              const curList = currentPlaylistRef.current;
-              const existingIds = new Set(curList.map((t) => t.id));
-              const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
-              if (fresh.length > 0) {
-                const updated = [...curList, ...fresh];
-                setCurrentPlaylist(updated);
-                currentPlaylistRef.current = updated;
-              }
-            }
-          })
-          .catch(() => {});
+        fetchAndAppendRecommendations(active, 8);
       }
       goToTrack('next', true);
       return;
     }
     if (idx >= list.length - 1 && active?.track_id) {
-      fetchSongSuggestions(active.track_id, 5, active.title, active.artist).then((suggestions) => {
-        if (suggestions.length > 0) {
-          const existingIds = new Set(list.map((t) => t.id));
-          const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
-          if (fresh.length > 0) {
-            const updated = [...list, ...fresh];
-            setCurrentPlaylist(updated);
-            currentPlaylistRef.current = updated;
-          }
-        }
-        goToTrack('next', true);
-      });
+      fetchAndAppendRecommendations(active, 8).then(() => goToTrack('next', true));
       return;
     }
     goToTrack('next', true);
-  }, [goToTrack, isNativeAudioTrack, syncSilentKeepAlive]);
+  }, [goToTrack, isNativeAudioTrack, syncSilentKeepAlive, fetchAndAppendRecommendations, activeAudioOverride]);
 
   // Visibility & Focus handler: NEVER pause audio when tab hides or phone locks; only throttle/save position
   useEffect(() => {
@@ -2372,33 +2364,32 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     async (e?: React.MouseEvent) => {
       if (e) e.stopPropagation();
       retroAudio.playKeyClick();
+      const list = currentPlaylistRef.current || [];
+      const idx = currentTrackIndexRef.current;
+      const active = activeAudioOverride || list[idx];
+      if (
+        active &&
+        active.id !== 'placeholder' &&
+        (currentTimeRef.current < 10 ||
+          (trackSwitchTimeRef.current > 0 && Date.now() - trackSwitchTimeRef.current < 10000))
+      ) {
+        recordArtistSkip(active);
+      }
+
       if (!isNativeAudioTrack) syncSilentKeepAlive(true);
       if (nativeQueueActiveRef.current) {
         userPausedRef.current = false;
         const moved = await nativeQueueNext();
         if (moved) return;
       }
-      const list = currentPlaylistRef.current;
-    const idx = currentTrackIndexRef.current;
-    const active = list[idx];
-    if (idx >= list.length - 1 && active?.track_id) {
-      fetchSongSuggestions(active.track_id, 5, active.title, active.artist).then((suggestions) => {
-        if (suggestions.length > 0) {
-          const existingIds = new Set(list.map((t) => t.id));
-          const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
-          if (fresh.length > 0) {
-            const updated = [...list, ...fresh];
-            setCurrentPlaylist(updated);
-            currentPlaylistRef.current = updated;
-          }
-        }
-        goToTrack('next', true);
-      });
-      return;
-    }
-    goToTrack('next', true);
+
+      const seedTrack = list[idx];
+      if (idx >= list.length - 1 && seedTrack?.track_id) {
+        await fetchAndAppendRecommendations(seedTrack, 8);
+      }
+      goToTrack('next', true);
     },
-    [goToTrack, syncSilentKeepAlive, isNativeAudioTrack]
+    [goToTrack, syncSilentKeepAlive, isNativeAudioTrack, fetchAndAppendRecommendations, activeAudioOverride]
   );
 
   const handlePrev = useCallback(
@@ -2751,9 +2742,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   };
 
-  const handleCycleRepeat = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    setRepeatMode((prev) => (prev === 'all' ? 'one' : prev === 'one' ? 'off' : 'all'));
+  const handleCycleRepeat = (e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    const nextMode = repeatMode === 'all' ? 'one' : repeatMode === 'one' ? 'off' : 'all';
+    if (nextMode === 'one' && currentTrack && currentTrack.id !== 'placeholder') {
+      recordArtistLike(currentTrack);
+    }
+    setRepeatMode(nextMode);
   };
 
   const handleSelectEq = (key: EqPresetKey) => {
@@ -2916,18 +2911,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           const idx = currentTrackIndexRef.current;
           const active = list[idx];
           if (idx >= list.length - 1 && active?.track_id) {
-            fetchSongSuggestions(active.track_id, 5, active.title, active.artist).then((suggestions) => {
-              if (suggestions.length > 0) {
-                const existingIds = new Set(list.map((t) => t.id));
-                const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
-                if (fresh.length > 0) {
-                  const updated = [...list, ...fresh];
-                  setCurrentPlaylist(updated);
-                  currentPlaylistRef.current = updated;
-                }
-              }
-              goToTrack('next', true);
-            });
+            fetchAndAppendRecommendations(active, 8).then(() => goToTrack('next', true));
             return;
           }
           goToTrack('next', true);
@@ -4188,9 +4172,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         onSeekPct={handleSeek}
         onSeekSeconds={handleSeekSeconds}
         onToggleShuffle={() => setIsShuffle((p) => !p)}
-        onCycleRepeat={() =>
-          setRepeatMode((prev) => (prev === 'all' ? 'one' : prev === 'one' ? 'off' : 'all'))
-        }
+        onCycleRepeat={() => handleCycleRepeat()}
         onChangeSpeed={(spd) => {
           setPlaybackSpeed(spd);
           if (nativeAudioRef.current) nativeAudioRef.current.playbackRate = spd;

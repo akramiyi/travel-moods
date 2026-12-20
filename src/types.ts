@@ -12,6 +12,7 @@ export interface Track {
   duration: string;
   coverUrl: string;
   lyricsSnippet?: string;
+  language?: string;
   source?: 'youtube' | 'jamendo' | 'freetouse' | 'itunes-preview';
   isPreview?: boolean;
 }

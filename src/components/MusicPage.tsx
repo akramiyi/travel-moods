@@ -1863,8 +1863,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                                 track: t,
                               });
                               setShowSearchDropdown(false);
-                              const rest = (searchResults || []).filter((x) => x.id !== t.id);
-                              onPlayQueue([t, ...rest], 0, `Search: ${searchInput.trim()}`);
+                              onPlayQueue([t], 0, `Search: ${searchInput.trim()}`);
                             }}
                             className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-[#333333] cursor-pointer group transition-colors"
                           >
@@ -2312,7 +2311,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         const isTopLiked = likedSongs.some((x) => isSameTrack(x, top));
                         return (
                           <div
-                            onClick={() => onPlayQueue(searchResults, 0, `Search: ${activeQuery}`)}
+                            onClick={() => onPlayQueue([top], 0, `Search: ${activeQuery}`)}
                             className="relative p-5 rounded-xl bg-[#181818] hover:bg-[#282828] transition-colors cursor-pointer group space-y-4"
                           >
                             <img
@@ -2363,7 +2362,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           return (
                             <div
                               key={`top-song-${t.id}-${idx}`}
-                              onClick={() => onPlayQueue(searchResults, idx, `Search: ${activeQuery}`)}
+                              onClick={() => onPlayQueue([t], 0, `Search: ${activeQuery}`)}
                               className="flex items-center gap-3 px-2.5 py-2 rounded-lg hover:bg-white/10 cursor-pointer group transition-colors"
                             >
                               <div className="relative w-10 h-10 rounded overflow-hidden shrink-0 bg-[#282828]">
@@ -2459,7 +2458,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         return (
                           <div
                             key={`sr-song-${t.id}-${idx}`}
-                            onClick={() => onPlayQueue(searchResults, idx, `Search: ${activeQuery}`)}
+                            onClick={() => onPlayQueue([t], 0, `Search: ${activeQuery}`)}
                             className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-white/10 cursor-pointer group transition-colors"
                           >
                             <span className="w-5 text-xs text-[#b3b3b3] tabular-nums text-center hidden sm:inline">
@@ -3265,7 +3264,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       <button
                         key={`sr-${t.id}-${idx}`}
                         type="button"
-                        onClick={() => onPlayQueue(searchResults, idx, `Search: ${activeQuery}`)}
+                        onClick={() => onPlayQueue([t], 0, `Search: ${activeQuery}`)}
                         className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 flex items-center gap-3 text-left cursor-pointer"
                       >
                         <img

@@ -23,6 +23,7 @@ import {
 import { fetchPinterestBoardImages } from './pinterest.js';
 import { generateMoodPlaylist } from './moodPlaylist.js';
 import { resolveCanvasVideo } from './canvasService.js';
+import { generateRecommendations } from '../music/recommendationEngine.js';
 
 export type EdgeEnv = Record<string, string | undefined>;
 
@@ -219,7 +220,7 @@ export async function handleSearchRequest(req: Request, env: EdgeEnv = {}): Prom
   const ranked = Array.from(best.values())
     .sort((a, b) => scoreTrackRelevance(b, query) - scoreTrackRelevance(a, query))
     .slice(0, limit)
-    .map(({ playCount: _pc, language: _lg, ...rest }) => rest);
+    .map(({ playCount: _pc, ...rest }) => rest);
 
   return jsonResponse({
     tracks: ranked,
@@ -451,6 +452,60 @@ export async function handleCanvasRequest(req: Request, env: EdgeEnv = {}): Prom
   return jsonResponse(result, 200);
 }
 
+export async function handleRecommendationsRequest(req: Request): Promise<Response> {
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    return jsonResponse({ error: 'Method Not Allowed' }, 405);
+  }
+
+  try {
+    const url = new URL(req.url);
+    let body: any = {};
+    if (req.method === 'POST') {
+      try {
+        body = await req.json();
+      } catch {
+        body = {};
+      }
+    }
+
+    const parseCsv = (val: string | null): string[] =>
+      val
+        ? val
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
+
+    const payload = await generateRecommendations({
+      trackId: String(body?.trackId || body?.id || url.searchParams.get('trackId') || url.searchParams.get('id') || ''),
+      title: String(body?.title || url.searchParams.get('title') || ''),
+      artist: String(body?.artist || url.searchParams.get('artist') || ''),
+      album: String(body?.album || url.searchParams.get('album') || ''),
+      year: String(body?.year || url.searchParams.get('year') || ''),
+      language: String(body?.language || url.searchParams.get('language') || ''),
+      genre: String(body?.genre || url.searchParams.get('genre') || ''),
+      mood: String(body?.mood || url.searchParams.get('mood') || ''),
+      recentIds: Array.isArray(body?.recentIds) ? body.recentIds : parseCsv(url.searchParams.get('recentIds')),
+      recentTitles: Array.isArray(body?.recentTitles) ? body.recentTitles : parseCsv(url.searchParams.get('recentTitles')),
+      likeCountsByArtist:
+        body?.likeCountsByArtist && typeof body.likeCountsByArtist === 'object'
+          ? body.likeCountsByArtist
+          : {},
+      skipCountsByArtist:
+        body?.skipCountsByArtist && typeof body.skipCountsByArtist === 'object'
+          ? body.skipCountsByArtist
+          : {},
+      likedGenres: Array.isArray(body?.likedGenres) ? body.likedGenres : parseCsv(url.searchParams.get('likedGenres')),
+      limit: Number(body?.limit || url.searchParams.get('limit') || 12) || 12,
+    });
+
+    return jsonResponse(payload, 200);
+  } catch {
+    return jsonResponse({ tracks: [], meta: null }, 200);
+  }
+}
+
 export async function handleStreamRequest(req: Request, env: EdgeEnv = {}): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
   if (req.method !== 'GET' && req.method !== 'HEAD') return jsonResponse({ error: 'Method Not Allowed' }, 405);
@@ -575,6 +630,9 @@ export async function routeApiRequest(req: Request, env: EdgeEnv = {}): Promise<
   if (pathname === '/api/music/tracks') return handleTracksRequest(req, env);
   if (pathname === '/api/music/lyrics') return handleLyricsRequest(req);
   if (pathname === '/api/music/canvas') return handleCanvasRequest(req, env);
+  if (pathname === '/api/music/recommendations' || pathname === '/api/music/recommendationEngine') {
+    return handleRecommendationsRequest(req);
+  }
   if (pathname === '/api/music/stream') return handleStreamRequest(req, env);
   if (pathname === '/api/pinterest-board') return handlePinterestRequest(req, env);
   if (pathname === '/api/mood-playlist') return handleMoodPlaylistRequest(req, env);
