@@ -702,6 +702,31 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           setActiveQuery(q);
           runSearch(q, false);
         }
+      } else if (lower === '/search') {
+        setActivePlaylistId(null);
+        setShowLikedView(false);
+        setShowDownloadedView(false);
+        setPublicProfile(null);
+        setSelectedArtist(null);
+        setSelectedCollection(null);
+        setExpandedShelf(null);
+        setShowProfileView(false);
+        setShowAdminUsersView(false);
+        setSearchInput('');
+        setActiveQuery('');
+        setSearchResults(null);
+        setBottomNav('search');
+      } else if (lower === '/collection') {
+        setActivePlaylistId(null);
+        setShowLikedView(false);
+        setShowDownloadedView(false);
+        setPublicProfile(null);
+        setSelectedArtist(null);
+        setSelectedCollection(null);
+        setExpandedShelf(null);
+        setShowProfileView(false);
+        setShowAdminUsersView(false);
+        setBottomNav('library');
       } else if (lower === '/music' || lower === '/') {
         if (isPopState) {
           setActivePlaylistId(null);
@@ -713,6 +738,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           setExpandedShelf(null);
           setShowProfileView(false);
           setShowAdminUsersView(false);
+          setSearchInput('');
+          setActiveQuery('');
+          setSearchResults(null);
           setBottomNav('home');
         }
       }
@@ -751,8 +779,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     }
   }, [user]);
 
-  useEffect(() => {
-    if (!menuAction) return;
+  const closeAllSubViews = useCallback(() => {
     setActivePlaylistId(null);
     setSelectedArtist(null);
     setSelectedCollection(null);
@@ -760,9 +787,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setShowLikedView(false);
     setShowDownloadedView(false);
     setPublicProfile(null);
+    setPublicProfileError(null);
+    setPublicProfileLoading(false);
+    setDetailLoading(false);
     setShowProfileView(false);
     setShowAdminUsersView(false);
     setExpandedShelf(null);
+    setShowCreateSheet(false);
+    setShowSearchDropdown(false);
+  }, []);
+
+  useEffect(() => {
+    if (!menuAction) return;
+    closeAllSubViews();
     if (menuAction.type === 'profile') setShowProfileView(true);
     else if (menuAction.type === 'recents') setExpandedShelf('recent');
     else if (menuAction.type === 'liked') setShowLikedView(true);
@@ -770,7 +807,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       setShowAdminUsersView(true);
       loadAdminUsers();
     }
-  }, [menuAction, user?.email, loadAdminUsers]);
+  }, [menuAction, user?.email, loadAdminUsers, closeAllSubViews]);
 
   useEffect(() => {
     const syncOffline = () => setOfflineTracks(readCachedOfflineTracks());
@@ -808,15 +845,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const openPublicProfile = useCallback(async (handle: string) => {
     const clean = handle.replace(/^@/, '').trim();
     if (!clean) return;
-    setActivePlaylistId(null);
-    setShowLikedView(false);
-    setShowDownloadedView(false);
-    setShowProfileView(false);
-    setShowAdminUsersView(false);
-    setExpandedShelf(null);
-    setSelectedArtist(null);
-    setSelectedCollection(null);
-    setSharedPlaylistView(null);
+    closeAllSubViews();
     setPublicProfileLoading(true);
     setPublicProfileError(null);
     try {
@@ -829,7 +858,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     } finally {
       setPublicProfileLoading(false);
     }
-  }, []);
+  }, [closeAllSubViews]);
 
   const toggleFollowPublicUser = async (profile: PublicProfileData) => {
     if (!requireAuth('Please sign in to follow listeners.')) return;
@@ -1409,8 +1438,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   }, []);
 
   const openArtistProfile = async (artistId: string) => {
+    closeAllSubViews();
     setDetailLoading(true);
-    setSelectedCollection(null);
     setArtistVisibleCount(10);
     setArtistHasMore(true);
     const data = await fetchArtistDetails(artistId);
@@ -1461,8 +1490,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   };
 
   const openAlbumDetails = async (albumId: string) => {
+    closeAllSubViews();
     setDetailLoading(true);
-    setSelectedArtist(null);
     const data = await fetchCollectionDetails('album', albumId);
     setSelectedCollection(data);
     setDetailLoading(false);
@@ -1526,15 +1555,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
     setIsSearching(true);
     setErrorMsg(null);
-    setActivePlaylistId(null);
-    setShowLikedView(false);
-    setShowDownloadedView(false);
-    setPublicProfile(null);
-    setShowProfileView(false);
-    setExpandedShelf(null);
-    setSelectedArtist(null);
-    setSelectedCollection(null);
-    setSharedPlaylistView(null);
+    closeAllSubViews();
     try {
       const res = await searchMusicTracks(q, 20);
       setSearchArtists(Array.isArray(res.artists) ? res.artists : []);
@@ -1821,17 +1842,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             type="button"
             aria-label="Home"
             onClick={() => {
+              closeAllSubViews();
               clearSearch();
               setBottomNav('home');
-              setActivePlaylistId(null);
-              setShowLikedView(false);
-              setShowDownloadedView(false);
-              setPublicProfile(null);
-              setShowProfileView(false);
-              setShowAdminUsersView(false);
-              setExpandedShelf(null);
-              setSelectedArtist(null);
-              setSelectedCollection(null);
               scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             className="w-12 h-12 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
@@ -3603,7 +3616,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
       {/* Spotify-Style Dedicated Search Tab Overlay */}
       {bottomNav === 'search' && !activeCustomPlaylist && (
-        <div className="fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32">
+        <div className="lg:hidden fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-36">
           <div className="max-w-4xl mx-auto space-y-5">
             <div className="flex items-center gap-3">
               {user?.user_metadata?.avatar_url && (
@@ -3829,7 +3842,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
       {/* Your Library View Overlay */}
       {bottomNav === 'library' && !activeCustomPlaylist && (
-        <div className="fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 bg-slate-950/95 backdrop-blur-xl overflow-y-auto px-4 sm:px-8 py-5 space-y-5">
+        <div className="lg:hidden fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-36 space-y-5">
           <div className="max-w-4xl mx-auto space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-xl font-black text-white">Your Library</h2>
@@ -3866,8 +3879,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             <button
               type="button"
               onClick={() => {
+                setShowLikedView(false);
                 setShowDownloadedView(true);
-                setBottomNav('home');
               }}
               className="w-full p-3.5 rounded-2xl bg-gradient-to-r from-emerald-900/70 to-teal-900/60 border border-white/15 flex items-center justify-between text-left cursor-pointer"
             >
@@ -3901,8 +3914,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  setShowDownloadedView(false);
                   setShowLikedView(true);
-                  setBottomNav('home');
                 }}
                 className="w-full p-3.5 rounded-2xl bg-gradient-to-r from-indigo-900/70 to-emerald-900/60 border border-white/15 flex items-center justify-between text-left cursor-pointer"
               >
@@ -3971,7 +3984,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             activeTrack && activeTrack.id !== 'placeholder'
               ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
-          } bg-gradient-to-b from-[#1a3338] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 py-5 pb-32 lg:pb-10`}
+          } bg-[#121212] bg-gradient-to-b from-[#1a3338] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 py-5 pb-32 lg:pb-10`}
         >
           <div className="max-w-3xl mx-auto space-y-5">
             <button
@@ -4479,7 +4492,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             activeTrack && activeTrack.id !== 'placeholder'
               ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
-          } bg-gradient-to-b from-[#2b3a42] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+          } bg-[#121212] bg-gradient-to-b from-[#2b3a42] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
         >
           <div className="max-w-4xl mx-auto space-y-6">
             <button
@@ -4694,7 +4707,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             activeTrack && activeTrack.id !== 'placeholder'
               ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
-          } bg-gradient-to-b from-[#1f3b3d] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+          } bg-[#121212] bg-gradient-to-b from-[#1f3b3d] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
         >
           <div className="max-w-4xl mx-auto space-y-6">
             <button
@@ -4867,7 +4880,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             activeTrack && activeTrack.id !== 'placeholder'
               ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
-          } bg-gradient-to-b from-emerald-950/80 via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+          } bg-[#121212] bg-gradient-to-b from-emerald-950 via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
         >
           <div className="max-w-4xl mx-auto space-y-6">
             <button
@@ -5007,7 +5020,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             activeTrack && activeTrack.id !== 'placeholder'
               ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
-          } bg-gradient-to-b from-[#3b208c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+          } bg-[#121212] bg-gradient-to-b from-[#3b208c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
         >
           <div className="max-w-4xl mx-auto space-y-6">
             <button
@@ -5103,7 +5116,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             activeTrack && activeTrack.id !== 'placeholder'
               ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
-          } bg-gradient-to-b from-[#1a2a2c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 py-5 pb-32 lg:pb-10`}
+          } bg-[#121212] bg-gradient-to-b from-[#1a2a2c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 py-5 pb-32 lg:pb-10`}
         >
           <div className="max-w-5xl mx-auto space-y-5">
             <div className="flex items-center gap-3">
@@ -5441,7 +5454,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             activeTrack && activeTrack.id !== 'placeholder'
               ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
-          } bg-gradient-to-b from-[#1e3a4a] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+          } bg-[#121212] bg-gradient-to-b from-[#1e3a4a] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
         >
           <div className="max-w-3xl mx-auto space-y-5">
             <button
@@ -6192,7 +6205,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {showCreateSheet && (
         <div
           onClick={() => setShowCreateSheet(false)}
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end justify-center pb-16 px-3"
+          className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-end justify-center pb-16 px-3"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -6261,7 +6274,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {showImportModal && (
         <div
           onClick={() => setShowImportModal(false)}
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
         >
           <form
             onClick={(e) => e.stopPropagation()}
@@ -6391,7 +6404,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {showNamePrompt && (
         <div
           onClick={() => setShowNamePrompt(false)}
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-6"
+          className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-md flex items-center justify-center p-6"
         >
           <form
             onClick={(e) => e.stopPropagation()}
@@ -6445,72 +6458,96 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       )}
 
       {/* Spotify-Style Fixed Bottom Navigation Bar (Mobile Only) */}
-      <nav
-        aria-label="Music navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-50 h-14 bg-black/95 backdrop-blur-xl border-t border-white/10 flex items-center justify-around text-[11px] font-medium"
-      >
-        <button
-          type="button"
-          onClick={() => {
-            setBottomNav('home');
-            setActivePlaylistId(null);
-            setShowCreateSheet(false);
-            scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          className={`flex flex-col items-center gap-0.5 cursor-pointer ${
-            bottomNav === 'home' && !activeCustomPlaylist ? 'text-white' : 'text-slate-400'
-          }`}
-        >
-          <Home className="w-5 h-5" />
-          <span>Home</span>
-        </button>
+      {(() => {
+        const hasCenterSubView = Boolean(
+          activeCustomPlaylist ||
+            showLikedView ||
+            showDownloadedView ||
+            showProfileView ||
+            publicProfile ||
+            publicProfileError ||
+            selectedArtist ||
+            selectedCollection ||
+            expandedShelf ||
+            showAdminUsersView ||
+            sharedPlaylistView
+        );
+        const isHomeActive = bottomNav === 'home' && !hasCenterSubView && !activeQuery;
+        const isSearchActive = bottomNav === 'search' && !hasCenterSubView;
+        const isLibraryActive =
+          (bottomNav === 'library' && !hasCenterSubView) ||
+          Boolean(activeCustomPlaylist || showLikedView || showDownloadedView);
 
-        <button
-          type="button"
-          onClick={() => {
-            setBottomNav('search');
-            setActivePlaylistId(null);
-            setShowCreateSheet(false);
-            scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-            window.setTimeout(() => searchInputRef.current?.focus(), 120);
-          }}
-          className={`flex flex-col items-center gap-0.5 cursor-pointer ${
-            bottomNav === 'search' ? 'text-white' : 'text-slate-400'
-          }`}
-        >
-          <Search className="w-5 h-5" />
-          <span>Search</span>
-        </button>
+        return (
+          <nav
+            aria-label="Music navigation"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-50 h-14 bg-black/95 backdrop-blur-xl border-t border-white/10 flex items-center justify-around text-[11px] font-medium"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                closeAllSubViews();
+                clearSearch();
+                setBottomNav('home');
+                scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className={`flex flex-col items-center gap-0.5 cursor-pointer ${
+                isHomeActive ? 'text-white' : 'text-slate-400'
+              }`}
+            >
+              <Home className="w-5 h-5" />
+              <span>Home</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            setBottomNav('library');
-            setActivePlaylistId(null);
-            setShowCreateSheet(false);
-          }}
-          className={`flex flex-col items-center gap-0.5 cursor-pointer ${
-            bottomNav === 'library' || activeCustomPlaylist ? 'text-white' : 'text-slate-400'
-          }`}
-        >
-          <Library className="w-5 h-5" />
-          <span>Your Library</span>
-        </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (isSearchActive && activeQuery) {
+                  clearSearch();
+                } else {
+                  closeAllSubViews();
+                  setBottomNav('search');
+                }
+                window.setTimeout(() => searchInputRef.current?.focus(), 120);
+              }}
+              className={`flex flex-col items-center gap-0.5 cursor-pointer ${
+                isSearchActive ? 'text-white' : 'text-slate-400'
+              }`}
+            >
+              <Search className="w-5 h-5" />
+              <span>Search</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
-            setShowCreateSheet((p) => !p);
-          }}
-          className={`flex flex-col items-center gap-0.5 cursor-pointer ${
-            showCreateSheet ? 'text-white' : 'text-slate-400'
-          }`}
-        >
-          {showCreateSheet ? <X className="w-5 h-5" /> : <Plus className="w-5 h-5" />}
-          <span>{showCreateSheet ? 'Close' : 'Create'}</span>
-        </button>
-      </nav>
+            <button
+              type="button"
+              onClick={() => {
+                closeAllSubViews();
+                setBottomNav('library');
+              }}
+              className={`flex flex-col items-center gap-0.5 cursor-pointer ${
+                isLibraryActive ? 'text-white' : 'text-slate-400'
+              }`}
+            >
+              <Library className="w-5 h-5" />
+              <span>Your Library</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
+                setShowCreateSheet((p) => !p);
+              }}
+              className={`flex flex-col items-center gap-0.5 cursor-pointer ${
+                showCreateSheet ? 'text-white' : 'text-slate-400'
+              }`}
+            >
+              {showCreateSheet ? <X className="w-5 h-5" /> : <Plus className="w-5 h-5" />}
+              <span>{showCreateSheet ? 'Close' : 'Create'}</span>
+            </button>
+          </nav>
+        );
+      })()}
     </>
   );
 };
