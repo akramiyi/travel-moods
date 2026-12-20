@@ -4753,7 +4753,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     </h2>
                     <p className="text-xs sm:text-sm text-[#b3b3b3]">
                       <span className="text-[#1ed760] font-mono">@{publicProfile.username}</span> •{' '}
-                      {publicProfile.followersCount} followers • {publicProfile.playlists.length} public playlists
+                      {publicProfile.followersCount} followers • {publicProfile.followingCount} following • {publicProfile.playlists.length} public playlists
                     </p>
                     <div className="flex items-center gap-2.5 pt-1">
                       {(() => {

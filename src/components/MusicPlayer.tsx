@@ -73,6 +73,8 @@ import {
   nativeQueueSetCrossfade,
   getOfflineTracksNative,
   readCachedOfflineTracks,
+  addNativeDownloadProgressListener,
+  triggerTrackDownload,
   nativeQueueStop,
   getNativeQueueState,
   checkBatteryOptimizationIgnored,
@@ -334,7 +336,21 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [showDataSaverBanner, setShowDataSaverBanner] = useState<boolean>(false);
   const [likeToast, setLikeToast] = useState<{ track: Track; added: boolean; message?: string; nonce: number } | null>(null);
   const [savePickerTrack, setSavePickerTrack] = useState<Track | null>(null);
+  const [offlineSavedIds, setOfflineSavedIds] = useState<Set<string>>(
+    () => new Set(readCachedOfflineTracks().map((t) => t.trackId || t.id))
+  );
+  const [isDownloadingTrack, setIsDownloadingTrack] = useState(false);
+  const [downloadProgressPct, setDownloadProgressPct] = useState<number | null>(null);
   const likeToastTimerRef = useRef<number | null>(null);
+  const bgBannerTimerRef = useRef<number | null>(null);
+
+  const flashBgStatusBanner = useCallback((message: string, durationMs = 2600) => {
+    setBgStatusBanner(message);
+    if (bgBannerTimerRef.current) window.clearTimeout(bgBannerTimerRef.current);
+    bgBannerTimerRef.current = window.setTimeout(() => {
+      setBgStatusBanner((cur) => (cur === message ? null : cur));
+    }, durationMs);
+  }, []);
 
   useEffect(() => {
     const syncLikes = () => {
@@ -360,14 +376,21 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         setSavePickerTrack(detail.track);
       }
     };
+    const syncOffline = () => {
+      setOfflineSavedIds(new Set(readCachedOfflineTracks().map((t) => t.trackId || t.id)));
+    };
+    syncOffline();
     window.addEventListener('travel-moods-likes-updated', syncLikes);
     window.addEventListener('travel-moods-like-toast', handleToast);
     window.addEventListener('travel-moods-open-save-picker', handleOpenPicker);
+    window.addEventListener('travel-moods-offline-updated', syncOffline);
     return () => {
       window.removeEventListener('travel-moods-likes-updated', syncLikes);
       window.removeEventListener('travel-moods-like-toast', handleToast);
       window.removeEventListener('travel-moods-open-save-picker', handleOpenPicker);
+      window.removeEventListener('travel-moods-offline-updated', syncOffline);
       if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
+      if (bgBannerTimerRef.current) window.clearTimeout(bgBannerTimerRef.current);
     };
   }, []);
 
@@ -3094,6 +3117,75 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     setShowEqMenu(false);
   };
 
+  const currentOfflineKey =
+    currentTrack?.track_id ||
+    (currentTrack?.id && currentTrack.id !== 'placeholder' ? currentTrack.id : '');
+  const isCurrentDownloadedOffline = Boolean(
+    currentOfflineKey && offlineSavedIds.has(currentOfflineKey)
+  );
+  const downloadableBarUrl = currentTrack?.rawAudioUrl || currentTrack?.audioUrl;
+  const barDownloadDisabled =
+    isDownloadingTrack || (!downloadableBarUrl && !isCurrentDownloadedOffline);
+
+  useEffect(() => {
+    if (!currentOfflineKey || !isNativeQueueAvailable()) {
+      setDownloadProgressPct(null);
+      return;
+    }
+    const handlePromise = addNativeDownloadProgressListener((ev) => {
+      if (ev.trackId === currentOfflineKey) {
+        if (ev.status === 'downloading') {
+          setDownloadProgressPct(ev.percent);
+        } else {
+          setDownloadProgressPct(null);
+        }
+      }
+    });
+    return () => {
+      handlePromise.then((h) => h?.remove()).catch(() => {});
+    };
+  }, [currentOfflineKey]);
+
+  const handleBarDownload = useCallback(async () => {
+    if (!currentTrack || currentTrack.id === 'placeholder' || isDownloadingTrack) return;
+    if (!downloadableBarUrl && !isCurrentDownloadedOffline) return;
+
+    setIsDownloadingTrack(true);
+    if (isNativeQueueAvailable() && currentOfflineKey && !isCurrentDownloadedOffline) {
+      setDownloadProgressPct(0);
+      flashBgStatusBanner('Downloading for offline playback...', 8000);
+    } else if (!isCurrentDownloadedOffline) {
+      flashBgStatusBanner('Preparing download...', 15000);
+    }
+
+    try {
+      const result = await triggerTrackDownload({
+        id: currentTrack.id,
+        trackId: currentTrack.track_id,
+        rawAudioUrl: currentTrack.rawAudioUrl,
+        audioUrl: currentTrack.audioUrl,
+        title: currentTrack.title,
+        artist: currentTrack.artist,
+        album: currentTrack.album,
+        artworkUrl: currentTrack.coverUrl,
+        duration: currentTrack.duration,
+      });
+      flashBgStatusBanner(result.message);
+    } catch {
+      flashBgStatusBanner(isNativeQueueAvailable() ? 'Offline download failed' : 'Download failed');
+    } finally {
+      setIsDownloadingTrack(false);
+      setDownloadProgressPct(null);
+    }
+  }, [
+    currentTrack,
+    isDownloadingTrack,
+    downloadableBarUrl,
+    isCurrentDownloadedOffline,
+    currentOfflineKey,
+    flashBgStatusBanner,
+  ]);
+
   const displayedDuration =
     duration > 0
       ? formatTime(duration)
@@ -3803,21 +3895,31 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 <button
                   type="button"
                   aria-label="Download current track"
-                  disabled={!currentTrack?.audioUrl}
+                  disabled={barDownloadDisabled}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (!currentTrack?.audioUrl) return;
-                    const a = document.createElement('a');
-                    a.href = currentTrack.audioUrl;
-                    a.download = `${currentTrack.title || 'track'}.mp4`;
-                    document.body.appendChild(a);
-                    a.click();
-                    document.body.removeChild(a);
+                    void handleBarDownload();
                   }}
-                  className="p-2 rounded-full text-white/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer touch-manipulation disabled:opacity-40"
-                  title="Download Track"
+                  className={`p-2 rounded-full transition-colors cursor-pointer touch-manipulation disabled:opacity-40 ${
+                    isCurrentDownloadedOffline
+                      ? 'text-[#1ed760] hover:bg-white/10'
+                      : 'text-white/80 hover:text-white hover:bg-white/10'
+                  }`}
+                  title={
+                    isCurrentDownloadedOffline
+                      ? 'Saved offline (tap to remove)'
+                      : isNativeQueueAvailable()
+                      ? 'Save for offline playback'
+                      : 'Download Track'
+                  }
                 >
-                  <Download className="w-4 h-4" />
+                  {isDownloadingTrack || downloadProgressPct !== null ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : isCurrentDownloadedOffline ? (
+                    <Check className="w-4 h-4" />
+                  ) : (
+                    <Download className="w-4 h-4" />
+                  )}
                 </button>
               </div>
             </div>
@@ -4125,20 +4227,31 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             <button
               type="button"
               aria-label="Download track"
-              disabled={!currentTrack?.audioUrl}
-              onClick={() => {
-                if (!currentTrack?.audioUrl) return;
-                const a = document.createElement('a');
-                a.href = currentTrack.audioUrl;
-                a.download = `${currentTrack.title || 'track'}.mp4`;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-              }}
-              className="p-2 rounded-full text-[#b3b3b3] hover:text-white disabled:opacity-40 cursor-pointer transition-colors"
-              title="Download"
+              disabled={barDownloadDisabled}
+              onClick={() => void handleBarDownload()}
+              className={`p-2 rounded-full disabled:opacity-40 cursor-pointer transition-colors inline-flex items-center gap-1 ${
+                isCurrentDownloadedOffline
+                  ? 'text-[#1ed760] hover:brightness-110'
+                  : 'text-[#b3b3b3] hover:text-white'
+              }`}
+              title={
+                isCurrentDownloadedOffline
+                  ? 'Saved offline (tap to remove)'
+                  : isNativeQueueAvailable()
+                  ? 'Save for offline playback'
+                  : 'Download'
+              }
             >
-              <Download className="w-4 h-4" />
+              {isDownloadingTrack || downloadProgressPct !== null ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : isCurrentDownloadedOffline ? (
+                <Check className="w-4 h-4" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              {downloadProgressPct !== null && (
+                <span className="text-[10px] font-mono">{downloadProgressPct}%</span>
+              )}
             </button>
 
             {/* Spotify-Style Mute + Volume Slider */}

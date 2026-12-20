@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { Browser } from '@capacitor/browser';
 import { NativeAudio } from '@capgo/capacitor-native-audio';
 import { MediaSession } from '@capgo/capacitor-media-session';
 
@@ -889,6 +890,124 @@ export async function setNativeCapRate(rate: number): Promise<void> {
   } catch {
     // Ignore
   }
+}
+
+export interface TrackDownloadResult {
+  action: 'downloaded_offline' | 'removed_offline' | 'browser_downloaded' | 'opened_external';
+  message: string;
+}
+
+function sanitizeDownloadFilename(title?: string, ext = 'mp4'): string {
+  const clean = (title || 'track')
+    .replace(/[\\/:*?"<>|\u0000-\u001F]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  return `${clean || 'track'}.${ext}`;
+}
+
+/** Downloads (or toggles offline copy on APK) using OfflineAudioStore on Android or CORS/proxy Blob download on Web. */
+export async function triggerTrackDownload(opts: {
+  id?: string;
+  trackId?: string;
+  rawAudioUrl?: string;
+  audioUrl?: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  artworkUrl?: string;
+  duration?: string;
+}): Promise<TrackDownloadResult> {
+  const offlineKey = (opts.trackId || (opts.id && opts.id !== 'placeholder' ? opts.id : '') || '').trim();
+  const isOfflineSaved = Boolean(
+    offlineKey &&
+      readCachedOfflineTracks().some((o) => o.trackId === offlineKey || o.id === offlineKey)
+  );
+  const dlUrl = opts.rawAudioUrl || opts.audioUrl || '';
+
+  if (isNativeQueueAvailable() && offlineKey) {
+    if (isOfflineSaved) {
+      const removed = await removeOfflineTrackNative(offlineKey);
+      return {
+        action: 'removed_offline',
+        message: removed ? 'Removed offline download' : 'Could not remove offline file',
+      };
+    }
+    if (!dlUrl) {
+      throw new Error('Audio stream URL is unavailable for download.');
+    }
+    await downloadTrackOfflineNative({
+      trackId: offlineKey,
+      url: dlUrl,
+      title: opts.title,
+      artist: opts.artist,
+      album: opts.album,
+      artworkUrl: opts.artworkUrl,
+      duration: opts.duration,
+    });
+    return {
+      action: 'downloaded_offline',
+      message: 'Saved for offline playback ✓',
+    };
+  }
+
+  if (!dlUrl) {
+    throw new Error('Audio stream URL is unavailable for download.');
+  }
+
+  const resolved = resolveApiUrl(dlUrl);
+  if (isNativeCapacitor()) {
+    try {
+      await Browser.open({ url: resolved });
+    } catch {
+      window.open(resolved, '_blank');
+    }
+    return {
+      action: 'opened_external',
+      message: 'Opened download in browser',
+    };
+  }
+
+  const candidates = [resolved];
+  if (/^https?:\/\//i.test(resolved) && !resolved.includes('/api/music/stream')) {
+    candidates.push(resolveApiUrl(`/api/music/stream?url=${encodeURIComponent(resolved)}`));
+  }
+
+  let lastError: unknown = null;
+  for (const url of candidates) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      if (!blob || blob.size <= 0) {
+        throw new Error('Empty audio response');
+      }
+      const contentType = (res.headers.get('content-type') || blob.type || '').toLowerCase();
+      const ext =
+        contentType.includes('mpeg') || contentType.includes('mp3') || /\.mp3(\?|$)/i.test(url)
+          ? 'mp3'
+          : 'mp4';
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = sanitizeDownloadFilename(opts.title, ext);
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+      return {
+        action: 'browser_downloaded',
+        message: 'Download started ✓',
+      };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error('Download failed');
 }
 
 export async function cleanupNativeCapListeners(): Promise<void> {

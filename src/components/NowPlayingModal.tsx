@@ -23,15 +23,11 @@ import {
 } from 'lucide-react';
 import { Track } from '../types';
 import { AudioEqualizer, EQ_PRESETS, EqPresetKey } from '../utils/backgroundAudio';
-import { Browser } from '@capacitor/browser';
 import {
-  isNativeCapacitor,
   isNativeQueueAvailable,
-  resolveApiUrl,
-  downloadTrackOfflineNative,
-  removeOfflineTrackNative,
   readCachedOfflineTracks,
   addNativeDownloadProgressListener,
+  triggerTrackDownload,
 } from '../utils/capacitorAudio';
 import { buildSongShareUrl, openWhatsAppShare, copyShareLink, nativeShare } from '../utils/shareUtils';
 import { fetchLyricsCached } from '../utils/lyricsCache';
@@ -206,6 +202,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const [showSleepOptions, setShowSleepOptions] = useState(false);
   const [showEqOptions, setShowEqOptions] = useState(false);
   const [downloadProgressPct, setDownloadProgressPct] = useState<number | null>(null);
+  const [isDownloadingTrack, setIsDownloadingTrack] = useState(false);
   const [offlineSavedIds, setOfflineSavedIds] = useState<Set<string>>(
     () => new Set(readCachedOfflineTracks().map((t) => t.trackId || t.id))
   );
@@ -272,8 +269,9 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     syncOffline();
     window.addEventListener('travel-moods-offline-updated', syncOffline);
     window.addEventListener('travel-moods-romanize-updated', syncRomanize);
+    const offlineKey = track.track_id || (track.id !== 'placeholder' ? track.id : '');
     let handlePromise = addNativeDownloadProgressListener((ev) => {
-      if (track.track_id && ev.trackId === track.track_id) {
+      if (offlineKey && ev.trackId === offlineKey) {
         if (ev.status === 'downloading') {
           setDownloadProgressPct(ev.percent);
         } else {
@@ -286,7 +284,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
       window.removeEventListener('travel-moods-romanize-updated', syncRomanize);
       handlePromise.then((h) => h?.remove()).catch(() => {});
     };
-  }, [track.track_id]);
+  }, [track.track_id, track.id]);
 
   const toggleRomanizeLyrics = () => {
     const next = !romanizeLyrics;
@@ -311,58 +309,43 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     setShowShareOptions((prev) => !prev);
   };
 
+  const offlineLookupKey = track.track_id || (track.id !== 'placeholder' ? track.id : '');
   const isTrackDownloadedOffline = Boolean(
-    track.track_id && offlineSavedIds.has(track.track_id)
+    offlineLookupKey && offlineSavedIds.has(offlineLookupKey)
   );
+  const downloadableUrl = track.rawAudioUrl || track.audioUrl;
 
   const handleDownload = async () => {
-    const dlUrl = track.rawAudioUrl || track.audioUrl;
-    if (!dlUrl && !isTrackDownloadedOffline) return;
+    if ((!downloadableUrl && !isTrackDownloadedOffline) || isDownloadingTrack) return;
 
-    if (isNativeQueueAvailable() && track.track_id) {
-      if (isTrackDownloadedOffline) {
-        const removed = await removeOfflineTrackNative(track.track_id);
-        setShareToast(removed ? 'Removed offline download' : 'Could not remove offline file');
-        window.setTimeout(() => setShareToast(null), 2200);
-        return;
-      }
-      if (!dlUrl) return;
+    setIsDownloadingTrack(true);
+    if (isNativeQueueAvailable() && offlineLookupKey && !isTrackDownloadedOffline) {
       setDownloadProgressPct(0);
       setShareToast('Downloading for offline playback...');
-      try {
-        await downloadTrackOfflineNative({
-          trackId: track.track_id,
-          url: dlUrl,
-          title: track.title,
-          artist: track.artist,
-          album: track.album,
-          artworkUrl: track.coverUrl,
-          duration: track.duration,
-        });
-        setShareToast('Saved for offline playback ✓');
-      } catch {
-        setShareToast('Offline download failed');
-      } finally {
-        setDownloadProgressPct(null);
-        window.setTimeout(() => setShareToast(null), 2500);
-      }
-      return;
+    } else if (!isTrackDownloadedOffline) {
+      setShareToast('Preparing download...');
     }
 
-    if (!dlUrl) return;
-    const resolved = resolveApiUrl(dlUrl);
-    if (isNativeCapacitor()) {
-      Browser.open({ url: resolved }).catch(() => {
-        window.open(resolved, '_blank');
+    try {
+      const result = await triggerTrackDownload({
+        id: track.id,
+        trackId: track.track_id,
+        rawAudioUrl: track.rawAudioUrl,
+        audioUrl: track.audioUrl,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        artworkUrl: track.coverUrl,
+        duration: track.duration,
       });
-      return;
+      setShareToast(result.message);
+    } catch {
+      setShareToast(isNativeQueueAvailable() ? 'Offline download failed' : 'Download failed');
+    } finally {
+      setIsDownloadingTrack(false);
+      setDownloadProgressPct(null);
+      window.setTimeout(() => setShareToast(null), 2500);
     }
-    const a = document.createElement('a');
-    a.href = resolved;
-    a.download = `${track.title || 'track'}.mp4`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
   };
 
   const speeds = [0.5, 1, 1.5, 2];
@@ -705,7 +688,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           </button>
           <button
             type="button"
-            disabled={!track.audioUrl && !isTrackDownloadedOffline}
+            disabled={isDownloadingTrack || (!downloadableUrl && !isTrackDownloadedOffline)}
             onClick={handleDownload}
             className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-full transition-colors cursor-pointer disabled:opacity-40 ${
               isTrackDownloadedOffline
@@ -720,7 +703,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                 : 'Download'
             }
           >
-            {downloadProgressPct !== null ? (
+            {isDownloadingTrack || downloadProgressPct !== null ? (
               <Loader2 className="w-4 h-4 animate-spin" />
             ) : isTrackDownloadedOffline ? (
               <Check className="w-4 h-4" />
