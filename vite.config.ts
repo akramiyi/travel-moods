@@ -185,7 +185,7 @@ export default defineConfig(() => {
           skipWaiting: false,
           clientsClaim: false,
           cleanupOutdatedCaches: true,
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /\.html$/],
         },
         manifest: {
           name: 'Travel Moods — Personal Music Player',
