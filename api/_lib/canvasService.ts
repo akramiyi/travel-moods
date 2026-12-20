@@ -1,7 +1,11 @@
 // api/_lib/canvasService.ts
 // Looping Canvas / music-video resolver with strict title+artist matching & bounded LRU TTL cache.
 
-import { decodeHtml } from './jiosaavnDirect.js';
+import {
+  normalizeCanvasText,
+  isValidHttpsVideoUrl,
+  lookupItunesMusicVideo,
+} from './canvasMatcher.js';
 
 const JIOSAAVN_API = 'https://www.jiosaavn.com/api.php';
 const COMMON_HEADERS = {
@@ -35,7 +39,6 @@ function getCached(key: string): CanvasResolveResult | undefined {
     canvasCache.delete(key);
     return undefined;
   }
-  // Touch entry for LRU order
   canvasCache.delete(key);
   canvasCache.set(key, hit);
   return hit.data;
@@ -50,37 +53,6 @@ function setCached(key: string, data: CanvasResolveResult) {
     canvasCache.delete(oldestKey);
   }
   canvasCache.set(key, { data, expiry: Date.now() + ttl });
-}
-
-function normalizeText(value: string): string {
-  return decodeHtml(value || '')
-    .toLowerCase()
-    .replace(/\([^)]*\)/g, ' ')
-    .replace(/\[[^\]]*\]/g, ' ')
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function isAudioOnlyUrl(url: string): boolean {
-  return /\.(mp3|m4a|aac|ogg|opus|wav|flac)(\?|$)/i.test(url);
-}
-
-function isValidHttpsVideoUrl(url: unknown, requireVideoExt = false): string | null {
-  if (typeof url !== 'string') return null;
-  const trimmed = url.trim();
-  if (!trimmed.startsWith('https://')) return null;
-  if (isAudioOnlyUrl(trimmed)) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:') return null;
-    if (requireVideoExt && !/\.(mp4|m4v|webm|mov)(\?|$)/i.test(parsed.pathname)) {
-      return null;
-    }
-    return trimmed;
-  } catch {
-    return null;
-  }
 }
 
 async function resolveFromJioSaavnMoreInfo(trackId: string): Promise<string | null> {
@@ -179,95 +151,6 @@ async function resolveFromCanvasApiBase(
   return null;
 }
 
-function scoreItunesVideoMatch(
-  item: any,
-  targetBaseTitle: string,
-  targetArtists: string[]
-): number {
-  const candTitleRaw = String(item?.trackName || '');
-  const candBaseTitle = normalizeText(candTitleRaw);
-  const candArtistNorm = normalizeText(String(item?.artistName || ''));
-  if (!candBaseTitle) return 0;
-
-  let titleScore = 0;
-  if (candBaseTitle === targetBaseTitle) {
-    titleScore = 100;
-  } else if (
-    targetBaseTitle.length >= 4 &&
-    (candBaseTitle.startsWith(`${targetBaseTitle} `) || targetBaseTitle.startsWith(`${candBaseTitle} `))
-  ) {
-    titleScore = 70;
-  }
-  if (titleScore === 0) return 0;
-
-  // Reject live/remix/karaoke mismatches unless target explicitly asks for them
-  const rawLower = candTitleRaw.toLowerCase();
-  if (
-    !targetBaseTitle.includes('mix') &&
-    !targetBaseTitle.includes('remix') &&
-    /\b(remix|dance mix|karaoke|instrumental|cover|tribute|slowed|8d)\b/i.test(rawLower)
-  ) {
-    titleScore -= 25;
-  }
-
-  let artistMatched = targetArtists.length === 0;
-  if (targetArtists.length > 0 && candArtistNorm) {
-    for (const art of targetArtists) {
-      if (art.length >= 3 && (candArtistNorm.includes(art) || art.includes(candArtistNorm))) {
-        artistMatched = true;
-        titleScore += 30;
-        break;
-      }
-    }
-  }
-
-  return artistMatched ? titleScore : 0;
-}
-
-async function resolveFromItunesMusicVideo(title: string, artist: string): Promise<string | null> {
-  const cleanTitle = decodeHtml(title).trim();
-  const cleanArtist = decodeHtml(artist).trim();
-  const targetBaseTitle = normalizeText(cleanTitle);
-  if (!targetBaseTitle) return null;
-
-  const targetArtists = cleanArtist
-    .split(/[,&/]/)
-    .map((a) => normalizeText(a))
-    .filter((a) => a.length >= 3 && a !== 'unknown artist' && a !== 'various artists');
-
-  const primaryArtist = targetArtists[0] || '';
-  const query = `${cleanTitle} ${primaryArtist}`.trim();
-
-  try {
-    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(
-      query
-    )}&entity=musicVideo&limit=6`;
-    const res = await fetch(url, {
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(4500),
-    });
-    if (!res.ok) return null;
-    const data: any = await res.json();
-    const results = Array.isArray(data?.results) ? data.results : [];
-
-    let bestUrl: string | null = null;
-    let bestScore = 0;
-
-    for (const item of results) {
-      const preview = isValidHttpsVideoUrl(item?.previewUrl, true);
-      if (!preview) continue;
-      const score = scoreItunesVideoMatch(item, targetBaseTitle, targetArtists);
-      if (score >= 95 && score > bestScore) {
-        bestScore = score;
-        bestUrl = preview;
-      }
-    }
-    return bestUrl;
-  } catch {
-    return null;
-  }
-}
-
 export async function resolveCanvasVideo(options: {
   trackId?: string;
   title?: string;
@@ -283,7 +166,7 @@ export async function resolveCanvasVideo(options: {
     return { canvasUrl: null, source: null };
   }
 
-  const key = `${trackId}|${normalizeText(title)}|${normalizeText(artist)}`;
+  const key = `${trackId}|${normalizeCanvasText(title)}|${normalizeCanvasText(artist)}`;
   const cached = getCached(key);
   if (cached) return cached;
 
@@ -291,7 +174,6 @@ export async function resolveCanvasVideo(options: {
   if (existing) return existing;
 
   const task = (async (): Promise<CanvasResolveResult> => {
-    // 1. JioSaavn direct song details more_info video fields
     if (trackId) {
       const jioVideo = await resolveFromJioSaavnMoreInfo(trackId);
       if (jioVideo) {
@@ -301,7 +183,6 @@ export async function resolveCanvasVideo(options: {
       }
     }
 
-    // 2. Configurable CANVAS_API_BASE (e.g. Spotify Canvas resolver returning canvaz.scdn.co)
     if (canvasApiBase) {
       const customCanvas = await resolveFromCanvasApiBase(canvasApiBase, trackId, title, artist);
       if (customCanvas) {
@@ -311,9 +192,8 @@ export async function resolveCanvasVideo(options: {
       }
     }
 
-    // 3. Official Apple iTunes Music Video preview fallback with strict title+artist check
     if (title) {
-      const itunesVideo = await resolveFromItunesMusicVideo(title, artist);
+      const itunesVideo = await lookupItunesMusicVideo(title, artist, 4000);
       if (itunesVideo) {
         const result = { canvasUrl: itunesVideo, source: 'itunes-music-video' };
         setCached(key, result);

@@ -1,4 +1,5 @@
 import { resolveApiUrl } from './capacitorAudio';
+import { lookupItunesMusicVideo } from '../../api/_lib/canvasMatcher.js';
 
 interface CachedCanvasEntry {
   url: string | null;
@@ -59,16 +60,31 @@ export function fetchCanvasCached(
 
   const url = resolveApiUrl(`/api/music/canvas?${params.toString()}`);
 
-  const promise = fetch(url)
-    .then((r) => (r.ok ? r.json() : null))
-    .then((data) => {
-      const canvasUrl =
-        typeof data?.canvasUrl === 'string' && data.canvasUrl.trim().startsWith('https://')
-          ? data.canvasUrl.trim()
-          : null;
-      setCachedUrl(key, canvasUrl);
-      return canvasUrl;
-    })
+  const promise = (async (): Promise<string | null> => {
+    let canvasUrl: string | null = null;
+
+    // 1. Primary: backend /api/music/canvas (JioSaavn more_info + optional CANVAS_API_BASE + server iTunes)
+    try {
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data?.canvasUrl === 'string' && data.canvasUrl.trim().startsWith('https://')) {
+          canvasUrl = data.canvasUrl.trim();
+        }
+      }
+    } catch {
+      // Fall through cleanly to direct client fallback
+    }
+
+    // 2. Client fallback: official iTunes Music Video API (CORS Access-Control-Allow-Origin: *),
+    // needed on Cloudflare Workers where Apple blocks datacenter egress IPs.
+    if (!canvasUrl && cleanTitle) {
+      canvasUrl = await lookupItunesMusicVideo(cleanTitle, cleanArtist, 4500);
+    }
+
+    setCachedUrl(key, canvasUrl);
+    return canvasUrl;
+  })()
     .catch(() => null)
     .finally(() => {
       inFlightRequests.delete(key);
