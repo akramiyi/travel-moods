@@ -6,8 +6,17 @@ const RECENT_TRACKS_KEY = 'travel_moods_recent_tracks';
 const FEEDBACK_VERSION_KEY = 'tm_reco_feedback_version';
 const CACHE_KEY_PREFIX = 'tm_reco_cache_';
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const DECAY_HALF_SCALE_DAYS = 30;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const GENERIC_ARTISTS = new Set(['unknown artist', 'various artists', 'unknown', 'na', '']);
+
+export interface FeedbackEntry {
+  count: number;
+  updatedAt: number;
+}
+
+type StoredFeedbackMap = Record<string, number | FeedbackEntry>;
 
 function safeReadJson<T>(key: string, fallback: T): T {
   try {
@@ -42,7 +51,20 @@ export function splitTrackArtistKeys(artist: string): string[] {
     .split(/[,&/]/)
     .map((p) => normalizeArtistFeedbackKey(p))
     .filter((k) => k.length >= 2 && !GENERIC_ARTISTS.has(k));
-  return Array.from(new Set(keys)).slice(0, 3);
+  return Array.from(new Set(keys)).slice(0, 4);
+}
+
+export function computeDecayedWeight(raw: number | FeedbackEntry | undefined, now = Date.now()): number {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? Math.max(0, raw) : 0;
+  }
+  if (raw && typeof raw === 'object') {
+    const count = Number(raw.count || 0) || 0;
+    const updatedAt = Number(raw.updatedAt || now) || now;
+    const daysSince = Math.max(0, (now - updatedAt) / MS_PER_DAY);
+    return Number((count * Math.exp(-daysSince / DECAY_HALF_SCALE_DAYS)).toFixed(4));
+  }
+  return 0;
 }
 
 function getFeedbackVersion(): number {
@@ -70,12 +92,19 @@ function incrementArtistCount(storageKey: string, track?: Track): void {
   if (!track?.artist) return;
   const keys = splitTrackArtistKeys(track.artist);
   if (keys.length === 0) return;
-  const map = safeReadJson<Record<string, number>>(storageKey, {});
-  const current = typeof map === 'object' && map ? { ...map } : {};
+  const now = Date.now();
+  const raw = safeReadJson<StoredFeedbackMap>(storageKey, {});
+  const next: StoredFeedbackMap = typeof raw === 'object' && raw ? { ...raw } : {};
+
   for (const k of keys) {
-    current[k] = (Number(current[k] || 0) || 0) + 1;
+    const existing = next[k];
+    const decayedPrev = computeDecayedWeight(existing, now);
+    next[k] = {
+      count: Number((decayedPrev + 1).toFixed(4)),
+      updatedAt: now,
+    };
   }
-  safeWriteJson(storageKey, current);
+  safeWriteJson(storageKey, next);
   bumpFeedbackVersion();
 }
 
@@ -91,12 +120,73 @@ export function getArtistFeedbackMaps(): {
   likeCountsByArtist: Record<string, number>;
   skipCountsByArtist: Record<string, number>;
 } {
-  const likeRaw = safeReadJson<Record<string, number>>(LIKE_COUNT_KEY, {});
-  const skipRaw = safeReadJson<Record<string, number>>(SKIP_COUNT_KEY, {});
-  return {
-    likeCountsByArtist: typeof likeRaw === 'object' && likeRaw ? likeRaw : {},
-    skipCountsByArtist: typeof skipRaw === 'object' && skipRaw ? skipRaw : {},
-  };
+  const now = Date.now();
+  const rawLike = safeReadJson<StoredFeedbackMap>(LIKE_COUNT_KEY, {});
+  const rawSkip = safeReadJson<StoredFeedbackMap>(SKIP_COUNT_KEY, {});
+
+  const likeCountsByArtist: Record<string, number> = {};
+  for (const [k, v] of Object.entries(rawLike || {})) {
+    const w = computeDecayedWeight(v, now);
+    if (w > 0.001) likeCountsByArtist[k] = w;
+  }
+
+  const skipCountsByArtist: Record<string, number> = {};
+  for (const [k, v] of Object.entries(rawSkip || {})) {
+    const w = computeDecayedWeight(v, now);
+    if (w > 0.001) skipCountsByArtist[k] = w;
+  }
+
+  return { likeCountsByArtist, skipCountsByArtist };
+}
+
+export function scoreTrackWithFeedback(
+  track: Track,
+  likeCountsByArtist: Record<string, number>,
+  skipCountsByArtist: Record<string, number>
+): number {
+  const keys = splitTrackArtistKeys(track.artist || '');
+  let maxLike = 0;
+  let maxSkip = 0;
+  for (const k of keys) {
+    const lw = Number(likeCountsByArtist[k] || 0) || 0;
+    const sw = Number(skipCountsByArtist[k] || 0) || 0;
+    if (lw > maxLike) maxLike = lw;
+    if (sw > maxSkip) maxSkip = sw;
+  }
+  return maxLike * 0.1 - maxSkip * 0.2;
+}
+
+export function reRankPendingTracks(upcoming: Track[]): Track[] {
+  if (!Array.isArray(upcoming) || upcoming.length <= 1) return upcoming;
+  const { likeCountsByArtist, skipCountsByArtist } = getArtistFeedbackMaps();
+
+  const scored = upcoming.map((trk, originalIdx) => ({
+    track: trk,
+    primaryArtist: splitTrackArtistKeys(trk.artist || '')[0] || 'unknown',
+    score: scoreTrackWithFeedback(trk, likeCountsByArtist, skipCountsByArtist) - originalIdx * 0.005,
+  }));
+
+  scored.sort((a, b) => b.score - a.score);
+
+  // Preserve max-2 consecutive artist limit while applying live re-rank
+  const out: Track[] = [];
+  const deferred: typeof scored = [];
+  for (const item of scored) {
+    const len = out.length;
+    if (
+      len >= 2 &&
+      (splitTrackArtistKeys(out[len - 1].artist)[0] || 'unknown') === item.primaryArtist &&
+      (splitTrackArtistKeys(out[len - 2].artist)[0] || 'unknown') === item.primaryArtist
+    ) {
+      deferred.push(item);
+    } else {
+      out.push(item.track);
+    }
+  }
+  for (const item of deferred) {
+    out.push(item.track);
+  }
+  return out;
 }
 
 interface RecentEntry {
@@ -125,6 +215,25 @@ export function getRecentHistory(): { recentIds: string[]; recentTitles: string[
     recentIds: safe.map((x) => x?.id).filter(Boolean) as string[],
     recentTitles: safe.map((x) => x?.title).filter(Boolean) as string[],
   };
+}
+
+export function getLikedArtistsFromLibrary(): string[] {
+  const artists = new Set<string>();
+  const followed = safeReadJson<Array<{ name?: string }>>('travel_moods_liked_artists', []);
+  if (Array.isArray(followed)) {
+    for (const a of followed) {
+      if (a?.name) artists.add(normalizeArtistFeedbackKey(a.name));
+    }
+  }
+  const liked = safeReadJson<Track[]>('travel_moods_liked_songs', []);
+  if (Array.isArray(liked)) {
+    for (const t of liked.slice(0, 20)) {
+      for (const k of splitTrackArtistKeys(t?.artist || '')) {
+        artists.add(k);
+      }
+    }
+  }
+  return Array.from(artists).filter(Boolean).slice(0, 12);
 }
 
 export function getLikedGenresFromLibrary(): string[] {
@@ -204,7 +313,6 @@ export function setCachedRecommendations(trackId: string, tracks: Track[]): void
   const cleanId = (trackId || '').trim();
   if (!cleanId || !Array.isArray(tracks) || tracks.length === 0) return;
 
-  // Sweep expired recommendation cache keys to keep localStorage bounded
   try {
     if (typeof localStorage !== 'undefined') {
       const now = Date.now();

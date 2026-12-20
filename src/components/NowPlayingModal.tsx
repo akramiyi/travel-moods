@@ -24,10 +24,19 @@ import {
 import { Track } from '../types';
 import { AudioEqualizer, EQ_PRESETS, EqPresetKey } from '../utils/backgroundAudio';
 import { Browser } from '@capacitor/browser';
-import { isNativeCapacitor, resolveApiUrl } from '../utils/capacitorAudio';
+import {
+  isNativeCapacitor,
+  isNativeQueueAvailable,
+  resolveApiUrl,
+  downloadTrackOfflineNative,
+  removeOfflineTrackNative,
+  readCachedOfflineTracks,
+  addNativeDownloadProgressListener,
+} from '../utils/capacitorAudio';
 import { buildSongShareUrl, openWhatsAppShare, copyShareLink, nativeShare } from '../utils/shareUtils';
 import { fetchLyricsCached } from '../utils/lyricsCache';
 import { CanvasVideoArt } from './CanvasVideoArt';
+import { romanizeLyricsText } from '../utils/romanizeLyrics';
 
 interface SyncedLine {
   time: number;
@@ -182,8 +191,19 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [showFullLyrics, setShowFullLyrics] = useState(false);
   const [showLyrics, setShowLyrics] = useState(false);
+  const [romanizeLyrics, setRomanizeLyrics] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('travel_moods_romanize_lyrics') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [showSleepOptions, setShowSleepOptions] = useState(false);
   const [showEqOptions, setShowEqOptions] = useState(false);
+  const [downloadProgressPct, setDownloadProgressPct] = useState<number | null>(null);
+  const [offlineSavedIds, setOfflineSavedIds] = useState<Set<string>>(
+    () => new Set(readCachedOfflineTracks().map((t) => t.trackId || t.id))
+  );
   const [shareToast, setShareToast] = useState<string | null>(null);
   const [showShareOptions, setShowShareOptions] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
@@ -235,6 +255,47 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     }
   }, [activeLineIdx]);
 
+  useEffect(() => {
+    const syncRomanize = () => {
+      try {
+        setRomanizeLyrics(localStorage.getItem('travel_moods_romanize_lyrics') === 'true');
+      } catch {
+        // Ignore
+      }
+    };
+    const syncOffline = () => {
+      setOfflineSavedIds(new Set(readCachedOfflineTracks().map((t) => t.trackId || t.id)));
+    };
+    syncOffline();
+    window.addEventListener('travel-moods-offline-updated', syncOffline);
+    window.addEventListener('travel-moods-romanize-updated', syncRomanize);
+    let handlePromise = addNativeDownloadProgressListener((ev) => {
+      if (track.track_id && ev.trackId === track.track_id) {
+        if (ev.status === 'downloading') {
+          setDownloadProgressPct(ev.percent);
+        } else {
+          setDownloadProgressPct(null);
+        }
+      }
+    });
+    return () => {
+      window.removeEventListener('travel-moods-offline-updated', syncOffline);
+      window.removeEventListener('travel-moods-romanize-updated', syncRomanize);
+      handlePromise.then((h) => h?.remove()).catch(() => {});
+    };
+  }, [track.track_id]);
+
+  const toggleRomanizeLyrics = () => {
+    const next = !romanizeLyrics;
+    setRomanizeLyrics(next);
+    try {
+      localStorage.setItem('travel_moods_romanize_lyrics', String(next));
+      window.dispatchEvent(new CustomEvent('travel-moods-romanize-updated'));
+    } catch {
+      // Ignore
+    }
+  };
+
   if (!isOpen) return null;
 
   const getSongSharePayload = () => {
@@ -247,8 +308,44 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     setShowShareOptions((prev) => !prev);
   };
 
-  const handleDownload = () => {
+  const isTrackDownloadedOffline = Boolean(
+    track.track_id && offlineSavedIds.has(track.track_id)
+  );
+
+  const handleDownload = async () => {
     const dlUrl = track.rawAudioUrl || track.audioUrl;
+    if (!dlUrl && !isTrackDownloadedOffline) return;
+
+    if (isNativeQueueAvailable() && track.track_id) {
+      if (isTrackDownloadedOffline) {
+        const removed = await removeOfflineTrackNative(track.track_id);
+        setShareToast(removed ? 'Removed offline download' : 'Could not remove offline file');
+        window.setTimeout(() => setShareToast(null), 2200);
+        return;
+      }
+      if (!dlUrl) return;
+      setDownloadProgressPct(0);
+      setShareToast('Downloading for offline playback...');
+      try {
+        await downloadTrackOfflineNative({
+          trackId: track.track_id,
+          url: dlUrl,
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          artworkUrl: track.coverUrl,
+          duration: track.duration,
+        });
+        setShareToast('Saved for offline playback ✓');
+      } catch {
+        setShareToast('Offline download failed');
+      } finally {
+        setDownloadProgressPct(null);
+        window.setTimeout(() => setShareToast(null), 2500);
+      }
+      return;
+    }
+
     if (!dlUrl) return;
     const resolved = resolveApiUrl(dlUrl);
     if (isNativeCapacitor()) {
@@ -388,7 +485,9 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                           : 'opacity-0 scale-90 text-xs text-white/70 pointer-events-none'
                       }`}
                     >
-                      <span className="truncate max-w-full px-2">{line.text}</span>
+                      <span className="truncate max-w-full px-2">
+                        {romanizeLyrics ? romanizeLyricsText(line.text) : line.text}
+                      </span>
                     </button>
                   );
                 })}
@@ -561,8 +660,8 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           </div>
         )}
 
-        {/* Utility Row: Speed, Sleep Timer, Download, Share */}
-        <div className="flex items-center justify-between flex-wrap gap-2 pt-1">
+        {/* Utility Row: Speed, Crossfade, EQ, Sleep Timer, Lyrics, Download, Share */}
+        <div className="flex items-center justify-between flex-wrap gap-1.5 pt-1">
           <button
             type="button"
             onClick={() => {
@@ -575,7 +674,41 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setShowSleepOptions((p) => !p)}
+            onClick={onToggleCrossfade}
+            aria-label="Toggle Crossfade"
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-mono cursor-pointer transition-colors ${
+              crossfadeEnabled
+                ? 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/40'
+                : 'bg-white/10 hover:bg-white/20 text-white'
+            }`}
+            title={crossfadeEnabled ? 'Crossfade ON (3s)' : 'Crossfade OFF'}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{crossfadeEnabled ? 'Fade ON' : 'Fade'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowSleepOptions(false);
+              setShowEqOptions((p) => !p);
+            }}
+            aria-label="Equalizer"
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-mono cursor-pointer transition-colors ${
+              eqPreset !== 'flat' || showEqOptions
+                ? 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/40'
+                : 'bg-white/10 hover:bg-white/20 text-white'
+            }`}
+            title="Equalizer Presets"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>{eqPreset !== 'flat' ? EQ_PRESETS[eqPreset].label.split(' ')[0] : 'EQ'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowEqOptions(false);
+              setShowSleepOptions((p) => !p);
+            }}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-mono cursor-pointer"
           >
             <Timer className="w-3.5 h-3.5" />
@@ -596,12 +729,31 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           </button>
           <button
             type="button"
-            disabled={!track.audioUrl}
+            disabled={!track.audioUrl && !isTrackDownloadedOffline}
             onClick={handleDownload}
-            className="p-2 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-40 cursor-pointer"
-            title="Download"
+            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-full transition-colors cursor-pointer disabled:opacity-40 ${
+              isTrackDownloadedOffline
+                ? 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/40'
+                : 'bg-white/10 hover:bg-white/20 text-white'
+            }`}
+            title={
+              isTrackDownloadedOffline
+                ? 'Saved offline (tap to remove)'
+                : isNativeQueueAvailable()
+                ? 'Save for offline playback'
+                : 'Download'
+            }
           >
-            <Download className="w-4 h-4" />
+            {downloadProgressPct !== null ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : isTrackDownloadedOffline ? (
+              <Check className="w-4 h-4" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+            {downloadProgressPct !== null && (
+              <span className="text-[10px] font-mono">{downloadProgressPct}%</span>
+            )}
           </button>
           <button
             type="button"
@@ -665,20 +817,34 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         {/* Lyrics Poster Style Card (Only when Show Lyrics is ON) */}
         {showLyrics && (
         <div className="rounded-2xl bg-black/35 border border-white/15 p-4 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-emerald-400" />
               <span className="text-xs font-mono uppercase tracking-wider text-white/80">
                 Lyrics preview
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowFullLyrics((p) => !p)}
-              className="text-xs font-mono px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 cursor-pointer"
-            >
-              {showFullLyrics ? 'Compact' : 'Expand'}
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={toggleRomanizeLyrics}
+                className={`text-xs font-mono px-2.5 py-1 rounded-full cursor-pointer transition-colors ${
+                  romanizeLyrics
+                    ? 'bg-emerald-500 text-black font-bold'
+                    : 'bg-white/10 hover:bg-white/20 text-white'
+                }`}
+                title="Romanize Hindi/Devanagari lyrics to Hinglish"
+              >
+                {romanizeLyrics ? 'Hinglish ON' : 'Hinglish'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowFullLyrics((p) => !p)}
+                className="text-xs font-mono px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 cursor-pointer"
+              >
+                {showFullLyrics ? 'Compact' : 'Expand'}
+              </button>
+            </div>
           </div>
 
           {lyricsLoading ? (
@@ -725,7 +891,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                         : 'text-sm text-white/80'
                     }`}
                   >
-                    {line.text}
+                    {romanizeLyrics ? romanizeLyricsText(line.text) : line.text}
                   </button>
                 );
               })}
@@ -736,7 +902,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                 showFullLyrics ? 'max-h-96' : 'max-h-48'
               }`}
             >
-              {plainLyrics}
+              {romanizeLyrics ? romanizeLyricsText(plainLyrics) : plainLyrics}
             </pre>
           ) : (
             <p className="text-xs text-white/50 py-3 text-center">

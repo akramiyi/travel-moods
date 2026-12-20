@@ -11,6 +11,9 @@ import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.media.audiofx.BassBoost;
+import android.media.audiofx.Equalizer;
+import android.media.audiofx.Virtualizer;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -115,6 +118,19 @@ public class NativeQueueService extends MediaSessionService {
     private volatile float userVolume = 1.0f;
     private volatile boolean userExplicitPause = true;
 
+    private Equalizer audioEqualizer;
+    private BassBoost bassBoost;
+    private Virtualizer virtualizer;
+    private volatile String currentEqPreset = "flat";
+    private volatile int attachedAudioSessionId = -1;
+
+    private volatile boolean crossfadeEnabled = false;
+    private volatile long crossfadeDurationMs = 3000L;
+    private volatile float crossfadeFactor = 1.0f;
+    private volatile long fadeInUntilMs = 0L;
+    private volatile long fadeInDurationMs = 2000L;
+    private boolean crossfadeTickerScheduled = false;
+
     private volatile String apiBaseUrl = "https://travel-moods.pages.dev";
     private volatile boolean topUpInFlight = false;
 
@@ -137,12 +153,71 @@ public class NativeQueueService extends MediaSessionService {
         if (svc == null) return;
         float clamped = Math.max(0.0f, Math.min(1.0f, volume));
         svc.userVolume = clamped;
+        svc.mainHandler.post(svc::applyEffectiveVolume);
+    }
+
+    @OptIn(markerClass = UnstableApi.class)
+    public static void setEqualizerPreset(@Nullable String preset) {
+        String normalized = (preset == null || preset.trim().isEmpty())
+                ? "flat"
+                : preset.trim().toLowerCase(java.util.Locale.ROOT);
+        NativeQueueService svc = instance;
+        if (svc == null) return;
+        svc.currentEqPreset = normalized;
         svc.mainHandler.post(() -> {
             if (svc.player != null) {
-                float effective = "duck".equals(svc.audioFocusLossReason) ? clamped * 0.3f : clamped;
-                svc.player.setVolume(effective);
+                int sid = svc.player.getAudioSessionId();
+                svc.applyEqPresetInternal(sid);
             }
         });
+    }
+
+    public static void setCrossfadeConfig(boolean enabled, long durationMs) {
+        NativeQueueService svc = instance;
+        if (svc == null) return;
+        svc.crossfadeEnabled = enabled;
+        svc.crossfadeDurationMs = Math.max(1000L, Math.min(6000L, durationMs));
+        svc.mainHandler.post(() -> {
+            if (!enabled) {
+                svc.fadeInUntilMs = 0L;
+                svc.crossfadeFactor = 1.0f;
+                svc.applyEffectiveVolume();
+            } else {
+                svc.scheduleCrossfadeTickIfNeeded();
+            }
+        });
+    }
+
+    public static boolean handleWidgetAction(@NonNull String action) {
+        NativeQueueService svc = instance;
+        if (svc == null || svc.player == null) return false;
+        svc.mainHandler.post(() -> {
+            if (svc.player == null || svc.player.getMediaItemCount() == 0) return;
+            if (TravelMoodsWidgetProvider.ACTION_PLAY_PAUSE.equals(action)) {
+                if (svc.player.getPlayWhenReady()) {
+                    svc.userExplicitPause = true;
+                    svc.player.pause();
+                } else {
+                    svc.userExplicitPause = false;
+                    svc.audioFocusLossReason = "none";
+                    svc.requestAudioFocus();
+                    if (svc.player.getPlaybackState() == Player.STATE_IDLE) {
+                        svc.player.prepare();
+                    }
+                    svc.player.play();
+                }
+            } else if (TravelMoodsWidgetProvider.ACTION_NEXT.equals(action)) {
+                svc.userExplicitPause = false;
+                svc.audioFocusLossReason = "none";
+                svc.requestAudioFocus();
+                if (svc.player.hasNextMediaItem()) {
+                    svc.player.seekToNextMediaItem();
+                    svc.player.play();
+                }
+            }
+            svc.updateWidgetState();
+        });
+        return true;
     }
 
     public static void setUserExplicitPause(boolean paused) {
@@ -163,9 +238,7 @@ public class NativeQueueService extends MediaSessionService {
         svc.audioFocusLossReason = "none";
         svc.mainHandler.post(() -> {
             svc.requestAudioFocus();
-            if (svc.player != null) {
-                svc.player.setVolume(svc.userVolume);
-            }
+            svc.applyEffectiveVolume();
         });
     }
 
@@ -363,7 +436,7 @@ public class NativeQueueService extends MediaSessionService {
 
                 case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
                     audioFocusLossReason = "duck";
-                    player.setVolume(userVolume * 0.3f);
+                    applyEffectiveVolume();
                     notifyFocusChanged("duck", player.isPlaying());
                     break;
 
@@ -379,7 +452,7 @@ public class NativeQueueService extends MediaSessionService {
                 case AudioManager.AUDIOFOCUS_GAIN:
                     String prevReason = audioFocusLossReason;
                     audioFocusLossReason = "none";
-                    player.setVolume(userVolume);
+                    applyEffectiveVolume();
                     if ("transient".equals(prevReason) && wasPlayingBeforeTransientLoss && !userExplicitPause) {
                         wasPlayingBeforeTransientLoss = false;
                         if (player.getPlaybackState() == Player.STATE_IDLE && player.getMediaItemCount() > 0) {
@@ -553,11 +626,30 @@ public class NativeQueueService extends MediaSessionService {
         });
     }
 
+    @OptIn(markerClass = UnstableApi.class)
     private void setupPlayerListeners() {
         player.addListener(new Player.Listener() {
+            @OptIn(markerClass = UnstableApi.class)
+            @Override
+            public void onAudioSessionIdChanged(int audioSessionId) {
+                applyEqPresetInternal(audioSessionId);
+            }
+
             @Override
             public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
+                if (crossfadeEnabled
+                        && (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+                        || reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)) {
+                    fadeInUntilMs = System.currentTimeMillis() + fadeInDurationMs;
+                    crossfadeFactor = 0.25f;
+                    applyEffectiveVolume();
+                    scheduleCrossfadeTickIfNeeded();
+                } else {
+                    crossfadeFactor = 1.0f;
+                    applyEffectiveVolume();
+                }
                 triggerDeepQueueTopUpIfNeeded();
+                updateWidgetState();
             }
 
             @Override
@@ -565,17 +657,23 @@ public class NativeQueueService extends MediaSessionService {
                 if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
                     pausedDueToNoisy = true;
                     pausedDueToNoisyAtMs = System.currentTimeMillis();
+                } else if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                    userExplicitPause = true;
                 } else if (playWhenReady) {
                     pausedDueToNoisy = false;
                     userExplicitPause = false;
                     requestAudioFocus();
                 }
                 updateLocks(playWhenReady);
+                updateWidgetState();
+                scheduleCrossfadeTickIfNeeded();
             }
 
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
                 updateLocks(isPlaying || (player != null && player.getPlayWhenReady()));
+                updateWidgetState();
+                scheduleCrossfadeTickIfNeeded();
             }
 
             @Override
@@ -756,6 +854,18 @@ public class NativeQueueService extends MediaSessionService {
     @Nullable
     private MediaItem resolveTrackDirect(PendingTrackInfo info) {
         try {
+            String offlineUri = OfflineAudioStore.getOfflineUriString(this, info.trackId);
+            if (offlineUri != null && !offlineUri.isEmpty()) {
+                return buildEnrichedMediaItem(
+                        info.trackId,
+                        offlineUri,
+                        info.title,
+                        info.artist,
+                        info.album,
+                        info.artworkUrl
+                );
+            }
+
             String endpoint = apiBaseUrl + "/api/music/resolve?id=" + URLEncoder.encode(info.trackId, "UTF-8");
             String body = httpGet(endpoint);
             if (body == null || body.isEmpty()) return null;
@@ -772,21 +882,41 @@ public class NativeQueueService extends MediaSessionService {
             String artwork = tr.optString("coverUrl", "");
             if (artwork.isEmpty() && info.artworkUrl != null) artwork = info.artworkUrl;
 
-            MediaMetadata.Builder meta = new MediaMetadata.Builder()
-                    .setTitle(title)
-                    .setArtist(artist)
-                    .setAlbumTitle(album);
-            if (!artwork.isEmpty()) {
-                meta.setArtworkUri(Uri.parse(artwork));
-            }
-            return new MediaItem.Builder()
-                    .setMediaId(info.trackId)
-                    .setUri(audioUrl)
-                    .setMediaMetadata(meta.build())
-                    .build();
+            return buildEnrichedMediaItem(info.trackId, audioUrl, title, artist, album, artwork);
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    private static MediaItem buildEnrichedMediaItem(
+            String trackId,
+            String uri,
+            String title,
+            String artist,
+            String album,
+            String artwork) {
+        String safeTitle = (title != null && !title.isEmpty()) ? title : "Travel Moods";
+        String safeArtist = (artist != null && !artist.isEmpty()) ? artist : "Travel Moods";
+        String safeAlbum = (album != null && !album.isEmpty()) ? album : "Travel Moods";
+
+        MediaMetadata.Builder meta = new MediaMetadata.Builder()
+                .setTitle(safeTitle)
+                .setDisplayTitle(safeTitle)
+                .setArtist(safeArtist)
+                .setSubtitle(safeArtist)
+                .setAlbumTitle(safeAlbum)
+                .setAlbumArtist(safeArtist)
+                .setIsPlayable(true)
+                .setIsBrowsable(false)
+                .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC);
+        if (artwork != null && !artwork.isEmpty()) {
+            meta.setArtworkUri(Uri.parse(artwork));
+        }
+        return new MediaItem.Builder()
+                .setMediaId(trackId)
+                .setUri(uri)
+                .setMediaMetadata(meta.build())
+                .build();
     }
 
     private List<PendingTrackInfo> fetchSuggestionsDirect(String seedTrackId, int limit) {
@@ -890,10 +1020,226 @@ public class NativeQueueService extends MediaSessionService {
         }
     }
 
+    private void applyEffectiveVolume() {
+        if (player == null) return;
+        float focusFactor = "duck".equals(audioFocusLossReason) ? 0.3f : 1.0f;
+        float effective = Math.max(0.0f, Math.min(1.0f, userVolume * focusFactor * crossfadeFactor));
+        player.setVolume(effective);
+    }
+
+    private final Runnable crossfadeTickRunnable = new Runnable() {
+        @Override
+        public void run() {
+            crossfadeTickerScheduled = false;
+            if (player == null || !crossfadeEnabled || !player.isPlaying()) {
+                if (crossfadeFactor != 1.0f) {
+                    crossfadeFactor = 1.0f;
+                    applyEffectiveVolume();
+                }
+                return;
+            }
+            long now = System.currentTimeMillis();
+            long pos = player.getCurrentPosition();
+            long dur = player.getDuration();
+            float targetFactor = 1.0f;
+
+            if (now < fadeInUntilMs && fadeInDurationMs > 0) {
+                long elapsedIn = fadeInDurationMs - (fadeInUntilMs - now);
+                targetFactor = Math.max(0.25f, Math.min(1.0f, (float) elapsedIn / fadeInDurationMs));
+            } else if (player.hasNextMediaItem()
+                    && dur != C.TIME_UNSET
+                    && dur > 15_000L
+                    && pos >= 0L) {
+                long remaining = dur - pos;
+                if (remaining > 0L && remaining <= crossfadeDurationMs) {
+                    targetFactor = Math.max(0.15f, Math.min(1.0f, (float) remaining / crossfadeDurationMs));
+                }
+            }
+
+            if (Math.abs(targetFactor - crossfadeFactor) > 0.02f || targetFactor == 1.0f) {
+                crossfadeFactor = targetFactor;
+                applyEffectiveVolume();
+            }
+
+            crossfadeTickerScheduled = true;
+            mainHandler.postDelayed(this, 150L);
+        }
+    };
+
+    private void scheduleCrossfadeTickIfNeeded() {
+        if (crossfadeEnabled && player != null && player.isPlaying() && !crossfadeTickerScheduled) {
+            crossfadeTickerScheduled = true;
+            mainHandler.post(crossfadeTickRunnable);
+        } else if ((!crossfadeEnabled || player == null || !player.getPlayWhenReady()) && crossfadeFactor != 1.0f) {
+            fadeInUntilMs = 0L;
+            crossfadeFactor = 1.0f;
+            applyEffectiveVolume();
+        }
+    }
+
+    @OptIn(markerClass = UnstableApi.class)
+    private void applyEqPresetInternal(int sessionId) {
+        if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) return;
+
+        if (attachedAudioSessionId != sessionId) {
+            releaseAudioEffects();
+            attachedAudioSessionId = sessionId;
+            try {
+                audioEqualizer = new Equalizer(0, sessionId);
+            } catch (Throwable ignored) {
+                audioEqualizer = null;
+            }
+            try {
+                bassBoost = new BassBoost(0, sessionId);
+            } catch (Throwable ignored) {
+                bassBoost = null;
+            }
+            try {
+                virtualizer = new Virtualizer(0, sessionId);
+            } catch (Throwable ignored) {
+                virtualizer = null;
+            }
+        }
+
+        if ("flat".equals(currentEqPreset)) {
+            setAudioEffectsEnabled(false);
+            return;
+        }
+
+        float[] presetGains;
+        short bassStrength = 0;
+        short virtStrength = 0;
+        switch (currentEqPreset) {
+            case "bass":
+                presetGains = new float[]{6f, 1f, 2f};
+                bassStrength = 700;
+                virtStrength = 150;
+                break;
+            case "vocal":
+                presetGains = new float[]{-2f, 5f, 3f};
+                bassStrength = 100;
+                virtStrength = 250;
+                break;
+            case "chill":
+                presetGains = new float[]{3f, -2f, -3f};
+                bassStrength = 350;
+                virtStrength = 450;
+                break;
+            default:
+                presetGains = new float[]{0f, 0f, 0f};
+                break;
+        }
+
+        if (audioEqualizer != null) {
+            try {
+                short bands = audioEqualizer.getNumberOfBands();
+                short[] range = audioEqualizer.getBandLevelRange();
+                short minLvl = range[0];
+                short maxLvl = range[1];
+                for (short b = 0; b < bands; b++) {
+                    int centerFreqMHz = audioEqualizer.getCenterFreq(b);
+                    float gainDb;
+                    if (centerFreqMHz < 300_000) {
+                        gainDb = presetGains[0];
+                    } else if (centerFreqMHz < 2_500_000) {
+                        gainDb = presetGains[1];
+                    } else {
+                        gainDb = presetGains[2];
+                    }
+                    int mb = Math.round((gainDb / 12.0f) * maxLvl);
+                    short clamped = (short) Math.max(minLvl, Math.min(maxLvl, mb));
+                    audioEqualizer.setBandLevel(b, clamped);
+                }
+                audioEqualizer.setEnabled(true);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (bassBoost != null) {
+            try {
+                if (bassStrength > 0 && bassBoost.getStrengthSupported()) {
+                    bassBoost.setStrength(bassStrength);
+                    bassBoost.setEnabled(true);
+                } else {
+                    bassBoost.setEnabled(false);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (virtualizer != null) {
+            try {
+                if (virtStrength > 0 && virtualizer.getStrengthSupported()) {
+                    virtualizer.setStrength(virtStrength);
+                    virtualizer.setEnabled(true);
+                } else {
+                    virtualizer.setEnabled(false);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void setAudioEffectsEnabled(boolean enabled) {
+        try {
+            if (audioEqualizer != null) audioEqualizer.setEnabled(enabled);
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (bassBoost != null) bassBoost.setEnabled(enabled);
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (virtualizer != null) virtualizer.setEnabled(enabled);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void releaseAudioEffects() {
+        attachedAudioSessionId = -1;
+        try {
+            if (audioEqualizer != null) {
+                audioEqualizer.release();
+                audioEqualizer = null;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (bassBoost != null) {
+                bassBoost.release();
+                bassBoost = null;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (virtualizer != null) {
+                virtualizer.release();
+                virtualizer = null;
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void updateWidgetState() {
+        try {
+            MediaItem item = player != null ? player.getCurrentMediaItem() : null;
+            String title = (item != null && item.mediaMetadata.title != null)
+                    ? item.mediaMetadata.title.toString()
+                    : "Travel Moods";
+            String artist = (item != null && item.mediaMetadata.artist != null)
+                    ? item.mediaMetadata.artist.toString()
+                    : "Tap to listen";
+            boolean playing = player != null && player.getPlayWhenReady() && item != null;
+            TravelMoodsWidgetProvider.updateWidgets(getApplicationContext(), title, artist, playing);
+        } catch (Throwable ignored) {
+        }
+    }
+
     @Override
     public void onDestroy() {
         instance = null;
         eventListener = null;
+        mainHandler.removeCallbacks(crossfadeTickRunnable);
+        crossfadeTickerScheduled = false;
+        releaseAudioEffects();
         updateLocks(false);
         abandonAudioFocus();
         if (audioManager != null && audioDeviceCallback != null) {

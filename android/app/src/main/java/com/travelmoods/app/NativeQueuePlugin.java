@@ -2,6 +2,7 @@ package com.travelmoods.app;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -11,6 +12,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.speech.RecognizerIntent;
+import androidx.activity.result.ActivityResult;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
@@ -26,6 +29,7 @@ import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.google.common.util.concurrent.ListenableFuture;
 import org.json.JSONException;
@@ -269,10 +273,11 @@ public class NativeQueuePlugin extends Plugin {
         for (int i = 0; i < arr.length(); i++) {
             try {
                 JSONObject obj = arr.getJSONObject(i);
-                String url = obj.optString("url", "");
-                if (url.isEmpty()) continue;
                 String id = obj.optString("trackId", "");
                 if (id.isEmpty()) id = obj.optString("id", "track_" + i);
+                String offlineUri = OfflineAudioStore.getOfflineUriString(getContext(), id);
+                String url = (offlineUri != null && !offlineUri.isEmpty()) ? offlineUri : obj.optString("url", "");
+                if (url.isEmpty()) continue;
                 String title = obj.optString("title", "Travel Moods");
                 String artist = obj.optString("artist", "Travel Moods");
                 String album = obj.optString("album", "Travel Moods");
@@ -280,8 +285,14 @@ public class NativeQueuePlugin extends Plugin {
 
                 MediaMetadata.Builder metaBuilder = new MediaMetadata.Builder()
                         .setTitle(title)
+                        .setDisplayTitle(title)
                         .setArtist(artist)
-                        .setAlbumTitle(album);
+                        .setSubtitle(artist)
+                        .setAlbumTitle(album)
+                        .setAlbumArtist(artist)
+                        .setIsPlayable(true)
+                        .setIsBrowsable(false)
+                        .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC);
                 if (!artwork.isEmpty()) {
                     metaBuilder.setArtworkUri(Uri.parse(artwork));
                 }
@@ -664,6 +675,141 @@ public class NativeQueuePlugin extends Plugin {
             } catch (Throwable err2) {
                 call.reject("Could not open Data Saver settings");
             }
+        }
+    }
+
+    @PluginMethod
+    public void setEqualizerPreset(PluginCall call) {
+        String preset = call.getString("preset", "flat");
+        NativeQueueService.setEqualizerPreset(preset);
+        call.resolve(new JSObject().put("preset", preset));
+    }
+
+    @PluginMethod
+    public void setCrossfade(PluginCall call) {
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        Integer durObj = call.getInt("durationMs", 3000);
+        long durationMs = durObj != null ? durObj.longValue() : 3000L;
+        NativeQueueService.setCrossfadeConfig(enabled, durationMs);
+        call.resolve(new JSObject().put("enabled", enabled).put("durationMs", durationMs));
+    }
+
+    @PluginMethod
+    public void downloadTrackOffline(PluginCall call) {
+        String trackId = call.getString("trackId", "");
+        String url = call.getString("url", "");
+        String title = call.getString("title", "Travel Moods");
+        String artist = call.getString("artist", "Travel Moods");
+        String album = call.getString("album", "Travel Moods");
+        String artworkUrl = call.getString("artworkUrl", "");
+        String duration = call.getString("duration", "0:00");
+        if (trackId == null || trackId.trim().isEmpty() || url == null || url.trim().isEmpty()) {
+            call.reject("Missing trackId or download URL");
+            return;
+        }
+        OfflineAudioStore.downloadTrack(
+                getContext(),
+                trackId,
+                url,
+                title != null ? title : "Travel Moods",
+                artist != null ? artist : "Travel Moods",
+                album != null ? album : "Travel Moods",
+                artworkUrl != null ? artworkUrl : "",
+                duration != null ? duration : "0:00",
+                new OfflineAudioStore.DownloadCallback() {
+                    @Override
+                    public void onProgress(String id, int percent, long bytesDownloaded, long totalBytes) {
+                        JSObject ev = new JSObject();
+                        ev.put("trackId", id);
+                        ev.put("percent", percent);
+                        ev.put("status", "downloading");
+                        ev.put("bytesDownloaded", bytesDownloaded);
+                        ev.put("totalBytes", totalBytes);
+                        notifyListeners("downloadProgress", ev);
+                    }
+
+                    @Override
+                    public void onComplete(JSONObject trackEntry) {
+                        mainHandler.post(() -> {
+                            try {
+                                JSObject trackObj = JSObject.fromJSONObject(trackEntry);
+                                JSObject ev = new JSObject();
+                                ev.put("trackId", trackEntry.optString("trackId"));
+                                ev.put("percent", 100);
+                                ev.put("status", "completed");
+                                ev.put("track", trackObj);
+                                notifyListeners("downloadProgress", ev);
+                                call.resolve(new JSObject().put("ok", true).put("track", trackObj));
+                            } catch (Throwable err) {
+                                call.reject("Failed to serialize offline track");
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onError(String id, String message) {
+                        mainHandler.post(() -> {
+                            JSObject ev = new JSObject();
+                            ev.put("trackId", id);
+                            ev.put("percent", 0);
+                            ev.put("status", "error");
+                            ev.put("message", message);
+                            notifyListeners("downloadProgress", ev);
+                            call.reject(message);
+                        });
+                    }
+                }
+        );
+    }
+
+    @PluginMethod
+    public void getOfflineTracks(PluginCall call) {
+        try {
+            org.json.JSONArray arr = OfflineAudioStore.listOfflineTracks(getContext());
+            JSArray jsArr = JSArray.from(arr.toString());
+            JSObject res = new JSObject();
+            res.put("tracks", jsArr);
+            call.resolve(res);
+        } catch (Throwable err) {
+            call.resolve(new JSObject().put("tracks", new JSArray()));
+        }
+    }
+
+    @PluginMethod
+    public void removeOfflineTrack(PluginCall call) {
+        String trackId = call.getString("trackId", "");
+        boolean removed = OfflineAudioStore.removeOfflineTrack(getContext(), trackId);
+        call.resolve(new JSObject().put("removed", removed));
+    }
+
+    @PluginMethod
+    public void startVoiceSearch(PluginCall call) {
+        Activity act = getActivity();
+        if (act == null) {
+            call.reject("Activity unavailable");
+            return;
+        }
+        try {
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak song, artist, or mood");
+            startActivityForResult(call, intent, "handleVoiceSearchResult");
+        } catch (ActivityNotFoundException err) {
+            call.reject("Voice search not available on this device");
+        } catch (Throwable err) {
+            call.reject("Could not launch voice search");
+        }
+    }
+
+    @ActivityCallback
+    private void handleVoiceSearchResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
+            ArrayList<String> matches = result.getData().getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            String query = (matches != null && !matches.isEmpty()) ? matches.get(0) : "";
+            call.resolve(new JSObject().put("transcript", query));
+        } else {
+            call.resolve(new JSObject().put("transcript", ""));
         }
     }
 

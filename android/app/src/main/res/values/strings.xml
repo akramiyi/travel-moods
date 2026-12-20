@@ -4,4 +4,9 @@
     <string name="title_activity_main">Travel Moods</string>
     <string name="package_name">com.travelmoods.app</string>
     <string name="custom_url_scheme">com.travelmoods.app</string>
+    <string name="widget_default_title">Travel Moods</string>
+    <string name="widget_default_artist">Tap to listen</string>
+    <string name="widget_play_pause_desc">Play or Pause</string>
+    <string name="widget_next_desc">Next Song</string>
+    <string name="widget_description">Quick playback controls for Travel Moods</string>
 </resources>

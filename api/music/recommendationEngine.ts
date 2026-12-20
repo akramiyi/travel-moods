@@ -1,6 +1,7 @@
 // api/music/recommendationEngine.ts
-// Hybrid 5-channel Spotify-style music recommendation engine with strict variant filtering,
-// implicit artist feedback scoring, max-2 consecutive artist diversity, and round-robin interleaving.
+// Hybrid 6-channel (5 core + Discovery) Spotify-style recommendation engine v2:
+// time-decayed feedback, context-aware time-of-day mood, collab boost, discovery channel,
+// stronger duration/variant/album-diversity filtering, and round-robin interleaving.
 
 import {
   decodeHtml,
@@ -12,7 +13,7 @@ import {
   getPlaylistByIdDirect,
 } from '../_lib/jiosaavnDirect.js';
 
-export type RecommendationChannel = 'A' | 'B' | 'C' | 'D' | 'E';
+export type RecommendationChannel = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 
 export interface RecommendationTrack {
   id: string;
@@ -32,6 +33,11 @@ export interface RecommendationTrack {
   language?: string;
 }
 
+export interface FeedbackEntryInput {
+  count: number;
+  updatedAt: number;
+}
+
 export interface RecommendationRequestInput {
   trackId?: string;
   title?: string;
@@ -41,11 +47,13 @@ export interface RecommendationRequestInput {
   language?: string;
   genre?: string;
   mood?: string;
+  localHour?: number;
   recentIds?: string[];
   recentTitles?: string[];
-  likeCountsByArtist?: Record<string, number>;
-  skipCountsByArtist?: Record<string, number>;
+  likeCountsByArtist?: Record<string, number | FeedbackEntryInput>;
+  skipCountsByArtist?: Record<string, number | FeedbackEntryInput>;
   likedGenres?: string[];
+  likedArtists?: string[];
   limit?: number;
 }
 
@@ -56,6 +64,7 @@ export interface RecommendationResponsePayload {
     language: string;
     year: string;
     mood: string;
+    contextMood: string;
     filteredOutCount: number;
   };
 }
@@ -63,16 +72,19 @@ export interface RecommendationResponsePayload {
 const CHANNEL_WEIGHTS: Record<RecommendationChannel, number> = {
   A: 0.4, // Same Artist
   B: 0.25, // Co-occurrence / Similar tracks
-  C: 0.2, // Genre / Mood / Language
+  C: 0.2, // Genre / Mood / Context Language
   D: 0.1, // Trending / Popular
   E: 0.05, // Metadata Similar (Year + Language)
+  F: 0.08, // Discovery (Fresh / Underrated tracks)
 };
 
-const CHANNEL_ORDER: RecommendationChannel[] = ['A', 'B', 'C', 'D', 'E'];
-const WEIGHTED_ROUND_ROBIN_SEQUENCE: RecommendationChannel[] = ['A', 'B', 'C', 'A', 'B', 'D', 'C', 'E'];
+const CHANNEL_ORDER: RecommendationChannel[] = ['A', 'B', 'C', 'D', 'E', 'F'];
+const WEIGHTED_ROUND_ROBIN_SEQUENCE: RecommendationChannel[] = [
+  'A', 'B', 'C', 'A', 'B', 'D', 'C', 'F', 'E',
+];
 
 const VARIANT_BLOCKLIST_RE =
-  /\b(remix|re[\s-]?mix|lofi|lo[\s-]?fi|slowed|reverb|unplugged|version|mashup|cover|instrumental|sped[\s-]?up|8d|karaoke|ringtone|reprise|background\s*score|bgm)\b/i;
+  /(?:\b(?:remix|re[\s-]?mix|lofi|lo[\s-]?fi|slowed(?:\s*\+\s*reverb)?|reverb|unplugged|version|female[\s-]?version|male[\s-]?version|mashup|cover|instrumental|sped[\s-]?up|8d|dj[\s-]?mix|karaoke|tribute|ringtone|reprise|background\s*score|bgm|theme)\b|-\s*(?:female|male)\s*$|\(\s*(?:female|male)\s*\))/i;
 
 const GENERIC_ARTIST_TOKENS = new Set([
   '',
@@ -120,6 +132,33 @@ export function getPrimaryArtistKey(artist: string): string {
   return parts[0] || 'unknown';
 }
 
+export function parseDurationToSeconds(dur: unknown): number {
+  if (typeof dur === 'number' && Number.isFinite(dur)) return dur;
+  const s = String(dur || '').trim();
+  if (!s) return 0;
+  if (/^\d+$/.test(s)) return Number(s) || 0;
+  const parts = s.split(':').map((p) => Number(p));
+  if (parts.length === 2 && parts.every(Number.isFinite)) {
+    return parts[0] * 60 + parts[1];
+  }
+  if (parts.length === 3 && parts.every(Number.isFinite)) {
+    return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  }
+  return 0;
+}
+
+export function getContextMoodForHour(hourInput?: number): string {
+  const hour =
+    typeof hourInput === 'number' && Number.isFinite(hourInput) && hourInput >= 0 && hourInput <= 23
+      ? Math.floor(hourInput)
+      : new Date().getHours();
+
+  if (hour >= 5 && hour < 12) return 'workout';
+  if (hour >= 12 && hour < 17) return 'upbeat';
+  if (hour >= 17 && hour < 22) return 'romantic';
+  return 'soulful';
+}
+
 export function inferTrackMood(title: string, artist: string, album = '', explicitMood = ''): string {
   const explicit = (explicitMood || '').trim().toLowerCase();
   if (explicit) return explicit;
@@ -136,7 +175,7 @@ export function inferTrackMood(title: string, artist: string, album = '', explic
   if (/\b(ilahi|roobaroo|safar|rahi|drive|highway|yeh jawaani|travel|road|patakha)\b/.test(text)) {
     return 'road trip';
   }
-  if (/\b(party|nach|dance|dj|club|patola|badtameez|hookah|kar gayi)\b/.test(text)) {
+  if (/\b(party|nach|dance|dj|club|patola|badtameez|hookah|kar gayi|workout|energy)\b/.test(text)) {
     return 'party';
   }
   if (/\b(faded|spectre|darkside|ignite|alone|walker|edm|electronic|on my way)\b/.test(text)) {
@@ -163,6 +202,7 @@ interface HydratedSeedMeta {
   title: string;
   artist: string;
   singers: string[];
+  collabArtists: string[];
   album: string;
   year: string;
   language: string;
@@ -180,6 +220,7 @@ async function hydrateSeedMetadata(
     title: fallbackTitle,
     artist: fallbackArtist,
     singers: [],
+    collabArtists: [],
     album: fallbackAlbum,
     year: fallbackYear,
     language: fallbackLanguage.toLowerCase(),
@@ -209,23 +250,27 @@ async function hydrateSeedMetadata(
         .filter((a) => String(a?.role || '').toLowerCase() === 'singer' && a?.name)
         .map((a) => decodeHtml(a.name))
         .filter(Boolean);
+      const featured = Array.isArray(mi?.artistMap?.featured_artists)
+        ? mi.artistMap.featured_artists.map((a: any) => decodeHtml(a?.name)).filter(Boolean)
+        : [];
       const primaryNames: string[] = Array.isArray(mi?.artistMap?.primary_artists)
         ? mi.artistMap.primary_artists.map((a: any) => decodeHtml(a?.name)).filter(Boolean)
         : [];
 
       const pickedTitle = decodeHtml(item?.title || item?.song || '') || base.title;
-      const pickedArtist =
-        primaryNames.join(', ') || singers.join(', ') || base.artist;
+      const pickedArtist = primaryNames.join(', ') || singers.join(', ') || base.artist;
       const pickedLanguage = String(item?.language || mi?.language || base.language || 'hindi')
         .trim()
         .toLowerCase();
       const pickedYear = String(item?.year || mi?.year || base.year || '').trim();
       const pickedAlbum = decodeHtml(mi?.album || item?.album || '') || base.album;
+      const collabSet = new Set<string>([...singers, ...featured, ...primaryNames]);
 
       return {
         title: pickedTitle,
         artist: pickedArtist,
         singers: singers.length > 0 ? singers : primaryNames,
+        collabArtists: Array.from(collabSet),
         album: pickedAlbum,
         year: pickedYear,
         language: pickedLanguage || 'hindi',
@@ -241,12 +286,24 @@ async function hydrateSeedMetadata(
 interface CandidateRecord {
   track: RecommendationTrack;
   baseTitle: string;
+  albumKey: string;
   primaryArtistKey: string;
   channels: Set<RecommendationChannel>;
   bestChannel: RecommendationChannel;
   bestChannelWeight: number;
   weightedScore: number;
   finalScore: number;
+}
+
+function resolveDecayedWeight(raw: number | FeedbackEntryInput | undefined, nowMs: number): number {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? Math.max(0, raw) : 0;
+  if (raw && typeof raw === 'object') {
+    const count = Number(raw.count || 0) || 0;
+    const updatedAt = Number(raw.updatedAt || nowMs) || nowMs;
+    const daysSince = Math.max(0, (nowMs - updatedAt) / (24 * 60 * 60 * 1000));
+    return count * Math.exp(-daysSince / 30);
+  }
+  return 0;
 }
 
 function getFeedbackDelta(
@@ -265,7 +322,6 @@ function getFeedbackDelta(
     if (likes > maxLike) maxLike = likes;
     if (skips > maxSkip) maxSkip = skips;
   }
-  // Exact formula requested: score += (likeCount * 0.1) - (skipCount * 0.2)
   return maxLike * 0.1 - maxSkip * 0.2;
 }
 
@@ -302,10 +358,11 @@ export async function generateRecommendations(
     return {
       tracks: [],
       meta: {
-        channels: { A: 0, B: 0, C: 0, D: 0, E: 0 },
+        channels: { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 },
         language: 'hindi',
         year: '',
         mood: 'popular',
+        contextMood: getContextMoodForHour(input.localHour),
         filteredOutCount: 0,
       },
     };
@@ -321,26 +378,37 @@ export async function generateRecommendations(
   );
 
   const language = seed.language || 'hindi';
+  const currentYear = new Date().getFullYear();
   const yearNum = parseInt(seed.year, 10);
-  const validYear = Number.isFinite(yearNum) && yearNum >= 1950 && yearNum <= 2035 ? String(yearNum) : '';
+  const validYear =
+    Number.isFinite(yearNum) && yearNum >= 1950 && yearNum <= currentYear + 1 ? String(yearNum) : '';
   const mood = inferTrackMood(seed.title, seed.artist, seed.album, input.mood || input.genre || '');
+  const contextMood = getContextMoodForHour(input.localHour);
 
+  const nowMs = Date.now();
   const normalizedLikeMap: Record<string, number> = {};
   for (const [k, v] of Object.entries(input.likeCountsByArtist || {})) {
     const nk = normalizeArtistKey(k);
-    if (nk && Number.isFinite(Number(v))) normalizedLikeMap[nk] = Number(v);
+    const val = resolveDecayedWeight(v, nowMs);
+    if (nk && val > 0) normalizedLikeMap[nk] = val;
   }
   const normalizedSkipMap: Record<string, number> = {};
   for (const [k, v] of Object.entries(input.skipCountsByArtist || {})) {
     const nk = normalizeArtistKey(k);
-    if (nk && Number.isFinite(Number(v))) normalizedSkipMap[nk] = Number(v);
+    const val = resolveDecayedWeight(v, nowMs);
+    if (nk && val > 0) normalizedSkipMap[nk] = val;
   }
 
   const likedGenres = Array.isArray(input.likedGenres)
     ? input.likedGenres.map((g) => g.trim().toLowerCase()).filter(Boolean)
     : [];
+  const likedArtistsSet = new Set<string>([
+    ...Object.keys(normalizedLikeMap).filter((k) => normalizedLikeMap[k] >= 0.5),
+    ...(Array.isArray(input.likedArtists) ? input.likedArtists.map(normalizeArtistKey) : []),
+    ...seed.collabArtists.map(normalizeArtistKey),
+  ]);
+  likedArtistsSet.delete('');
 
-  // Choose top singer (prefer actual vocalist from song.getDetails when present, else primary artist)
   const rawArtistList = (seed.singers.length > 0 ? seed.singers : seed.artist.split(','))
     .map((a) => decodeHtml(a).trim())
     .filter((a) => a && !GENERIC_ARTIST_TOKENS.has(normalizeArtistKey(a)));
@@ -361,8 +429,8 @@ export async function generateRecommendations(
 
   const topLikedGenre = likedGenres.find((g) => g !== language && g !== mood) || '';
 
-  // 5-Channel parallel recall
-  const [chARes, chBRes, chCRes, chDRes, chERes] = await Promise.allSettled([
+  // 6-Channel parallel recall (Channels A..E + F Discovery)
+  const [chARes, chBRes, chCRes, chDRes, chERes, chFRes] = await Promise.allSettled([
     // Channel A (0.40): Same Artist top tracks
     (async (): Promise<RecommendationTrack[]> => {
       if (!primarySinger) return [];
@@ -372,11 +440,11 @@ export async function generateRecommendations(
       ]);
       const pKey = normalizeArtistKey(primarySinger);
       const sKey = normalizeArtistKey(secondaryArtist);
-      const combined = [...firstBatch, ...secondBatch];
-      // Prioritize tracks actually featuring the artist
-      return combined.filter((tr) => {
+      return [...firstBatch, ...secondBatch].filter((tr) => {
         const arts = splitArtists(tr.artist || '');
-        return arts.some((a) => a === pKey || a.includes(pKey) || (sKey && (a === sKey || a.includes(sKey))));
+        return arts.some(
+          (a) => a === pKey || a.includes(pKey) || (sKey && (a === sKey || a.includes(sKey)))
+        );
       });
     })(),
 
@@ -387,7 +455,6 @@ export async function generateRecommendations(
         : [];
       if (suggestions.length >= 6) return suggestions;
 
-      // Playlist co-occurrence lookup when reco.getreco is sparse
       const playlistQuery = `${currentBaseTitle || seed.title} ${primarySinger}`.trim();
       const playlists = await searchPlaylistsDirect(playlistQuery, 2).catch(() => []);
       const coTracks: RecommendationTrack[] = [];
@@ -403,17 +470,19 @@ export async function generateRecommendations(
       return [...suggestions, ...coTracks];
     })(),
 
-    // Channel C (0.20): Genre / Mood / Language
+    // Channel C (0.20): Track Mood + Time-of-day Context Mood + Liked Genre
     (async (): Promise<RecommendationTrack[]> => {
       const moodQuery = `${language} ${mood} songs`.trim();
-      const [moodTracks, likedGenreTracks] = await Promise.all([
-        searchSongsDirect(moodQuery, 14),
+      const contextQuery = `${language} ${contextMood} songs`.trim();
+      const [moodTracks, contextTracks, likedGenreTracks] = await Promise.all([
+        searchSongsDirect(moodQuery, 12),
+        contextQuery !== moodQuery ? searchSongsDirect(contextQuery, 10) : Promise.resolve([]),
         topLikedGenre ? searchSongsDirect(`${language} ${topLikedGenre} hits`, 8) : Promise.resolve([]),
       ]);
-      return [...moodTracks, ...likedGenreTracks];
+      return [...moodTracks, ...contextTracks, ...likedGenreTracks];
     })(),
 
-    // Channel D (0.10): Language-based Trending / Popular fallback & diversity
+    // Channel D (0.10): Language-based Trending
     searchSongsDirect(`trending ${language} songs`, 14),
 
     // Channel E (0.05): Metadata Similar (Same Year + Language)
@@ -421,6 +490,19 @@ export async function generateRecommendations(
       validYear ? `${validYear} ${language} songs` : `top ${language} superhits`,
       14
     ),
+
+    // Channel F (0.08): Discovery (Fresh releases / underrated low-saturation tracks)
+    (async (): Promise<RecommendationTrack[]> => {
+      const freshHits = await searchSongsDirect(`latest ${language} ${currentYear}`, 16).catch(() => []);
+      const recentFresh = freshHits.filter((tr) => {
+        const y = parseInt(tr.year || '0', 10);
+        const plays = Number(tr.playCount || 0) || 0;
+        const isFreshYear = !y || y >= currentYear - 2;
+        const isUnderrated = plays === 0 || plays < 15_000_000;
+        return isFreshYear && isUnderrated;
+      });
+      return recentFresh.length > 0 ? recentFresh : freshHits;
+    })(),
   ]);
 
   const rawByChannel: Record<RecommendationChannel, RecommendationTrack[]> = {
@@ -429,7 +511,16 @@ export async function generateRecommendations(
     C: chCRes.status === 'fulfilled' ? chCRes.value : [],
     D: chDRes.status === 'fulfilled' ? chDRes.value : [],
     E: chERes.status === 'fulfilled' ? chERes.value : [],
+    F: chFRes.status === 'fulfilled' ? chFRes.value : [],
   };
+
+  // Discover co-artists appearing alongside seed artist in Channel A collabs
+  const dynamicCollabArtists = new Set<string>(likedArtistsSet);
+  for (const item of rawByChannel.A) {
+    for (const art of splitArtists(item.artist || '')) {
+      dynamicCollabArtists.add(art);
+    }
+  }
 
   const candidatesByBaseKey = new Map<string, CandidateRecord>();
   const seenIds = new Set<string>();
@@ -443,14 +534,19 @@ export async function generateRecommendations(
       const item = items[rankIdx];
       if (!item?.id || !item?.title) continue;
 
-      // Exclude current track & recently played (last 10)
       if (recentIdSet.has(item.id) || (item.track_id && recentIdSet.has(item.track_id))) {
         filteredOutCount++;
         continue;
       }
 
-      // Strict title filter for remixes, lofi, slowed, reverb, unplugged, version, mashup, cover, instrumental
       if (VARIANT_BLOCKLIST_RE.test(item.title)) {
+        filteredOutCount++;
+        continue;
+      }
+
+      // Duration filter: exclude ultra-short snippets (<45s) or >10min megamixes/jukeboxes
+      const durSec = parseDurationToSeconds(item.duration);
+      if (durSec > 0 && (durSec < 45 || durSec > 600)) {
         filteredOutCount++;
         continue;
       }
@@ -458,7 +554,6 @@ export async function generateRecommendations(
       const baseTitle = normalizeBaseTitle(item.title);
       if (!baseTitle) continue;
 
-      // Exclude same normalized title as current or recent 10 tracks
       if (
         recentTitleSet.has(baseTitle) ||
         (currentBaseTitle &&
@@ -470,6 +565,7 @@ export async function generateRecommendations(
       }
 
       const primaryArt = getPrimaryArtistKey(item.artist);
+      const albumKey = normalizeBaseTitle(item.album || 'single') || 'single';
       const dedupKey = `${baseTitle}::${primaryArt}`;
       const posScore = chWeight * Math.max(0.55, 1 - rankIdx * 0.025);
 
@@ -477,7 +573,7 @@ export async function generateRecommendations(
       if (existing) {
         if (!existing.channels.has(ch)) {
           existing.channels.add(ch);
-          existing.weightedScore += posScore + 0.06; // Multi-channel agreement bonus
+          existing.weightedScore += posScore + 0.06;
           if (chWeight > existing.bestChannelWeight) {
             existing.bestChannel = ch;
             existing.bestChannelWeight = chWeight;
@@ -497,6 +593,7 @@ export async function generateRecommendations(
           youtubeId: item.youtubeId || item.id,
         },
         baseTitle,
+        albumKey,
         primaryArtistKey: primaryArt,
         channels: new Set<RecommendationChannel>([ch]),
         bestChannel: ch,
@@ -507,13 +604,13 @@ export async function generateRecommendations(
     }
   }
 
-  // Apply implicit artist feedback (likes/repeats vs quick skips) & liked genre/language bonus
   const positiveBuckets: Record<RecommendationChannel, CandidateRecord[]> = {
     A: [],
     B: [],
     C: [],
     D: [],
     E: [],
+    F: [],
   };
   const negativeTail: CandidateRecord[] = [];
 
@@ -523,11 +620,23 @@ export async function generateRecommendations(
 
     const candLang = (cand.track.language || '').toLowerCase();
     const candMood = inferTrackMood(cand.track.title, cand.track.artist, cand.track.album);
-    if (likedGenres.length > 0 && (likedGenres.includes(candLang) || likedGenres.includes(candMood))) {
+    if (
+      likedGenres.length > 0 &&
+      (likedGenres.includes(candLang) || likedGenres.includes(candMood))
+    ) {
       score += 0.08;
     }
-    cand.finalScore = score;
+    if (candMood === contextMood) {
+      score += 0.05;
+    }
 
+    // Collab / Co-Artist Boost: +0.1 if track is a collaboration involving a liked/collab artist
+    const candArtists = splitArtists(cand.track.artist || '');
+    if (candArtists.length >= 2 && candArtists.some((a) => dynamicCollabArtists.has(a))) {
+      score += 0.1;
+    }
+
+    cand.finalScore = score;
     if (cand.finalScore < 0 || feedbackDelta < 0) {
       negativeTail.push(cand);
     } else {
@@ -540,37 +649,44 @@ export async function generateRecommendations(
   }
   negativeTail.sort((a, b) => b.finalScore - a.finalScore);
 
-  // Round-robin interleave across A->B->C->D->E while allowing at most 2 consecutive tracks per artist
   const finalOrdered: CandidateRecord[] = [];
   const emittedTitles = new Set<string>();
+  const emittedAlbums = new Set<string>();
   const deferred: CandidateRecord[] = [];
 
-  const canEmitWithoutStreakViolation = (cand: CandidateRecord): boolean => {
-    const len = finalOrdered.length;
-    if (len < 2) return true;
-    const prev1 = finalOrdered[len - 1].primaryArtistKey;
-    const prev2 = finalOrdered[len - 2].primaryArtistKey;
-    return !(prev1 === cand.primaryArtistKey && prev2 === cand.primaryArtistKey);
-  };
-
-  const tryEmit = (cand: CandidateRecord): boolean => {
+  const tryEmit = (cand: CandidateRecord, enforceAlbumCap = true): boolean => {
     if (emittedTitles.has(cand.baseTitle)) return false;
-    if (!canEmitWithoutStreakViolation(cand)) return false;
+    if (
+      enforceAlbumCap &&
+      cand.albumKey !== 'single' &&
+      cand.albumKey.length >= 3 &&
+      emittedAlbums.has(cand.albumKey)
+    ) {
+      return false;
+    }
+    const len = finalOrdered.length;
+    if (
+      len >= 2 &&
+      finalOrdered[len - 1].primaryArtistKey === cand.primaryArtistKey &&
+      finalOrdered[len - 2].primaryArtistKey === cand.primaryArtistKey
+    ) {
+      return false;
+    }
     finalOrdered.push(cand);
     emittedTitles.add(cand.baseTitle);
+    if (cand.albumKey !== 'single') emittedAlbums.add(cand.albumKey);
     return true;
   };
 
-  const cursors: Record<RecommendationChannel, number> = { A: 0, B: 0, C: 0, D: 0, E: 0 };
+  const cursors: Record<RecommendationChannel, number> = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 };
   let safetyIterations = 0;
 
-  while (finalOrdered.length < limit && safetyIterations < 80) {
+  while (finalOrdered.length < limit && safetyIterations < 90) {
     safetyIterations++;
     let progressed = false;
 
-    // Drain any deferred candidates first once artist streak clears
     for (let i = 0; i < deferred.length; ) {
-      if (tryEmit(deferred[i])) {
+      if (tryEmit(deferred[i], true)) {
         deferred.splice(i, 1);
         progressed = true;
         if (finalOrdered.length >= limit) break;
@@ -584,7 +700,7 @@ export async function generateRecommendations(
       const bucket = positiveBuckets[ch];
       while (cursors[ch] < bucket.length) {
         const cand = bucket[cursors[ch]++];
-        if (tryEmit(cand)) {
+        if (tryEmit(cand, true)) {
           progressed = true;
           break;
         } else if (!emittedTitles.has(cand.baseTitle)) {
@@ -599,20 +715,14 @@ export async function generateRecommendations(
     }
   }
 
-  // Fill remaining slots cleanly from deferred / penalized tail (still preserving max-2 consecutive rule)
   for (const cand of [...deferred, ...negativeTail]) {
     if (finalOrdered.length >= limit) break;
-    tryEmit(cand);
+    tryEmit(cand, true);
   }
-
-  // Last-resort pass only if playlist still short and relaxing consecutive rule is unavoidable
   if (finalOrdered.length < limit) {
     for (const cand of [...deferred, ...negativeTail]) {
       if (finalOrdered.length >= limit) break;
-      if (!emittedTitles.has(cand.baseTitle)) {
-        finalOrdered.push(cand);
-        emittedTitles.add(cand.baseTitle);
-      }
+      tryEmit(cand, false);
     }
   }
 
@@ -625,16 +735,17 @@ export async function generateRecommendations(
         C: rawByChannel.C.length,
         D: rawByChannel.D.length,
         E: rawByChannel.E.length,
+        F: rawByChannel.F.length,
       },
       language,
       year: validYear,
       mood,
+      contextMood,
       filteredOutCount,
     },
   };
 }
 
-// Vercel / Node Serverless HTTP handler for /api/music/recommendationEngine
 export default async function handler(req: any, res: any) {
   if (req.method !== 'GET' && req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
@@ -666,6 +777,12 @@ export default async function handler(req: any, res: any) {
       language: String(body.language || q.language || ''),
       genre: String(body.genre || q.genre || ''),
       mood: String(body.mood || q.mood || ''),
+      localHour:
+        body.localHour !== undefined
+          ? Number(body.localHour)
+          : q.localHour !== undefined
+          ? Number(q.localHour)
+          : undefined,
       recentIds: Array.isArray(body.recentIds) ? body.recentIds : parseCsv(q.recentIds),
       recentTitles: Array.isArray(body.recentTitles) ? body.recentTitles : parseCsv(q.recentTitles),
       likeCountsByArtist:
@@ -677,6 +794,7 @@ export default async function handler(req: any, res: any) {
           ? body.skipCountsByArtist
           : {},
       likedGenres: Array.isArray(body.likedGenres) ? body.likedGenres : parseCsv(q.likedGenres),
+      likedArtists: Array.isArray(body.likedArtists) ? body.likedArtists : parseCsv(q.likedArtists),
       limit: Number(body.limit || q.limit || 12) || 12,
     });
 

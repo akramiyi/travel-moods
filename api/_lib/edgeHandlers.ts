@@ -486,6 +486,12 @@ export async function handleRecommendationsRequest(req: Request): Promise<Respon
       language: String(body?.language || url.searchParams.get('language') || ''),
       genre: String(body?.genre || url.searchParams.get('genre') || ''),
       mood: String(body?.mood || url.searchParams.get('mood') || ''),
+      localHour:
+        body?.localHour !== undefined
+          ? Number(body.localHour)
+          : url.searchParams.get('localHour') !== null
+          ? Number(url.searchParams.get('localHour'))
+          : undefined,
       recentIds: Array.isArray(body?.recentIds) ? body.recentIds : parseCsv(url.searchParams.get('recentIds')),
       recentTitles: Array.isArray(body?.recentTitles) ? body.recentTitles : parseCsv(url.searchParams.get('recentTitles')),
       likeCountsByArtist:
@@ -497,6 +503,7 @@ export async function handleRecommendationsRequest(req: Request): Promise<Respon
           ? body.skipCountsByArtist
           : {},
       likedGenres: Array.isArray(body?.likedGenres) ? body.likedGenres : parseCsv(url.searchParams.get('likedGenres')),
+      likedArtists: Array.isArray(body?.likedArtists) ? body.likedArtists : parseCsv(url.searchParams.get('likedArtists')),
       limit: Number(body?.limit || url.searchParams.get('limit') || 12) || 12,
     });
 

@@ -53,8 +53,30 @@ import {
   PanelRightOpen,
   MoreHorizontal,
   ExternalLink,
+  Mic,
+  Download,
+  Upload,
+  UserPlus,
+  UserCheck,
+  Headphones,
 } from 'lucide-react';
-import { GITHUB_RELEASES_URL, GITHUB_REPO_URL, isNativeCapacitor } from '../utils/capacitorAudio';
+import {
+  GITHUB_RELEASES_URL,
+  GITHUB_REPO_URL,
+  isNativeCapacitor,
+  isNativeQueueAvailable,
+  startNativeVoiceSearch,
+  readCachedOfflineTracks,
+  getOfflineTracksNative,
+  removeOfflineTrackNative,
+  type NativeOfflineTrackItem,
+} from '../utils/capacitorAudio';
+import { romanizeLyricsText } from '../utils/romanizeLyrics';
+import {
+  downloadPlaylistJsonFile,
+  parsePlaylistImportInput,
+  resolveImportedQueries,
+} from '../utils/playlistTransfer';
 import {
   User as SupabaseUser,
   CustomPlaylist,
@@ -73,6 +95,14 @@ import {
   fetchAdminUsersStatus,
   AdminUserStatusItem,
   ADMIN_ACTIVITY_SQL,
+  PUBLIC_SOCIAL_SQL,
+  PublicProfileData,
+  FriendFeedItem,
+  fetchPublicProfileByUsername,
+  followUserInDb,
+  unfollowUserInDb,
+  getFollowedUserHandles,
+  fetchFriendsListeningFeed,
 } from '../utils/supabaseClient';
 import {
   buildPlaylistShareUrl,
@@ -437,8 +467,32 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
   }, []);
-  const [libraryFilter, setLibraryFilter] = useState<'all' | 'playlists' | 'liked'>('all');
+  const [libraryFilter, setLibraryFilter] = useState<'all' | 'playlists' | 'liked' | 'downloaded'>('all');
   const [showLikedView, setShowLikedView] = useState(false);
+  const [showDownloadedView, setShowDownloadedView] = useState(false);
+  const [offlineTracks, setOfflineTracks] = useState<NativeOfflineTrackItem[]>(() =>
+    readCachedOfflineTracks()
+  );
+  const [romanizeLyrics, setRomanizeLyrics] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('travel_moods_romanize_lyrics') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [isListeningVoice, setIsListeningVoice] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importPlaylistName, setImportPlaylistName] = useState('');
+  const [importRawText, setImportRawText] = useState('');
+  const [importingPlaylist, setImportingPlaylist] = useState(false);
+  const [importStatusMsg, setImportStatusMsg] = useState<string | null>(null);
+  const [publicProfile, setPublicProfile] = useState<PublicProfileData | null>(null);
+  const [publicProfileLoading, setPublicProfileLoading] = useState(false);
+  const [publicProfileError, setPublicProfileError] = useState<string | null>(null);
+  const [followedHandles, setFollowedHandles] = useState<Array<{ userId: string; username: string }>>([]);
+  const [friendsFeed, setFriendsFeed] = useState<FriendFeedItem[]>([]);
+  const [friendLookupInput, setFriendLookupInput] = useState('');
+  const [showSocialSql, setShowSocialSql] = useState(false);
   const [showProfileView, setShowProfileView] = useState(false);
   const [showAdminUsersView, setShowAdminUsersView] = useState(false);
   const [adminUsers, setAdminUsers] = useState<AdminUserStatusItem[]>([]);
@@ -520,6 +574,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       targetPath = `/playlist/${encodeURIComponent(activePlaylistId)}`;
     } else if (showLikedView) {
       targetPath = '/collection/tracks';
+    } else if (showDownloadedView) {
+      targetPath = '/collection/downloaded';
+    } else if (publicProfile) {
+      targetPath = `/@${encodeURIComponent(publicProfile.username)}`;
     } else if (selectedCollection) {
       targetPath = `/album/${encodeURIComponent(selectedCollection.id)}`;
     } else if (selectedArtist) {
@@ -549,6 +607,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   }, [
     activePlaylistId,
     showLikedView,
+    showDownloadedView,
+    publicProfile?.username,
     selectedCollection?.id,
     selectedArtist?.id,
     expandedShelf,
@@ -584,7 +644,36 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         setSelectedArtist(null);
         setSelectedCollection(null);
         setExpandedShelf(null);
+        setShowDownloadedView(false);
+        setPublicProfile(null);
         setShowLikedView(true);
+      } else if (lower === '/collection/downloaded') {
+        setActivePlaylistId(null);
+        setSelectedArtist(null);
+        setSelectedCollection(null);
+        setExpandedShelf(null);
+        setShowLikedView(false);
+        setPublicProfile(null);
+        setShowDownloadedView(true);
+      } else if (lower.startsWith('/@')) {
+        const handle = decodeURIComponent(path.slice(2)).split('/')[0];
+        if (handle) {
+          setActivePlaylistId(null);
+          setShowLikedView(false);
+          setShowDownloadedView(false);
+          setSelectedArtist(null);
+          setSelectedCollection(null);
+          setExpandedShelf(null);
+          setShowProfileView(false);
+          setPublicProfileLoading(true);
+          fetchPublicProfileByUsername(handle)
+            .then((data) => {
+              setPublicProfile(data);
+              setPublicProfileError(data ? null : `Profile @${handle} not found.`);
+            })
+            .catch(() => setPublicProfileError(`Could not load @${handle}.`))
+            .finally(() => setPublicProfileLoading(false));
+        }
       } else if (lower === '/recents') {
         setActivePlaylistId(null);
         setShowLikedView(false);
@@ -615,6 +704,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         if (isPopState) {
           setActivePlaylistId(null);
           setShowLikedView(false);
+          setShowDownloadedView(false);
+          setPublicProfile(null);
           setSelectedArtist(null);
           setSelectedCollection(null);
           setExpandedShelf(null);
@@ -665,6 +756,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setSelectedCollection(null);
     setSharedPlaylistView(null);
     setShowLikedView(false);
+    setShowDownloadedView(false);
+    setPublicProfile(null);
     setShowProfileView(false);
     setShowAdminUsersView(false);
     setExpandedShelf(null);
@@ -676,6 +769,97 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       loadAdminUsers();
     }
   }, [menuAction, user?.email, loadAdminUsers]);
+
+  useEffect(() => {
+    const syncOffline = () => setOfflineTracks(readCachedOfflineTracks());
+    const syncRom = () => {
+      try {
+        setRomanizeLyrics(localStorage.getItem('travel_moods_romanize_lyrics') === 'true');
+      } catch {
+        // Ignore
+      }
+    };
+    window.addEventListener('travel-moods-offline-updated', syncOffline);
+    window.addEventListener('travel-moods-romanize-updated', syncRom);
+    if (isNativeQueueAvailable()) {
+      getOfflineTracksNative().then((list) => setOfflineTracks(list));
+    }
+    return () => {
+      window.removeEventListener('travel-moods-offline-updated', syncOffline);
+      window.removeEventListener('travel-moods-romanize-updated', syncRom);
+    };
+  }, []);
+
+  const refreshFriendsFeed = useCallback(async () => {
+    const [follows, feed] = await Promise.all([
+      getFollowedUserHandles(user?.id),
+      fetchFriendsListeningFeed(user?.id),
+    ]);
+    setFollowedHandles(follows);
+    setFriendsFeed(feed);
+  }, [user?.id]);
+
+  useEffect(() => {
+    void refreshFriendsFeed();
+  }, [refreshFriendsFeed]);
+
+  const openPublicProfile = useCallback(async (handle: string) => {
+    const clean = handle.replace(/^@/, '').trim();
+    if (!clean) return;
+    setActivePlaylistId(null);
+    setShowLikedView(false);
+    setShowDownloadedView(false);
+    setShowProfileView(false);
+    setShowAdminUsersView(false);
+    setExpandedShelf(null);
+    setSelectedArtist(null);
+    setSelectedCollection(null);
+    setSharedPlaylistView(null);
+    setPublicProfileLoading(true);
+    setPublicProfileError(null);
+    try {
+      const data = await fetchPublicProfileByUsername(clean);
+      setPublicProfile(data);
+      if (!data) setPublicProfileError(`Profile @${clean} not found.`);
+    } catch {
+      setPublicProfile(null);
+      setPublicProfileError(`Could not load @${clean}.`);
+    } finally {
+      setPublicProfileLoading(false);
+    }
+  }, []);
+
+  const toggleFollowPublicUser = async (profile: PublicProfileData) => {
+    if (!requireAuth('Please sign in to follow listeners.')) return;
+    const isAlready = followedHandles.some(
+      (f) => f.userId === profile.userId || f.username.toLowerCase() === profile.username.toLowerCase()
+    );
+    if (isAlready) {
+      await unfollowUserInDb(user?.id, profile.userId, profile.username);
+      setPublicProfile((p) =>
+        p && p.userId === profile.userId
+          ? { ...p, followersCount: Math.max(0, p.followersCount - 1) }
+          : p
+      );
+    } else {
+      await followUserInDb(user?.id, profile.userId, profile.username);
+      setPublicProfile((p) =>
+        p && p.userId === profile.userId ? { ...p, followersCount: p.followersCount + 1 } : p
+      );
+    }
+    await refreshFriendsFeed();
+  };
+
+  const toggleRomanizeLyrics = () => {
+    const next = !romanizeLyrics;
+    setRomanizeLyrics(next);
+    try {
+      localStorage.setItem('travel_moods_romanize_lyrics', String(next));
+      window.dispatchEvent(new CustomEvent('travel-moods-romanize-updated'));
+    } catch {
+      // Ignore
+    }
+  };
 
   // Deep-link Share Handler (?song=... or ?playlist=...)
   useEffect(() => {
@@ -1342,6 +1526,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setErrorMsg(null);
     setActivePlaylistId(null);
     setShowLikedView(false);
+    setShowDownloadedView(false);
+    setPublicProfile(null);
     setShowProfileView(false);
     setExpandedShelf(null);
     setSelectedArtist(null);
@@ -1405,9 +1591,60 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     }
     const timer = window.setTimeout(() => {
       runSearch(q);
-    }, 300);
+    }, 250);
     return () => window.clearTimeout(timer);
   }, [searchInput, runSearch]);
+
+  const handleVoiceSearch = async () => {
+    if (isListeningVoice) return;
+    setIsListeningVoice(true);
+    try {
+      if (isNativeQueueAvailable()) {
+        const transcript = await startNativeVoiceSearch();
+        if (transcript) {
+          setSearchInput(transcript);
+          setShowSearchDropdown(false);
+          runSearch(transcript, true);
+        }
+        setIsListeningVoice(false);
+        return;
+      }
+
+      const SpeechRec =
+        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      if (!SpeechRec) {
+        setPlaylistToast('Voice search is unavailable in this browser');
+        window.setTimeout(() => setPlaylistToast(null), 2600);
+        setIsListeningVoice(false);
+        return;
+      }
+
+      const recognition = new SpeechRec();
+      recognition.lang = 'en-IN';
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      recognition.onresult = (event: any) => {
+        const transcript = event?.results?.[0]?.[0]?.transcript?.trim() || '';
+        if (transcript) {
+          setSearchInput(transcript);
+          setShowSearchDropdown(false);
+          runSearch(transcript, true);
+        }
+      };
+      recognition.onerror = () => {
+        setPlaylistToast('Could not hear speech cleanly — try again');
+        window.setTimeout(() => setPlaylistToast(null), 2200);
+      };
+      recognition.onend = () => {
+        setIsListeningVoice(false);
+      };
+      recognition.start();
+    } catch {
+      setIsListeningVoice(false);
+      setPlaylistToast('Microphone permission required for Voice Search');
+      window.setTimeout(() => setPlaylistToast(null), 2500);
+    }
+  };
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1586,6 +1823,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               setBottomNav('home');
               setActivePlaylistId(null);
               setShowLikedView(false);
+              setShowDownloadedView(false);
+              setPublicProfile(null);
               setShowProfileView(false);
               setShowAdminUsersView(false);
               setExpandedShelf(null);
@@ -1628,34 +1867,64 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   setDropdownActiveIdx((prev) => (prev > 0 ? prev - 1 : maxIdx));
                 }
               }}
-              placeholder="What do you want to play?"
-              className="w-full h-12 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] focus:bg-[#242424] border border-transparent focus:border-white/40 pl-12 pr-28 text-sm text-white placeholder:text-[#b3b3b3] focus:outline-none transition-colors"
+              placeholder="What do you want to play? (or @username)"
+              className="w-full h-12 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] focus:bg-[#242424] border border-transparent focus:border-white/40 pl-12 pr-36 text-sm text-white placeholder:text-[#b3b3b3] focus:outline-none transition-colors"
             />
             {!searchInput ? (
-              <div className="hidden md:flex items-center gap-1 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none select-none">
-                <kbd className="px-1.5 py-0.5 text-[10px] font-semibold text-[#b3b3b3] bg-[#2a2a2a] border border-white/15 rounded">
-                  Ctrl
-                </kbd>
-                <kbd className="px-1.5 py-0.5 text-[10px] font-semibold text-[#b3b3b3] bg-[#2a2a2a] border border-white/15 rounded">
-                  Shift
-                </kbd>
-                <kbd className="px-1.5 py-0.5 text-[10px] font-semibold text-[#b3b3b3] bg-[#2a2a2a] border border-white/15 rounded">
-                  L
-                </kbd>
+              <div className="flex items-center gap-2 absolute right-3 top-1/2 -translate-y-1/2">
+                <div className="hidden md:flex items-center gap-1 pointer-events-none select-none">
+                  <kbd className="px-1.5 py-0.5 text-[10px] font-semibold text-[#b3b3b3] bg-[#2a2a2a] border border-white/15 rounded">
+                    Ctrl
+                  </kbd>
+                  <kbd className="px-1.5 py-0.5 text-[10px] font-semibold text-[#b3b3b3] bg-[#2a2a2a] border border-white/15 rounded">
+                    Shift
+                  </kbd>
+                  <kbd className="px-1.5 py-0.5 text-[10px] font-semibold text-[#b3b3b3] bg-[#2a2a2a] border border-white/15 rounded">
+                    L
+                  </kbd>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleVoiceSearch}
+                  aria-label="Voice search"
+                  title="Voice Search"
+                  className={`p-1.5 rounded-full cursor-pointer transition-colors ${
+                    isListeningVoice
+                      ? 'bg-[#1ed760] text-black animate-pulse'
+                      : 'text-[#b3b3b3] hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  <Mic className="w-4 h-4" />
+                </button>
               </div>
             ) : (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => {
-                  clearSearch();
-                  setDropdownActiveIdx(-1);
-                  setShowSearchDropdown(true);
-                }}
-                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#b3b3b3] hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5 absolute right-3 top-1/2 -translate-y-1/2">
+                <button
+                  type="button"
+                  onClick={handleVoiceSearch}
+                  aria-label="Voice search"
+                  title="Voice Search"
+                  className={`p-1.5 rounded-full cursor-pointer transition-colors ${
+                    isListeningVoice
+                      ? 'bg-[#1ed760] text-black animate-pulse'
+                      : 'text-[#b3b3b3] hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  <Mic className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    clearSearch();
+                    setDropdownActiveIdx(-1);
+                    setShowSearchDropdown(true);
+                  }}
+                  className="p-1 text-[#b3b3b3] hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             )}
 
             {/* Spotify-Style Solid Opaque Search Dropdown */}
@@ -1760,6 +2029,23 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       </span>
                     </div>
 
+                    {/* Public @username profile jump shortcut */}
+                    {searchInput.trim().startsWith('@') && searchInput.trim().length >= 2 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowSearchDropdown(false);
+                          openPublicProfile(searchInput.trim());
+                        }}
+                        className="w-full flex items-center gap-3 px-3 py-2 rounded-lg bg-[#1ed760]/15 hover:bg-[#1ed760]/25 text-left cursor-pointer transition-colors mb-1"
+                      >
+                        <UserPlus className="w-4 h-4 text-[#1ed760] shrink-0" />
+                        <span className="text-sm font-semibold text-white truncate">
+                          View public profile {searchInput.trim()}
+                        </span>
+                      </button>
+                    )}
+
                     {/* Bold-Prefixed Autocomplete Query Suggestions */}
                     {(() => {
                       const qTrim = searchInput.trim();
@@ -1832,6 +2118,36 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         </div>
                       </div>
                     ))}
+
+                    {/* Matching Albums */}
+                    {(() => {
+                      const qLow = searchInput.trim().toLowerCase();
+                      const matchedAlbs = topAlbums
+                        .filter((a) => `${a.name} ${a.subtitle || ''}`.toLowerCase().includes(qLow))
+                        .slice(0, 2);
+                      return matchedAlbs.map((alb) => (
+                        <div
+                          key={`dd-alb-${alb.id}`}
+                          onClick={() => {
+                            setShowSearchDropdown(false);
+                            openAlbumDetails(alb.id);
+                          }}
+                          className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-[#333333] cursor-pointer transition-colors"
+                        >
+                          <img
+                            src={alb.coverUrl || '/pwa-512x512.png'}
+                            alt={alb.name}
+                            className="w-11 h-11 rounded-md object-cover shrink-0 bg-[#333333]"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-semibold text-white truncate">{alb.name}</p>
+                            <p className="text-xs text-[#b3b3b3] truncate">
+                              Album{alb.subtitle ? ` • ${alb.subtitle}` : ''}
+                            </p>
+                          </div>
+                        </div>
+                      ));
+                    })()}
 
                     {/* Live Matching Songs with + / green Check */}
                     {isSearching && (!searchResults || searchResults.length === 0) ? (
@@ -2017,6 +2333,21 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               <div className="flex items-center gap-1">
                 <button
                   type="button"
+                  aria-label="Import playlist"
+                  onClick={() => {
+                    if (!requireAuth('Please sign up or sign in to import playlists.')) return;
+                    setImportPlaylistName('');
+                    setImportRawText('');
+                    setImportStatusMsg(null);
+                    setShowImportModal(true);
+                  }}
+                  className="w-8 h-8 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
+                  title="Import Playlist (JSON / Song List)"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
                   aria-label="Create playlist"
                   onClick={() => {
                     if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
@@ -2041,27 +2372,67 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             )}
           </div>
 
-          {!sidebarCollapsed && user && (
-            <div className="px-4 pb-2 flex items-center gap-2">
-              {(['all', 'playlists', 'liked'] as const).map((f) => (
+          {!sidebarCollapsed && (
+            <div className="px-4 pb-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {(['all', 'playlists', 'liked', 'downloaded'] as const).map((f) => (
                 <button
                   key={f}
                   type="button"
                   onClick={() => setLibraryFilter(f)}
-                  className={`px-3 py-1 rounded-full text-xs font-semibold capitalize cursor-pointer transition-colors ${
+                  className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 cursor-pointer transition-colors ${
                     libraryFilter === f
                       ? 'bg-white text-black'
                       : 'bg-white/10 text-white hover:bg-white/20'
                   }`}
                 >
-                  {f === 'all' ? 'All' : f === 'playlists' ? 'Playlists' : 'Liked'}
+                  {f === 'all'
+                    ? 'All'
+                    : f === 'playlists'
+                    ? 'Playlists'
+                    : f === 'liked'
+                    ? 'Liked'
+                    : 'Downloaded'}
                 </button>
               ))}
             </div>
           )}
 
           <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-1">
-            {!user ? (
+            {(libraryFilter === 'downloaded' || (libraryFilter === 'all' && offlineTracks.length > 0)) && (
+              <button
+                type="button"
+                onClick={() => {
+                  clearSearch();
+                  setSelectedArtist(null);
+                  setSelectedCollection(null);
+                  setActivePlaylistId(null);
+                  setExpandedShelf(null);
+                  setShowLikedView(false);
+                  setShowProfileView(false);
+                  setPublicProfile(null);
+                  setShowDownloadedView(true);
+                }}
+                className={`w-full h-16 px-2 rounded-md flex items-center gap-3 text-left cursor-pointer transition-colors ${
+                  sidebarCollapsed ? 'justify-center' : ''
+                } ${showDownloadedView ? 'bg-[#242424]' : 'hover:bg-[#1f1f1f]'}`}
+                title="Downloaded"
+              >
+                <div className="w-12 h-12 rounded bg-gradient-to-br from-emerald-600 to-teal-800 flex items-center justify-center shrink-0">
+                  <Download className="w-5 h-5 text-white" />
+                </div>
+                {!sidebarCollapsed && (
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-white truncate">Downloaded</p>
+                    <p className="text-xs text-[#b3b3b3] truncate">
+                      Offline • {offlineTracks.length} {offlineTracks.length === 1 ? 'song' : 'songs'}
+                    </p>
+                  </div>
+                )}
+              </button>
+            )}
+
+            {libraryFilter !== 'downloaded' && (
+              !user ? (
               !sidebarCollapsed && (
                 <div className="m-2 p-4 rounded-lg bg-[#1f1f1f] space-y-2.5">
                   <p className="text-sm font-bold text-white">Create your first playlist</p>
@@ -2088,6 +2459,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       setSelectedCollection(null);
                       setActivePlaylistId(null);
                       setExpandedShelf(null);
+                      setShowDownloadedView(false);
+                      setPublicProfile(null);
                       setShowLikedView(true);
                     }}
                     className={`w-full h-16 px-2 rounded-md flex items-center gap-3 text-left cursor-pointer transition-colors ${
@@ -2177,7 +2550,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     </div>
                   ))}
               </>
-            )}
+            ))}
           </div>
         </aside>
 
@@ -2209,6 +2582,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           <div
             className={`max-w-6xl mx-auto px-3.5 sm:px-5 pt-4 sm:pt-5 pb-40 lg:pb-10 space-y-6 ${
               showLikedView ||
+              showDownloadedView ||
+              Boolean(publicProfile) ||
+              publicProfileLoading ||
+              Boolean(publicProfileError) ||
               showProfileView ||
               showAdminUsersView ||
               expandedShelf ||
@@ -3016,15 +3393,29 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
             {/* Lyrics Preview Card */}
             <div className="shrink-0 rounded-xl bg-[#581c1c]/80 p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-white">Lyrics preview</span>
-                <button
-                  type="button"
-                  onClick={() => onOpenNowPlaying?.()}
-                  className="px-2.5 py-1 rounded-full bg-black/35 hover:bg-black/55 text-[11px] font-bold text-white cursor-pointer"
-                >
-                  Show lyrics
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={toggleRomanizeLyrics}
+                    className={`px-2 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
+                      romanizeLyrics
+                        ? 'bg-[#1ed760] text-black'
+                        : 'bg-black/35 hover:bg-black/55 text-white'
+                    }`}
+                    title="Transliterate Hindi lyrics to Hinglish"
+                  >
+                    {romanizeLyrics ? 'Hinglish' : 'Ab'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenNowPlaying?.()}
+                    className="px-2.5 py-1 rounded-full bg-black/35 hover:bg-black/55 text-[11px] font-bold text-white cursor-pointer"
+                  >
+                    Show lyrics
+                  </button>
+                </div>
               </div>
               {rightSyncedLyrics.length > 0 ? (
                 (() => {
@@ -3059,7 +3450,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                                 : 'text-white/75 hover:text-white'
                             }`}
                           >
-                            {line.text}
+                            {romanizeLyrics ? romanizeLyricsText(line.text) : line.text}
                           </button>
                         );
                       })}
@@ -3075,7 +3466,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         i === 0 ? 'text-white' : 'text-white/75'
                       }`}
                     >
-                      {line}
+                      {romanizeLyrics ? romanizeLyricsText(line) : line}
                     </p>
                   ))}
                 </div>
@@ -3228,18 +3619,30 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="What do you want to listen to?"
-                className="w-full bg-white text-black placeholder:text-neutral-600 font-semibold rounded-xl pl-11 pr-10 py-3 text-sm focus:outline-none shadow-lg"
+                className="w-full bg-white text-black placeholder:text-neutral-600 font-semibold rounded-xl pl-11 pr-20 py-3 text-sm focus:outline-none shadow-lg"
               />
-              {searchInput && (
+              <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
                 <button
                   type="button"
-                  aria-label="Clear search"
-                  onClick={clearSearch}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-black/60 hover:text-black cursor-pointer"
+                  onClick={handleVoiceSearch}
+                  aria-label="Voice search"
+                  className={`p-1.5 rounded-full cursor-pointer ${
+                    isListeningVoice ? 'bg-[#1ed760] text-black animate-pulse' : 'text-black/70 hover:text-black'
+                  }`}
                 >
-                  <X className="w-4 h-4" />
+                  <Mic className="w-4 h-4" />
                 </button>
-              )}
+                {searchInput && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={clearSearch}
+                    className="p-1 rounded-full text-black/60 hover:text-black cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
             </form>
 
             {activeQuery ? (
@@ -3418,21 +3821,54 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {bottomNav === 'library' && !activeCustomPlaylist && (
         <div className="fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 bg-slate-950/95 backdrop-blur-xl overflow-y-auto px-4 sm:px-8 py-5 space-y-5">
           <div className="max-w-4xl mx-auto space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h2 className="text-xl font-black text-white">Your Library</h2>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
-                  setNewPlaylistName(`My playlist #${customPlaylists.length + 1}`);
-                  setShowNamePrompt(true);
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white text-black text-xs font-bold cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>New Playlist</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!requireAuth('Please sign up or sign in to import playlists.')) return;
+                    setImportPlaylistName('');
+                    setImportRawText('');
+                    setImportStatusMsg(null);
+                    setShowImportModal(true);
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Import</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
+                    setNewPlaylistName(`My playlist #${customPlaylists.length + 1}`);
+                    setShowNamePrompt(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white text-black text-xs font-bold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>New Playlist</span>
+                </button>
+              </div>
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowDownloadedView(true);
+                setBottomNav('home');
+              }}
+              className="w-full p-3.5 rounded-2xl bg-gradient-to-r from-emerald-900/70 to-teal-900/60 border border-white/15 flex items-center justify-between text-left cursor-pointer"
+            >
+              <div>
+                <p className="text-sm font-bold text-white">Downloaded Songs</p>
+                <p className="text-xs text-white/70">{offlineTracks.length} offline tracks</p>
+              </div>
+              <span className="w-9 h-9 rounded-full bg-[#1ed760] text-black flex items-center justify-center">
+                <Download className="w-4 h-4" />
+              </span>
+            </button>
 
             {!user ? (
               <div className="p-6 rounded-2xl bg-white/5 border border-white/10 text-center space-y-3">
@@ -4070,6 +4506,138 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   {customPlaylists.length} {customPlaylists.length === 1 ? 'Playlist' : 'Playlists'} •{' '}
                   {likedSongs.length} Liked {likedSongs.length === 1 ? 'Song' : 'Songs'}
                 </p>
+                {username && (
+                  <div className="flex items-center gap-2 flex-wrap pt-1">
+                    <button
+                      type="button"
+                      onClick={() => openPublicProfile(username)}
+                      className="px-3 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Open /@{username}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const url = `${window.location.origin}/@${encodeURIComponent(username)}`;
+                        const ok = await copyShareLink(url);
+                        setPlaylistToast(ok ? 'Public profile link copied!' : 'Copy failed');
+                        window.setTimeout(() => setPlaylistToast(null), 2000);
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#1ed760]/20 hover:bg-[#1ed760]/30 text-[#1ed760] text-xs font-semibold cursor-pointer"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>Copy Profile Link</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Friends Listening Feed & Follow by @username */}
+            <div className="p-4 rounded-xl bg-[#181818] border border-white/10 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Headphones className="w-4 h-4 text-[#1ed760]" />
+                  <h3 className="text-sm font-bold text-white">Friends Activity</h3>
+                  <span className="text-[11px] font-mono text-[#b3b3b3]">
+                    {followedHandles.length} following
+                  </span>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!friendLookupInput.trim()) return;
+                    const h = friendLookupInput.trim();
+                    setFriendLookupInput('');
+                    openPublicProfile(h);
+                  }}
+                  className="flex items-center gap-1.5"
+                >
+                  <input
+                    type="text"
+                    value={friendLookupInput}
+                    onChange={(e) => setFriendLookupInput(e.target.value)}
+                    placeholder="Find @username..."
+                    className="h-8 px-3 rounded-full bg-black/50 border border-white/15 text-xs text-white placeholder:text-white/40 focus:outline-none focus:border-[#1ed760]"
+                  />
+                  <button
+                    type="submit"
+                    className="h-8 px-3 rounded-full bg-[#1ed760] text-black text-xs font-bold cursor-pointer"
+                  >
+                    Find
+                  </button>
+                </form>
+              </div>
+
+              {friendsFeed.length === 0 ? (
+                <p className="text-xs text-[#b3b3b3]">
+                  Follow listeners via their <span className="font-mono text-white">/@username</span> link to see what they are playing live.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {friendsFeed.map((fr) => (
+                    <div
+                      key={`friend-${fr.userId}`}
+                      className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-black/35 hover:bg-black/50"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openPublicProfile(fr.username)}
+                        className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+                      >
+                        <div className="w-9 h-9 rounded-full bg-[#282828] flex items-center justify-center overflow-hidden shrink-0">
+                          {fr.avatarUrl ? (
+                            <img src={fr.avatarUrl} alt={fr.username} className="w-full h-full object-cover" />
+                          ) : (
+                            <span className="text-xs font-bold text-[#1ed760]">
+                              {fr.username[0]?.toUpperCase() || 'U'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-white truncate">
+                            {fr.fullName || `@${fr.username}`}{' '}
+                            {fr.isPlaying && (
+                              <span className="ml-1 inline-block w-1.5 h-1.5 rounded-full bg-[#1ed760]" />
+                            )}
+                          </p>
+                          <p className="text-[11px] text-[#b3b3b3] truncate">
+                            {fr.currentTrack
+                              ? `${fr.currentTrack.title} • ${fr.currentTrack.artist}`
+                              : `@${fr.username}`}
+                          </p>
+                        </div>
+                      </button>
+                      {fr.currentTrack && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onPlayQueue([fr.currentTrack!], 0, `@${fr.username} listening`)
+                          }
+                          className="w-8 h-8 rounded-full bg-[#1ed760] text-black flex items-center justify-center shrink-0 cursor-pointer"
+                          title={`Play ${fr.currentTrack.title}`}
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowSocialSql((p) => !p)}
+                  className="text-[11px] font-mono text-white/50 hover:text-white cursor-pointer"
+                >
+                  {showSocialSql ? 'Hide Supabase Social SQL' : 'Supabase Follow SQL setup'}
+                </button>
+                {showSocialSql && (
+                  <pre className="mt-2 p-2.5 rounded-lg bg-black/70 text-[10px] font-mono text-emerald-300 overflow-x-auto select-all">
+                    {PUBLIC_SOCIAL_SQL}
+                  </pre>
+                )}
               </div>
             </div>
 
@@ -4105,6 +4673,319 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Public Profile View (/@username) & Follow / Public Playlists */}
+      {(publicProfileLoading || publicProfile || publicProfileError) && !activeCustomPlaylist && (
+        <div
+          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
+            activeTrack && activeTrack.id !== 'placeholder'
+              ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
+              : 'lg:right-2 lg:bottom-2'
+          } bg-gradient-to-b from-[#1f3b3d] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+        >
+          <div className="max-w-4xl mx-auto space-y-6">
+            <button
+              type="button"
+              onClick={() => {
+                setPublicProfile(null);
+                setPublicProfileError(null);
+              }}
+              className="p-2 rounded-full bg-black/40 hover:bg-black/60 text-white cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+
+            {publicProfileLoading ? (
+              <div className="py-16 text-center text-sm text-[#b3b3b3]">Loading listener profile...</div>
+            ) : publicProfileError || !publicProfile ? (
+              <div className="p-8 rounded-xl bg-white/5 border border-white/10 text-center space-y-2">
+                <p className="text-sm font-bold text-white">{publicProfileError || 'Profile not found'}</p>
+                <p className="text-xs text-[#b3b3b3]">Make sure this listener has created playlists or enabled activity sync.</p>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-end gap-5 flex-wrap">
+                  {publicProfile.avatarUrl ? (
+                    <img
+                      src={publicProfile.avatarUrl}
+                      alt={publicProfile.username}
+                      referrerPolicy="no-referrer"
+                      className="w-24 h-24 sm:w-32 sm:h-32 rounded-full object-cover shadow-2xl shrink-0"
+                    />
+                  ) : (
+                    <div className="w-24 h-24 sm:w-32 sm:h-32 rounded-full bg-[#1ed760] text-black flex items-center justify-center text-3xl font-black shadow-2xl shrink-0">
+                      {publicProfile.username[0]?.toUpperCase() || 'U'}
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-white/80">
+                      Public Profile
+                    </span>
+                    <h2 className="text-2xl sm:text-4xl font-black text-white truncate">
+                      {publicProfile.fullName || `@${publicProfile.username}`}
+                    </h2>
+                    <p className="text-xs sm:text-sm text-[#b3b3b3]">
+                      <span className="text-[#1ed760] font-mono">@{publicProfile.username}</span> •{' '}
+                      {publicProfile.followersCount} followers • {publicProfile.playlists.length} public playlists
+                    </p>
+                    <div className="flex items-center gap-2.5 pt-1">
+                      {(() => {
+                        const isFollowing = followedHandles.some(
+                          (f) =>
+                            f.userId === publicProfile.userId ||
+                            f.username.toLowerCase() === publicProfile.username.toLowerCase()
+                        );
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => toggleFollowPublicUser(publicProfile)}
+                            className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
+                              isFollowing
+                                ? 'bg-white/15 hover:bg-white/25 text-white border border-white/25'
+                                : 'bg-[#1ed760] hover:brightness-110 text-black'
+                            }`}
+                          >
+                            {isFollowing ? (
+                              <>
+                                <UserCheck className="w-3.5 h-3.5" />
+                                <span>Following</span>
+                              </>
+                            ) : (
+                              <>
+                                <UserPlus className="w-3.5 h-3.5" />
+                                <span>Follow</span>
+                              </>
+                            )}
+                          </button>
+                        );
+                      })()}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const url = `${window.location.origin}/@${encodeURIComponent(publicProfile.username)}`;
+                          const ok = await copyShareLink(url);
+                          setPlaylistToast(ok ? 'Profile link copied!' : 'Copy failed');
+                          window.setTimeout(() => setPlaylistToast(null), 2000);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Share</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {publicProfile.currentTrack && (
+                  <div className="p-4 rounded-xl bg-black/40 border border-white/10 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-mono uppercase text-[#1ed760]">
+                        {publicProfile.isPlaying ? 'Listening Now' : 'Recently Played'}
+                      </p>
+                      <p className="text-sm font-bold text-white truncate">
+                        {publicProfile.currentTrack.title}
+                      </p>
+                      <p className="text-xs text-[#b3b3b3] truncate">
+                        {publicProfile.currentTrack.artist}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onPlayQueue([publicProfile.currentTrack!], 0, `@${publicProfile.username} track`)
+                      }
+                      className="w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <Play className="w-4 h-4 fill-current ml-0.5" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  <h3 className="text-lg font-bold text-white">Public Playlists</h3>
+                  {publicProfile.playlists.length === 0 ? (
+                    <p className="text-xs text-[#b3b3b3]">No public playlists shared yet.</p>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+                      {publicProfile.playlists.map((pl) => (
+                        <button
+                          key={`pub-pl-${pl.id}`}
+                          type="button"
+                          onClick={() => {
+                            setPublicProfile(null);
+                            setSharedPlaylistView({
+                              name: pl.name,
+                              by: publicProfile.username,
+                              tracks: pl.tracks,
+                              loading: false,
+                            });
+                          }}
+                          className="p-3 rounded-lg bg-[#181818] hover:bg-[#242424] text-left transition-colors cursor-pointer"
+                        >
+                          <div className="w-full aspect-square rounded-md bg-[#282828] flex items-center justify-center mb-2.5 overflow-hidden">
+                            {pl.coverUrl ? (
+                              <img src={pl.coverUrl} alt={pl.name} className="w-full h-full object-cover" />
+                            ) : pl.tracks[0]?.coverUrl ? (
+                              <img src={pl.tracks[0].coverUrl} alt={pl.name} className="w-full h-full object-cover" />
+                            ) : (
+                              <Music className="w-10 h-10 text-[#b3b3b3]" />
+                            )}
+                          </div>
+                          <p className="text-sm font-semibold text-white truncate">{pl.name}</p>
+                          <p className="text-xs text-[#b3b3b3] truncate">
+                            {pl.tracks.length} {pl.tracks.length === 1 ? 'song' : 'songs'}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Offline Downloaded Songs View */}
+      {showDownloadedView && !activeCustomPlaylist && (
+        <div
+          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
+            activeTrack && activeTrack.id !== 'placeholder'
+              ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
+              : 'lg:right-2 lg:bottom-2'
+          } bg-gradient-to-b from-emerald-950/80 via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+        >
+          <div className="max-w-4xl mx-auto space-y-6">
+            <button
+              type="button"
+              onClick={() => setShowDownloadedView(false)}
+              className="p-2 rounded-full bg-black/40 hover:bg-black/60 text-white cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+
+            <div className="flex items-end gap-5">
+              <div className="w-28 h-28 sm:w-40 sm:h-40 rounded-lg bg-gradient-to-br from-emerald-600 to-teal-900 flex items-center justify-center shrink-0 shadow-2xl">
+                <Download className="w-12 h-12 sm:w-16 sm:h-16 text-white" />
+              </div>
+              <div className="min-w-0 flex-1 space-y-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-white/80">
+                  Offline Library
+                </span>
+                <h2 className="text-3xl sm:text-5xl font-black text-white tracking-tight">
+                  Downloaded
+                </h2>
+                <p className="text-xs sm:text-sm text-[#b3b3b3]">
+                  Saved on device • {offlineTracks.length} {offlineTracks.length === 1 ? 'song' : 'songs'}
+                </p>
+              </div>
+            </div>
+
+            {offlineTracks.length > 0 && (
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const qTracks: Track[] = offlineTracks.map((ot) => ({
+                      id: `saavn-${ot.trackId || ot.id}`,
+                      track_id: ot.trackId || ot.id,
+                      youtubeId: '',
+                      title: ot.title,
+                      artist: ot.artist,
+                      album: ot.album || 'Downloaded',
+                      year: '2026',
+                      duration: ot.duration || '0:00',
+                      coverUrl: ot.artworkUrl || '/pwa-512x512.png',
+                      audioUrl: ot.fileUri,
+                      rawAudioUrl: ot.fileUri,
+                    }));
+                    onPlayQueue(qTracks, 0, 'Downloaded');
+                  }}
+                  className="w-12 h-12 rounded-full bg-[#1ed760] hover:scale-105 text-black flex items-center justify-center shadow-xl cursor-pointer transition-transform"
+                  title="Play Downloaded Songs"
+                >
+                  <Play className="w-5 h-5 fill-current ml-0.5" />
+                </button>
+              </div>
+            )}
+
+            {offlineTracks.length === 0 ? (
+              <div className="p-8 rounded-xl bg-white/5 border border-white/10 text-center space-y-2">
+                <p className="text-sm font-bold text-white">No offline downloads yet</p>
+                <p className="text-xs text-[#b3b3b3]">
+                  {isNativeQueueAvailable()
+                    ? 'Tap the Download icon in Now Playing to save any track for offline playback.'
+                    : 'Offline device storage is active in the Android APK. Open any track on Android to save it offline.'}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-1">
+                {(() => {
+                  const qTracks: Track[] = offlineTracks.map((ot) => ({
+                    id: `saavn-${ot.trackId || ot.id}`,
+                    track_id: ot.trackId || ot.id,
+                    youtubeId: '',
+                    title: ot.title,
+                    artist: ot.artist,
+                    album: ot.album || 'Downloaded',
+                    year: '2026',
+                    duration: ot.duration || '0:00',
+                    coverUrl: ot.artworkUrl || '/pwa-512x512.png',
+                    audioUrl: ot.fileUri,
+                    rawAudioUrl: ot.fileUri,
+                  }));
+                  return offlineTracks.map((ot, idx) => {
+                    const isActive = currentTrackId === `saavn-${ot.trackId || ot.id}`;
+                    return (
+                      <div
+                        key={`off-${ot.trackId || ot.id}-${idx}`}
+                        className={`flex items-center gap-3 p-2.5 rounded-md hover:bg-white/10 transition-colors ${
+                          isActive ? 'bg-white/10' : ''
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onPlayQueue(qTracks, idx, 'Downloaded')}
+                          className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <span className="w-6 text-xs font-mono text-[#b3b3b3] text-right shrink-0">
+                            {idx + 1}
+                          </span>
+                          <img
+                            src={ot.artworkUrl || '/pwa-512x512.png'}
+                            alt={ot.title}
+                            className="w-11 h-11 rounded object-cover shrink-0 bg-[#282828]"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className={`text-sm font-semibold truncate ${isActive ? 'text-[#1ed760]' : 'text-white'}`}>
+                              {ot.title}
+                            </p>
+                            <p className="text-xs text-[#b3b3b3] truncate">
+                              {ot.artist}
+                              {ot.fileSize ? ` • ${(ot.fileSize / (1024 * 1024)).toFixed(1)} MB` : ''}
+                            </p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${ot.title} offline download`}
+                          onClick={() => removeOfflineTrackNative(ot.trackId || ot.id)}
+                          className="p-2 rounded-full text-[#b3b3b3] hover:text-red-400 cursor-pointer shrink-0"
+                          title="Delete offline file"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    );
+                  });
+                })()}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -4801,6 +5682,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   <Copy className="w-3.5 h-3.5" />
                   <span>Copy Link</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadPlaylistJsonFile(activeCustomPlaylist, username || undefined);
+                    setPlaylistToast('Exported playlist JSON!');
+                    window.setTimeout(() => setPlaylistToast(null), 2200);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
+                  title="Export Playlist JSON"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export JSON</span>
+                </button>
               </div>
 
               {/* Pic-1 Secondary Pill Row: + Add | Name and details */}
@@ -5329,7 +6223,157 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 <p className="text-xs text-slate-400">Create a playlist together with friends</p>
               </div>
             </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowCreateSheet(false);
+                setImportPlaylistName('');
+                setImportRawText('');
+                setImportStatusMsg(null);
+                setShowImportModal(true);
+              }}
+              className="w-full flex items-center gap-3.5 p-2 rounded-xl hover:bg-white/10 text-left cursor-pointer"
+            >
+              <span className="w-11 h-11 rounded-full bg-white/10 flex items-center justify-center shrink-0">
+                <Upload className="w-5 h-5 text-white" />
+              </span>
+              <div>
+                <p className="text-sm font-bold text-white">Import playlist</p>
+                <p className="text-xs text-slate-400">Paste Travel Moods JSON or a song title list</p>
+              </div>
+            </button>
           </div>
+        </div>
+      )}
+
+      {/* Playlist JSON / Song List Import Modal */}
+      {showImportModal && (
+        <div
+          onClick={() => setShowImportModal(false)}
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!requireAuth('Please sign up or sign in to import playlists.')) return;
+              if (!importRawText.trim() || importingPlaylist) return;
+              setImportingPlaylist(true);
+              setImportStatusMsg('Parsing & resolving tracks...');
+              try {
+                const parsed = parsePlaylistImportInput(
+                  importRawText,
+                  importPlaylistName.trim() || 'Imported Mix'
+                );
+                const finalName = importPlaylistName.trim() || parsed.name;
+                const { resolved, unresolved } =
+                  parsed.textQueries.length > 0
+                    ? await resolveImportedQueries(parsed.textQueries)
+                    : { resolved: [], unresolved: [] };
+                const combined = [...parsed.tracks, ...resolved];
+                if (combined.length === 0) {
+                  setImportStatusMsg('No playable tracks found in input.');
+                  setImportingPlaylist(false);
+                  return;
+                }
+                let created: CustomPlaylist | null = await createPlaylistInDb(user!.id, finalName);
+                if (!created) {
+                  created = { id: `pl-${Date.now()}`, name: finalName, description: parsed.description, tracks: [] };
+                }
+                created.tracks = combined;
+                for (const trk of combined) {
+                  void addTrackToPlaylistInDb(user!.id, created.id, trk);
+                }
+                setCustomPlaylists((prev) => {
+                  const next = [created!, ...prev];
+                  try {
+                    localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(next));
+                  } catch {
+                    // Ignore
+                  }
+                  return next;
+                });
+                setShowImportModal(false);
+                setActivePlaylistId(created.id);
+                const msg =
+                  unresolved.length > 0
+                    ? `Imported ${combined.length} tracks (${unresolved.length} unmatched)`
+                    : `Imported ${combined.length} tracks into "${finalName}"!`;
+                setPlaylistToast(msg);
+                window.setTimeout(() => setPlaylistToast(null), 3200);
+              } catch {
+                setImportStatusMsg('Import failed — check JSON format or song titles.');
+              } finally {
+                setImportingPlaylist(false);
+              }
+            }}
+            className="w-full max-w-md rounded-2xl bg-[#181818] border border-white/15 p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold text-white">Import Playlist</h3>
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                className="p-1.5 rounded-full hover:bg-white/10 text-white/70 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2">
+              <input
+                type="text"
+                value={importPlaylistName}
+                onChange={(e) => setImportPlaylistName(e.target.value)}
+                placeholder="Playlist name (optional for JSON)"
+                className="w-full rounded-lg bg-[#242424] border border-white/15 px-3 py-2 text-sm text-white placeholder:text-white/40 focus:outline-none focus:border-[#1ed760]"
+              />
+              <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Load .json or .txt file</span>
+                <input
+                  type="file"
+                  accept=".json,.txt"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const text = await file.text();
+                    setImportRawText(text);
+                    if (!importPlaylistName) {
+                      setImportPlaylistName(file.name.replace(/\.(json|txt)$/i, ''));
+                    }
+                  }}
+                />
+              </label>
+              <textarea
+                rows={6}
+                value={importRawText}
+                onChange={(e) => setImportRawText(e.target.value)}
+                placeholder={"Paste exported Travel Moods JSON OR one song per line:\nKesariya - Arijit Singh\nTum Hi Ho\nApna Bana Le"}
+                className="w-full rounded-lg bg-[#242424] border border-white/15 p-3 text-xs font-mono text-white placeholder:text-white/40 focus:outline-none focus:border-[#1ed760]"
+              />
+            </div>
+            {importStatusMsg && (
+              <p className="text-xs font-mono text-emerald-300">{importStatusMsg}</p>
+            )}
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                className="px-4 py-2 rounded-full border border-white/20 text-xs font-bold text-white hover:bg-white/10 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={importingPlaylist || !importRawText.trim()}
+                className="px-5 py-2 rounded-full bg-[#1ed760] hover:brightness-110 disabled:opacity-50 text-black text-xs font-bold cursor-pointer"
+              >
+                {importingPlaylist ? 'Importing...' : 'Import'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

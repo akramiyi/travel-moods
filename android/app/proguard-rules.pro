@@ -9,6 +9,9 @@
 -keep class com.travelmoods.app.NativeQueuePlugin { *; }
 -keep class com.travelmoods.app.NativeQueueService { *; }
 -keep class com.travelmoods.app.NativeQueueService$* { *; }
+-keep class com.travelmoods.app.OfflineAudioStore { *; }
+-keep class com.travelmoods.app.OfflineAudioStore$* { *; }
+-keep class com.travelmoods.app.TravelMoodsWidgetProvider { *; }
 
 # Keep Media3 / ExoPlayer classes intact for release minification
 -keep class androidx.media3.** { *; }

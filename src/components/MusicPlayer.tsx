@@ -5,6 +5,7 @@ import {
   recordArtistLike,
   recordArtistSkip,
   recordRecentPlayback,
+  reRankPendingTracks,
 } from '../utils/recommendationFeedback';
 import {
   Play,
@@ -68,6 +69,10 @@ import {
   nativeQueueSetVolume,
   nativeQueueSetRate,
   nativeQueueSetRepeatMode,
+  nativeQueueSetEqualizerPreset,
+  nativeQueueSetCrossfade,
+  getOfflineTracksNative,
+  readCachedOfflineTracks,
   nativeQueueStop,
   getNativeQueueState,
   checkBatteryOptimizationIgnored,
@@ -190,6 +195,18 @@ interface MusicPlayerProps {
 
 const SLEEP_OPTIONS = [0, 15, 30, 45, 60];
 
+const PLACEHOLDER_TRACK: Track = {
+  id: 'placeholder',
+  youtubeId: '',
+  title: 'Koi gaana select karein',
+  artist: 'Travel Moods',
+  album: 'Travel Moods',
+  year: '',
+  duration: '0:00',
+  coverUrl: '/pwa-512x512.png',
+  lyricsSnippet: '',
+};
+
 export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   onTrackChange,
   onActiveTrackChange,
@@ -287,6 +304,20 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   }, [showNowPlaying, onNowPlayingOpenChange]);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [crossfadeEnabled, setCrossfadeEnabled] = useState<boolean>(false);
+  const crossfadeEnabledRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    crossfadeEnabledRef.current = crossfadeEnabled;
+    if (isNativeQueueAvailable()) {
+      nativeQueueSetCrossfade(crossfadeEnabled, 3000);
+    }
+  }, [crossfadeEnabled]);
+
+  useEffect(() => {
+    if (isNativeQueueAvailable()) {
+      void getOfflineTracksNative();
+    }
+  }, []);
   const [likedSongs, setLikedSongs] = useState<Track[]>(() => {
     try {
       const raw = localStorage.getItem('travel_moods_liked_songs');
@@ -417,6 +448,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           localStorage.setItem('travel_moods_liked_songs', JSON.stringify(next));
           queueMicrotask(() => {
             window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
+            if (!exists) {
+              reRankUpcomingQueueRef.current();
+            }
             if (!forceToggle && isMobileViewport && !exists) {
               setSavePickerTrack(track);
             } else if (!forceToggle && !isMobileViewport) {
@@ -478,6 +512,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   const progressIntervalRef = useRef<number | null>(null);
   const sleepTimerIntervalRef = useRef<number | null>(null);
+  const sleepFadeOrigVolRef = useRef<number | null>(null);
+  const reRankUpcomingQueueRef = useRef<() => void>(() => {});
   const onSongEndedRef = useRef<any>(onSongEnded);
   const onTrackChangeRef = useRef<any>(onTrackChange);
   const onPlayStateChangeRef = useRef<any>(onPlayStateChange);
@@ -545,18 +581,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const miniSwipeRef = useRef<{ startX: number; startY: number; lastX: number; swiped: boolean } | null>(null);
   const lastMiniSwipeAtRef = useRef<number>(0);
   const [miniSwipeOffset, setMiniSwipeOffset] = useState(0);
-
-  const PLACEHOLDER_TRACK: Track = {
-    id: 'placeholder',
-    youtubeId: '',
-    title: 'Koi gaana select karein',
-    artist: 'Travel Moods',
-    album: 'Travel Moods',
-    year: '',
-    duration: '0:00',
-    coverUrl: '/pwa-512x512.png',
-    lyricsSnippet: '',
-  };
 
   const baseTrack = currentPlaylist[currentTrackIndex] || currentPlaylist[0] || PLACEHOLDER_TRACK;
   const currentTrack = activeAudioOverride || baseTrack;
@@ -771,6 +795,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   // Sync MediaSession metadata (Web + Native Android MediaSession) when track changes
   const lastRecordedRecentIdRef = useRef<string | null>(null);
+  const lastReportedActiveKeyRef = useRef<string>('');
   useEffect(() => {
     updateMediaSessionMetadata(currentTrack);
     if (currentTrack && currentTrack.id !== 'placeholder') {
@@ -781,7 +806,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         coverUrl: currentTrack.coverUrl,
       });
     }
-    onActiveTrackChange?.(currentTrack);
+    const nextTrack = currentTrack && currentTrack.id !== 'placeholder' ? currentTrack : undefined;
+    const activeKey = nextTrack
+      ? `${nextTrack.id}::${nextTrack.track_id || ''}::${nextTrack.audioUrl || ''}::${nextTrack.coverUrl || ''}`
+      : 'none';
+    if (lastReportedActiveKeyRef.current !== activeKey) {
+      lastReportedActiveKeyRef.current = activeKey;
+      onActiveTrackChange?.(nextTrack);
+    }
   }, [currentTrack, onActiveTrackChange]);
 
   useEffect(() => {
@@ -912,6 +944,21 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const resolveTrackForNativeQueue = useCallback(
     async (trk: Track, forceFresh = false): Promise<NativeQueueTrackItem | null> => {
       if (!trk?.track_id) return null;
+      if (isNativeQueueAvailable()) {
+        const offline = readCachedOfflineTracks().find(
+          (o) => o.trackId === trk.track_id || o.id === trk.track_id
+        );
+        if (offline?.fileUri) {
+          return {
+            id: trk.track_id,
+            url: offline.fileUri,
+            title: trk.title || offline.title || 'Travel Moods',
+            artist: trk.artist || offline.artist || 'Travel Moods',
+            album: trk.album || offline.album || 'Travel Moods',
+            artworkUrl: offline.artworkUrl || trk.coverUrl,
+          };
+        }
+      }
       if (!forceFresh) {
         const cached = resolvedUrlCacheRef.current.get(trk.track_id);
         if (cached && Date.now() - cached.fetchedAt < 8 * 60 * 1000 && (cached.rawAudioUrl || cached.audioUrl)) {
@@ -1083,6 +1130,24 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       enqueueNextTracksIncrementally(currentTrackIndexRef.current, nativeQueueSessionTokenRef.current, true);
     }
   }, [isShuffle, enqueueNextTracksIncrementally]);
+
+  const reRankUpcomingQueue = useCallback(() => {
+    const list = currentPlaylistRef.current;
+    const idx = currentTrackIndexRef.current;
+    if (!Array.isArray(list) || idx < 0 || idx >= list.length - 2) return;
+    const head = list.slice(0, idx + 1);
+    const rerankedTail = reRankPendingTracks(list.slice(idx + 1));
+    const nextList = [...head, ...rerankedTail];
+    currentPlaylistRef.current = nextList;
+    setCurrentPlaylist(nextList);
+    if (nativeQueueActiveRef.current) {
+      void enqueueNextTracksIncrementally(idx, nativeQueueSessionTokenRef.current, true);
+    }
+  }, [enqueueNextTracksIncrementally]);
+
+  useEffect(() => {
+    reRankUpcomingQueueRef.current = reRankUpcomingQueue;
+  }, [reRankUpcomingQueue]);
 
   const buildNativeQueueCallbacks = useCallback(
     (fallbackTrackId = '') => ({
@@ -1378,6 +1443,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           }
           nativeQueueSetRate(playbackSpeed);
           nativeQueueSetRepeatMode(repeatModeRef.current === 'one' ? 'one' : 'off');
+          nativeQueueSetEqualizerPreset(eqPresetRef.current);
+          nativeQueueSetCrossfade(crossfadeEnabledRef.current, 3000);
           if (nativeQueueSessionTokenRef.current === sessionToken) {
             enqueueNextTracksIncrementally(currentTrackIndexRef.current, sessionToken, false, 3).then(() => {
               // Deep lock-screen buffer: after 1st+next 3 are queued, quietly top up to 6 ahead
@@ -1542,6 +1609,25 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         setIsBuffering(false);
         if (!autoplay) setIsPlaying(false);
         return;
+      }
+
+      // 1b. Play directly from verified offline download cache when available on Android APK
+      if (targetTrack.track_id && isNativeQueueAvailable()) {
+        const offline = readCachedOfflineTracks().find(
+          (o) => o.trackId === targetTrack.track_id || o.id === targetTrack.track_id
+        );
+        if (offline?.fileUri) {
+          retryCountRef.current = 0;
+          const offlineTrack: Track = {
+            ...targetTrack,
+            audioUrl: offline.fileUri,
+            rawAudioUrl: offline.fileUri,
+            coverUrl: offline.artworkUrl || targetTrack.coverUrl,
+          };
+          setActiveAudioOverride(offlineTrack);
+          startNativeAudio(offline.fileUri, autoplay, resumeAt, offline.fileUri);
+          return;
+        }
       }
 
       // 2. Resolve fresh audioUrl via /api/music/resolve?id=<track_id> (use pre-resolved cache FIRST for zero-gap lock-screen transition!)
@@ -2142,6 +2228,23 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               lastSavedPosAtRef.current = now;
               savePlaybackPosition(current, total);
             }
+            if (
+              crossfadeEnabledRef.current &&
+              !sleepFadeOrigVolRef.current &&
+              !isMutedRef.current &&
+              Number.isFinite(total) &&
+              total > 15 &&
+              repeatModeRef.current !== 'one'
+            ) {
+              const rem = total - current;
+              if (rem > 0 && rem <= 2.5) {
+                na.volume = Math.max(0.15, Math.min(1, volumeRef.current * (rem / 2.5)));
+              } else if (current < 1.5) {
+                na.volume = Math.max(0.25, Math.min(volumeRef.current, volumeRef.current * ((current + 0.3) / 1.5)));
+              } else if (Math.abs(na.volume - volumeRef.current) > 0.02) {
+                na.volume = volumeRef.current;
+              }
+            }
             // Skip React UI state re-renders while screen is locked / tab is hidden
             if (document.visibilityState === 'visible') {
               setCurrentTime(current);
@@ -2169,15 +2272,49 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     };
   }, [isPlaying, isNativeAudioTrack, savePlaybackPosition, showNowPlaying, showLyrics, preResolveUpcomingTrack, recoverStalledStream]);
 
-  // Sleep Timer Logic
+  // Sleep Timer Logic (with 20s gradual fade-out before pausing)
+  const setOutputVolumeTransient = useCallback((vol: number) => {
+    const clamped = Math.max(0, Math.min(1, vol));
+    if (nativeQueueActiveRef.current) {
+      nativeQueueSetVolume(clamped);
+    } else if (nativeCapActiveRef.current) {
+      setNativeCapVolume(clamped);
+    }
+    if (nativeAudioRef.current) {
+      nativeAudioRef.current.volume = clamped;
+    }
+  }, []);
+
+  const restorePostSleepVolume = useCallback(
+    (origVol: number | null) => {
+      if (origVol === null) return;
+      sleepFadeOrigVolRef.current = null;
+      const target = isMutedRef.current ? 0 : origVol;
+      volumeRef.current = origVol;
+      setVolume(origVol);
+      window.setTimeout(() => {
+        if (!isPlayingRef.current || sleepTimer === null) {
+          setOutputVolumeTransient(target);
+        }
+      }, 300);
+    },
+    [setOutputVolumeTransient, sleepTimer]
+  );
+
   const startSleepTimer = (minutes: number) => {
     if (sleepTimerIntervalRef.current) window.clearInterval(sleepTimerIntervalRef.current);
     setShowSleepMenu(false);
     if (minutes === 0) {
+      if (sleepFadeOrigVolRef.current !== null) {
+        const orig = sleepFadeOrigVolRef.current;
+        sleepFadeOrigVolRef.current = null;
+        applyVolume(orig, isMutedRef.current);
+      }
       setSleepTimer(null);
       setSleepTimerDisplay('');
       return;
     }
+    sleepFadeOrigVolRef.current = null;
     setSleepTimer(Date.now() + minutes * 60000);
   };
 
@@ -2187,6 +2324,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       return;
     }
 
+    const FADE_WINDOW_MS = 20000;
     const tick = () => {
       const remaining = sleepTimer - Date.now();
       if (remaining <= 0) {
@@ -2204,8 +2342,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         setIsPlaying(false);
         setSleepTimer(null);
         setSleepTimerDisplay('');
+        restorePostSleepVolume(sleepFadeOrigVolRef.current);
         if (sleepTimerIntervalRef.current) window.clearInterval(sleepTimerIntervalRef.current);
       } else {
+        if (remaining <= FADE_WINDOW_MS && !isMutedRef.current) {
+          if (sleepFadeOrigVolRef.current === null) {
+            sleepFadeOrigVolRef.current = volumeRef.current;
+          }
+          const orig = sleepFadeOrigVolRef.current;
+          const ratio = Math.max(0.02, remaining / FADE_WINDOW_MS);
+          setOutputVolumeTransient(orig * ratio);
+        }
         const mins = Math.floor(remaining / 60000);
         const secs = Math.floor((remaining % 60000) / 1000);
         setSleepTimerDisplay(`${mins}:${secs < 10 ? '0' : ''}${secs}`);
@@ -2213,12 +2360,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     };
 
     tick();
-    sleepTimerIntervalRef.current = window.setInterval(tick, 1000);
+    sleepTimerIntervalRef.current = window.setInterval(tick, 500);
 
     return () => {
       if (sleepTimerIntervalRef.current) window.clearInterval(sleepTimerIntervalRef.current);
     };
-  }, [sleepTimer]);
+  }, [sleepTimer, restorePostSleepVolume, setOutputVolumeTransient]);
 
   const handlePlaylistSwitch = (
     playlistName: string,
@@ -2374,6 +2521,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           (trackSwitchTimeRef.current > 0 && Date.now() - trackSwitchTimeRef.current < 10000))
       ) {
         recordArtistSkip(active);
+        reRankUpcomingQueue();
       }
 
       if (!isNativeAudioTrack) syncSilentKeepAlive(true);
@@ -2389,7 +2537,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       }
       goToTrack('next', true);
     },
-    [goToTrack, syncSilentKeepAlive, isNativeAudioTrack, fetchAndAppendRecommendations, activeAudioOverride]
+    [
+      goToTrack,
+      syncSilentKeepAlive,
+      isNativeAudioTrack,
+      fetchAndAppendRecommendations,
+      activeAudioOverride,
+      reRankUpcomingQueue,
+    ]
   );
 
   const handlePrev = useCallback(
@@ -2754,6 +2909,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handleSelectEq = (key: EqPresetKey) => {
     eqPresetRef.current = key;
     setEqPreset(key);
+    if (isNativeQueueAvailable()) {
+      nativeQueueSetEqualizerPreset(key);
+    }
     if (key !== 'flat' && nativeAudioRef.current) {
       equalizerRef.current.attach(nativeAudioRef.current);
     }
@@ -3213,7 +3371,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
-            {!isNativeAudioTrack && (
+            {!isNativeAudioTrack && !isNativeQueueAvailable() && (
               <p className="text-[10px] text-amber-300/90 leading-snug">
                 EQ applies to BG MP3 &amp; Jamendo/Preview tracks (same-origin stream).
               </p>

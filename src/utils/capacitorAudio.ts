@@ -46,6 +46,28 @@ export interface NativeQueuePlaybackState {
   audioFocusLossReason?: string;
 }
 
+export interface NativeOfflineTrackItem {
+  id: string;
+  trackId: string;
+  title: string;
+  artist: string;
+  album?: string;
+  artworkUrl?: string;
+  duration?: string;
+  filePath?: string;
+  fileUri?: string;
+  fileSize?: number;
+  downloadedAt?: number;
+}
+
+export interface DownloadProgressEvent {
+  trackId: string;
+  percent: number;
+  status: 'downloading' | 'completed' | 'error';
+  message?: string;
+  track?: NativeOfflineTrackItem;
+}
+
 interface NativeQueuePluginInterface {
   setQueue(opts: {
     items: NativeQueueTrackItem[];
@@ -77,6 +99,20 @@ interface NativeQueuePluginInterface {
   setVolume(opts: { volume: number }): Promise<void>;
   setRate(opts: { rate: number }): Promise<void>;
   setRepeatMode(opts: { mode: 'off' | 'all' | 'one' }): Promise<void>;
+  setEqualizerPreset(opts: { preset: string }): Promise<{ preset: string }>;
+  setCrossfade(opts: { enabled: boolean; durationMs?: number }): Promise<{ enabled: boolean; durationMs: number }>;
+  downloadTrackOffline(opts: {
+    trackId: string;
+    url: string;
+    title?: string;
+    artist?: string;
+    album?: string;
+    artworkUrl?: string;
+    duration?: string;
+  }): Promise<{ ok: boolean; track?: NativeOfflineTrackItem }>;
+  getOfflineTracks(): Promise<{ tracks: NativeOfflineTrackItem[] }>;
+  removeOfflineTrack(opts: { trackId: string }): Promise<{ removed: boolean }>;
+  startVoiceSearch(): Promise<{ transcript: string }>;
   stop(): Promise<void>;
   getPlaybackState(): Promise<NativeQueuePlaybackState>;
   isBatteryOptimizationIgnored(): Promise<{ ignored: boolean }>;
@@ -109,6 +145,10 @@ interface NativeQueuePluginInterface {
       errorCodeName?: string;
       handledNatively?: boolean;
     }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'downloadProgress',
+    cb: (ev: DownloadProgressEvent) => void
   ): Promise<PluginListenerHandle>;
 }
 
@@ -425,6 +465,110 @@ export async function nativeQueueSetRate(rate: number): Promise<void> {
 export async function nativeQueueSetRepeatMode(mode: 'off' | 'all' | 'one'): Promise<void> {
   if (!isNativeQueueAvailable()) return;
   await NativeQueue.setRepeatMode({ mode }).catch(() => {});
+}
+
+export async function nativeQueueSetEqualizerPreset(preset: string): Promise<void> {
+  if (!isNativeQueueAvailable()) return;
+  await NativeQueue.setEqualizerPreset({ preset }).catch(() => {});
+}
+
+export async function nativeQueueSetCrossfade(enabled: boolean, durationMs = 3000): Promise<void> {
+  if (!isNativeQueueAvailable()) return;
+  await NativeQueue.setCrossfade({ enabled, durationMs }).catch(() => {});
+}
+
+const OFFLINE_CACHE_KEY = 'travel_moods_offline_tracks';
+
+export function readCachedOfflineTracks(): NativeOfflineTrackItem[] {
+  try {
+    const raw = localStorage.getItem(OFFLINE_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedOfflineTracks(items: NativeOfflineTrackItem[]): void {
+  try {
+    localStorage.setItem(OFFLINE_CACHE_KEY, JSON.stringify(items));
+    window.dispatchEvent(new CustomEvent('travel-moods-offline-updated'));
+  } catch {
+    // Ignore
+  }
+}
+
+export async function getOfflineTracksNative(): Promise<NativeOfflineTrackItem[]> {
+  if (!isNativeQueueAvailable()) {
+    return readCachedOfflineTracks();
+  }
+  try {
+    const res = await NativeQueue.getOfflineTracks();
+    const list = Array.isArray(res?.tracks) ? res.tracks : [];
+    writeCachedOfflineTracks(list);
+    return list;
+  } catch {
+    return readCachedOfflineTracks();
+  }
+}
+
+export async function downloadTrackOfflineNative(opts: {
+  trackId: string;
+  url: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  artworkUrl?: string;
+  duration?: string;
+}): Promise<NativeOfflineTrackItem | null> {
+  if (!isNativeQueueAvailable()) return null;
+  const res = await NativeQueue.downloadTrackOffline({
+    ...opts,
+    url: resolveApiUrl(opts.url),
+  });
+  if (res?.track) {
+    const prev = readCachedOfflineTracks().filter((t) => t.trackId !== res.track!.trackId);
+    writeCachedOfflineTracks([res.track, ...prev]);
+    return res.track;
+  }
+  return null;
+}
+
+export async function removeOfflineTrackNative(trackId: string): Promise<boolean> {
+  if (!trackId) return false;
+  let removed = false;
+  if (isNativeQueueAvailable()) {
+    try {
+      const res = await NativeQueue.removeOfflineTrack({ trackId });
+      removed = Boolean(res?.removed);
+    } catch {
+      removed = false;
+    }
+  }
+  const prev = readCachedOfflineTracks();
+  const next = prev.filter((t) => t.trackId !== trackId && t.id !== trackId);
+  if (next.length !== prev.length || removed) {
+    writeCachedOfflineTracks(next);
+  }
+  return removed || next.length !== prev.length;
+}
+
+export async function addNativeDownloadProgressListener(
+  cb: (ev: DownloadProgressEvent) => void
+): Promise<PluginListenerHandle | null> {
+  if (!isNativeQueueAvailable()) return null;
+  try {
+    return await NativeQueue.addListener('downloadProgress', cb);
+  } catch {
+    return null;
+  }
+}
+
+export async function startNativeVoiceSearch(): Promise<string> {
+  if (!isNativeQueueAvailable()) return '';
+  const res = await NativeQueue.startVoiceSearch();
+  return typeof res?.transcript === 'string' ? res.transcript.trim() : '';
 }
 
 export async function nativeQueueStop(): Promise<void> {

@@ -53,6 +53,19 @@
             </intent-filter>
         </service>
 
+        <receiver
+            android:name=".TravelMoodsWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.travelmoods.app.WIDGET_PLAY_PAUSE" />
+                <action android:name="com.travelmoods.app.WIDGET_NEXT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/travel_moods_widget_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

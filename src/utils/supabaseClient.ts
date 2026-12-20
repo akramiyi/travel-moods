@@ -765,4 +765,340 @@ export async function fetchAdminUsersStatus(adminUser: User | null): Promise<{
   return { users, needsActivityTableSql, errorDetail };
 }
 
+// ---------- Public Profiles (/ @username ), Follow/Unfollow & Friends Feed ----------
+export interface PublicProfileData {
+  userId: string;
+  username: string;
+  fullName: string | null;
+  avatarUrl: string | null;
+  currentTrack: Track | null;
+  isPlaying: boolean;
+  playlists: CustomPlaylist[];
+  followersCount: number;
+  followingCount: number;
+}
+
+export interface FriendFeedItem {
+  userId: string;
+  username: string;
+  fullName: string | null;
+  avatarUrl: string | null;
+  currentTrack: Track | null;
+  isPlaying: boolean;
+  updatedAt: string | null;
+}
+
+export const PUBLIC_SOCIAL_SQL = `
+CREATE TABLE IF NOT EXISTS public.user_follows (
+  follower_id uuid NOT NULL,
+  following_id uuid NOT NULL,
+  following_username text,
+  created_at timestamptz DEFAULT now(),
+  PRIMARY KEY (follower_id, following_id)
+);
+ALTER TABLE public.user_follows ENABLE ROW LEVEL SECURITY;
+GRANT SELECT ON public.user_follows TO anon, authenticated;
+GRANT INSERT, UPDATE, DELETE ON public.user_follows TO authenticated;
+GRANT SELECT ON public.user_activity, public.playlists, public.playlist_tracks TO anon, authenticated;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'user_follows' AND policyname = 'Public read user_follows') THEN
+    CREATE POLICY "Public read user_follows" ON public.user_follows FOR SELECT TO anon, authenticated USING (true);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'user_follows' AND policyname = 'Users manage own follows') THEN
+    CREATE POLICY "Users manage own follows" ON public.user_follows FOR ALL TO authenticated USING (auth.uid() = follower_id) WITH CHECK (auth.uid() = follower_id);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'user_activity' AND policyname = 'Public read user_activity') THEN
+    CREATE POLICY "Public read user_activity" ON public.user_activity FOR SELECT TO anon, authenticated USING (true);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'playlists' AND policyname = 'Public read non-private playlists') THEN
+    CREATE POLICY "Public read non-private playlists" ON public.playlists FOR SELECT TO anon, authenticated USING (is_private = false OR auth.uid() = user_id);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'playlist_tracks' AND policyname = 'Public read non-private playlist_tracks') THEN
+    CREATE POLICY "Public read non-private playlist_tracks" ON public.playlist_tracks FOR SELECT TO anon, authenticated USING (EXISTS (SELECT 1 FROM public.playlists p WHERE p.id = playlist_id AND (p.is_private = false OR p.user_id = auth.uid())));
+  END IF;
+END $$;
+`;
+
+let userFollowsTableMissing = false;
+
+const LOCAL_FOLLOWS_KEY = 'travel_moods_followed_users';
+
+interface LocalFollowEntry {
+  userId: string;
+  username: string;
+}
+
+function readLocalFollows(): LocalFollowEntry[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_FOLLOWS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalFollows(entries: LocalFollowEntry[]): void {
+  try {
+    localStorage.setItem(LOCAL_FOLLOWS_KEY, JSON.stringify(entries));
+  } catch {
+    // Ignore
+  }
+}
+
+export async function getFollowedUserHandles(currentUserId?: string): Promise<LocalFollowEntry[]> {
+  const local = readLocalFollows();
+  if (!supabase || !currentUserId || userFollowsTableMissing) return local;
+  try {
+    const { data, error } = await supabase
+      .from('user_follows')
+      .select('following_id, following_username')
+      .eq('follower_id', currentUserId);
+    if (error) {
+      if (error.code === 'PGRST205' || error.code === '42P01') userFollowsTableMissing = true;
+      return local;
+    }
+    if (!Array.isArray(data)) return local;
+    const merged = new Map<string, LocalFollowEntry>();
+    for (const entry of local) {
+      if (entry.userId) merged.set(entry.userId, entry);
+    }
+    for (const row of data) {
+      if (row.following_id) {
+        merged.set(row.following_id, {
+          userId: row.following_id,
+          username: row.following_username || row.following_id.slice(0, 8),
+        });
+      }
+    }
+    const list = Array.from(merged.values());
+    writeLocalFollows(list);
+    return list;
+  } catch {
+    return local;
+  }
+}
+
+export async function followUserInDb(
+  followerId: string | undefined,
+  targetUserId: string,
+  targetUsername: string
+): Promise<boolean> {
+  const cleanHandle = targetUsername.replace(/^@/, '').toLowerCase();
+  const prev = readLocalFollows().filter(
+    (x) => x.userId !== targetUserId && x.username.toLowerCase() !== cleanHandle
+  );
+  writeLocalFollows([{ userId: targetUserId, username: cleanHandle }, ...prev]);
+
+  if (!supabase || !followerId || !targetUserId) return true;
+  try {
+    const { error } = await supabase.from('user_follows').upsert(
+      {
+        follower_id: followerId,
+        following_id: targetUserId,
+        following_username: cleanHandle,
+      },
+      { onConflict: 'follower_id,following_id' }
+    );
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function unfollowUserInDb(
+  followerId: string | undefined,
+  targetUserId: string,
+  targetUsername?: string
+): Promise<boolean> {
+  const cleanHandle = (targetUsername || '').replace(/^@/, '').toLowerCase();
+  const next = readLocalFollows().filter(
+    (x) => x.userId !== targetUserId && (!cleanHandle || x.username.toLowerCase() !== cleanHandle)
+  );
+  writeLocalFollows(next);
+
+  if (!supabase || !followerId || !targetUserId) return true;
+  try {
+    const { error } = await supabase
+      .from('user_follows')
+      .delete()
+      .eq('follower_id', followerId)
+      .eq('following_id', targetUserId);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchPublicProfileByUsername(
+  rawHandle: string
+): Promise<PublicProfileData | null> {
+  if (!supabase) return null;
+  const cleanHandle = rawHandle.replace(/^@/, '').trim().toLowerCase();
+  if (!cleanHandle) return null;
+
+  let targetUserId = '';
+  let resolvedUsername = cleanHandle;
+  let fullName: string | null = null;
+  let avatarUrl: string | null = null;
+  let currentTrack: Track | null = null;
+  let isPlaying = false;
+
+  try {
+    const uRes = await supabase
+      .from('usernames')
+      .select('user_id, username')
+      .ilike('username', cleanHandle)
+      .limit(1);
+    if (uRes.data && uRes.data.length > 0) {
+      targetUserId = uRes.data[0].user_id;
+      resolvedUsername = uRes.data[0].username || cleanHandle;
+    }
+  } catch {
+    // Ignore
+  }
+
+  let activityDenied = false;
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const isSignedIn = Boolean(sessionData?.session);
+    if (targetUserId || isSignedIn) {
+      const actQuery = targetUserId
+        ? supabase
+            .from('user_activity')
+            .select('user_id, username, full_name, avatar_url, current_track, is_playing')
+            .eq('user_id', targetUserId)
+            .limit(1)
+        : supabase
+            .from('user_activity')
+            .select('user_id, username, full_name, avatar_url, current_track, is_playing')
+            .ilike('username', cleanHandle)
+            .limit(1);
+      const actRes = await actQuery;
+      if (actRes.error && (actRes.error.code === '42501' || /permission/i.test(actRes.error.message || ''))) {
+        activityDenied = true;
+      }
+      const act = actRes.data?.[0];
+      if (act) {
+        targetUserId = targetUserId || act.user_id || '';
+        resolvedUsername = act.username || resolvedUsername;
+        fullName = act.full_name || null;
+        avatarUrl = act.avatar_url || null;
+        currentTrack = (act.current_track as Track) || null;
+        isPlaying = Boolean(act.is_playing);
+      }
+    }
+  } catch {
+    // Ignore
+  }
+
+  if (!targetUserId) return null;
+
+  const playlists: CustomPlaylist[] = [];
+  if (!activityDenied) {
+    try {
+      const plRes = await supabase
+        .from('playlists')
+        .select('id, name, description, cover_url, is_private, created_at')
+        .eq('user_id', targetUserId)
+        .eq('is_private', false)
+        .order('created_at', { ascending: false });
+      if (Array.isArray(plRes.data) && plRes.data.length > 0) {
+        const plIds = plRes.data.map((p) => p.id);
+        const trRes = await supabase
+          .from('playlist_tracks')
+          .select('playlist_id, track_id, track_data, added_at')
+          .in('playlist_id', plIds)
+          .order('added_at', { ascending: true });
+        const trMap = new Map<string, Track[]>();
+        for (const row of trRes.data || []) {
+          const list = trMap.get(row.playlist_id) || [];
+          if (row.track_data) list.push(row.track_data as Track);
+          trMap.set(row.playlist_id, list);
+        }
+        for (const p of plRes.data) {
+          playlists.push({
+            id: p.id,
+            name: p.name,
+            description: p.description || '',
+            coverUrl: p.cover_url || '',
+            isPrivate: Boolean(p.is_private),
+            tracks: trMap.get(p.id) || [],
+          });
+        }
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  let followersCount = 0;
+  let followingCount = 0;
+  if (!userFollowsTableMissing) {
+    try {
+      const [f1, f2] = await Promise.all([
+        supabase.from('user_follows').select('follower_id', { count: 'exact', head: true }).eq('following_id', targetUserId),
+        supabase.from('user_follows').select('following_id', { count: 'exact', head: true }).eq('follower_id', targetUserId),
+      ]);
+      if (f1.error && (f1.error.code === 'PGRST205' || f1.error.code === '42P01')) {
+        userFollowsTableMissing = true;
+      } else {
+        followersCount = f1.count || 0;
+        followingCount = f2.count || 0;
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  return {
+    userId: targetUserId,
+    username: resolvedUsername,
+    fullName,
+    avatarUrl,
+    currentTrack,
+    isPlaying,
+    playlists,
+    followersCount,
+    followingCount,
+  };
+}
+
+export async function fetchFriendsListeningFeed(
+  currentUserId?: string
+): Promise<FriendFeedItem[]> {
+  if (!supabase) return [];
+  const follows = await getFollowedUserHandles(currentUserId);
+  const followedIds = follows.map((f) => f.userId).filter(Boolean);
+  if (followedIds.length === 0) return [];
+
+  try {
+    const { data, error } = await supabase
+      .from('user_activity')
+      .select('user_id, username, full_name, avatar_url, current_track, is_playing, updated_at')
+      .in('user_id', followedIds);
+    if (error || !Array.isArray(data)) return [];
+    return data
+      .map((row: any) => ({
+        userId: row.user_id,
+        username: row.username || 'listener',
+        fullName: row.full_name || null,
+        avatarUrl: row.avatar_url || null,
+        currentTrack: (row.current_track as Track) || null,
+        isPlaying: Boolean(row.is_playing),
+        updatedAt: row.updated_at || null,
+      }))
+      .sort((a, b) => {
+        if (a.isPlaying !== b.isPlaying) return a.isPlaying ? -1 : 1;
+        const ta = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+        const tb = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+        return tb - ta;
+      });
+  } catch {
+    return [];
+  }
+}
+
 export type { User };

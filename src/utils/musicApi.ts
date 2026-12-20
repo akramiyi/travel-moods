@@ -7,6 +7,7 @@ import { resolveApiUrl, STREAM_PROXY_URL } from './capacitorAudio';
 import {
   getArtistFeedbackMaps,
   getCachedRecommendations,
+  getLikedArtistsFromLibrary,
   getLikedGenresFromLibrary,
   getRecentHistory,
   setCachedRecommendations,
@@ -227,7 +228,7 @@ export async function fetchArtistDetails(id: string): Promise<ArtistProfileData 
 }
 
 const REMIX_BLOCKLIST_RE =
-  /\b(remix|re[\s-]?mix|lofi|lo[\s-]?fi|slowed|reverb|unplugged|version|mashup|cover|instrumental|sped[\s-]?up|8d|karaoke|ringtone|reprise)\b/i;
+  /(?:\b(?:remix|re[\s-]?mix|lofi|lo[\s-]?fi|slowed(?:\s*\+\s*reverb)?|reverb|unplugged|version|female[\s-]?version|male[\s-]?version|mashup|cover|instrumental|sped[\s-]?up|8d|dj[\s-]?mix|karaoke|tribute|ringtone|reprise|background\s*score|bgm|theme)\b|-\s*(?:female|male)\s*$|\(\s*(?:female|male)\s*\))/i;
 
 function normalizeBaseTitle(title: string): string {
   return title
@@ -403,8 +404,9 @@ export async function fetchSongSuggestions(
     const { recentIds, recentTitles } = getRecentHistory();
     const { likeCountsByArtist, skipCountsByArtist } = getArtistFeedbackMaps();
     const likedGenres = getLikedGenresFromLibrary();
+    const likedArtists = getLikedArtistsFromLibrary();
 
-    // Primary: 5-channel hybrid recommendation engine API
+    // Primary: 6-channel hybrid recommendation engine v2 API
     try {
       const res = await fetch(resolveApiUrl('/api/music/recommendations'), {
         method: 'POST',
@@ -416,11 +418,13 @@ export async function fetchSongSuggestions(
           album: metadata?.album || '',
           year: metadata?.year || '',
           language: metadata?.language || '',
+          localHour: new Date().getHours(),
           recentIds,
           recentTitles,
           likeCountsByArtist,
           skipCountsByArtist,
           likedGenres,
+          likedArtists,
           limit: desiredLimit,
         }),
       });
