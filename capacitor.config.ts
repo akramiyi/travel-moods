@@ -8,7 +8,6 @@ const config: CapacitorConfig = {
   appName: 'Travel Moods',
   webDir: 'dist',
   server: {
-    url: appUrl,
     hostname: appHost,
     androidScheme: 'https',
     allowNavigation: [
