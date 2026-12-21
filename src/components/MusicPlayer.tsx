@@ -847,11 +847,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     };
   }, [releaseWakeLock]);
 
-  // Sync MediaSession metadata (Web + Native Android MediaSession) when track changes
+  // Sync MediaSession metadata (skip browser navigator.mediaSession on APK when NativeQueueService owns MediaSession)
   const lastRecordedRecentIdRef = useRef<string | null>(null);
   const lastReportedActiveKeyRef = useRef<string>('');
   useEffect(() => {
-    updateMediaSessionMetadata(currentTrack);
+    if (!isNativeQueueAvailable()) {
+      updateMediaSessionMetadata(currentTrack);
+    }
     if (currentTrack && currentTrack.id !== 'placeholder') {
       syncCapMediaMetadata({
         title: currentTrack.title,
@@ -922,10 +924,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           ? 'playing'
           : 'none'
         : 'paused';
-    updateMediaSessionPlaybackState(effectivePlaybackState);
-    syncCapMediaPlaybackState(effectivePlaybackState);
-    // Only keep silent audio active for YouTube iframe tracks; when native <audio> owns playback, keep silentAudioRef paused so OS audio focus never conflicts
-    syncSilentKeepAlive(isPlaying && !isNativeAudioTrack);
+    if (!isNativeQueueAvailable()) {
+      updateMediaSessionPlaybackState(effectivePlaybackState);
+      syncCapMediaPlaybackState(effectivePlaybackState);
+      // Only keep silent audio active for YouTube iframe tracks; when native <audio> owns playback, keep silentAudioRef paused so OS audio focus never conflicts
+      syncSilentKeepAlive(isPlaying && !isNativeAudioTrack);
+    } else {
+      syncSilentKeepAlive(false);
+    }
   }, [isPlaying, isBuffering, isNativeAudioTrack, syncSilentKeepAlive, currentTrack?.id]);
 
   // Debounced & throttled cloud user activity sync for Admin & Friends feed
@@ -2232,15 +2238,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             setIsPlaying(st.isPlaying);
           });
         }
-        if (isPlayingRef.current && keepScreenAwake) {
-          requestWakeLock();
-        }
-        if (isPlayingRef.current && !userPausedRef.current && nativeAudioRef.current) {
-          pausedWhileHiddenRef.current = false;
-          if (nativeAudioRef.current.paused) {
-            ensurePlaybackAudioSession();
-            equalizerRef.current.resume();
-            nativeAudioRef.current.play().catch(() => {});
+        if (!nativeQueueActiveRef.current) {
+          if (isPlayingRef.current && keepScreenAwake) {
+            requestWakeLock();
+          }
+          if (isPlayingRef.current && !userPausedRef.current && nativeAudioRef.current) {
+            pausedWhileHiddenRef.current = false;
+            if (nativeAudioRef.current.paused) {
+              ensurePlaybackAudioSession();
+              equalizerRef.current.resume();
+              nativeAudioRef.current.play().catch(() => {});
+            }
           }
         }
       }
@@ -2500,8 +2508,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           stopNativeCapAudio();
         }
         if (nativeAudioRef.current) nativeAudioRef.current.pause();
-        syncCapMediaPlaybackState('none');
-        updateMediaSessionPlaybackState('none');
+        if (!isNativeQueueAvailable()) {
+          syncCapMediaPlaybackState('none');
+          updateMediaSessionPlaybackState('none');
+        }
         setIsPlaying(false);
         setSleepTimer(null);
         setSleepTimerDisplay('');
@@ -2914,13 +2924,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   handleTrackCompletedRef.current = () => handleTrackCompleted();
   handleMediaPlayRef.current = () => {
     userPausedRef.current = false;
-    ensurePlaybackAudioSession();
     if (nativeQueueActiveRef.current) {
       isPlayingRef.current = true;
       nativeQueuePlay();
       setIsPlaying(true);
       return;
     }
+    ensurePlaybackAudioSession();
     if (nativeCapActiveRef.current) {
       isPlayingRef.current = true;
       resumeNativeCapAudio();
@@ -2962,8 +2972,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       silentAudioRef.current.pause();
     }
     setIsPlaying(false);
-    updateMediaSessionPlaybackState('paused');
-    syncCapMediaPlaybackState('paused');
+    if (!isNativeQueueAvailable()) {
+      updateMediaSessionPlaybackState('paused');
+      syncCapMediaPlaybackState('paused');
+    }
   };
 
   // Register Lock Screen / Hardware Media Controls ONCE on mount [] using stable refs (never tear down!)

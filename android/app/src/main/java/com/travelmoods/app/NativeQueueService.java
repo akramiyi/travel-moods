@@ -24,6 +24,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
@@ -32,15 +33,22 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.Renderer;
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
+import androidx.media3.exoplayer.metadata.MetadataOutput;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.text.TextOutput;
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy;
+import androidx.media3.exoplayer.video.VideoRendererEventListener;
 import androidx.media3.session.CommandButton;
 import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaNotification;
@@ -88,6 +96,7 @@ public class NativeQueueService extends MediaSessionService {
         }
     }
 
+    private static final String TAG = "NativeQueueService";
     private static volatile NativeQueueService instance;
     private static volatile ServiceEventListener eventListener;
 
@@ -119,6 +128,9 @@ public class NativeQueueService extends MediaSessionService {
     private volatile boolean pausedDueToNoisy = false;
     private volatile long pausedDueToNoisyAtMs = 0L;
     private volatile float userVolume = 1.0f;
+    private volatile float focusDuckFactor = 1.0f;
+    private volatile float targetFocusDuckFactor = 1.0f;
+    private boolean focusRampScheduled = false;
     private volatile boolean userExplicitPause = true;
 
     private Equalizer audioEqualizer;
@@ -335,18 +347,73 @@ public class NativeQueueService extends MediaSessionService {
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build();
 
-        player = new ExoPlayer.Builder(this)
+        // Strictly audio-only RenderersFactory: prevents ExoPlayer from attaching any video decoder/surface
+        DefaultRenderersFactory audioOnlyRenderers = new DefaultRenderersFactory(this) {
+            @Override
+            protected void buildVideoRenderers(
+                    Context context,
+                    int extensionRendererMode,
+                    MediaCodecSelector mediaCodecSelector,
+                    boolean enableDecoderFallback,
+                    Handler eventHandler,
+                    VideoRendererEventListener eventListener,
+                    long allowedVideoJoiningTimeMs,
+                    ArrayList<Renderer> out) {
+                // Intentionally no video renderers; Canvas <video> runs muted inside WebView
+            }
+
+            @Override
+            protected void buildTextRenderers(
+                    Context context,
+                    TextOutput output,
+                    Looper outputLooper,
+                    int extensionRendererMode,
+                    ArrayList<Renderer> out) {
+            }
+
+            @Override
+            protected void buildMetadataRenderers(
+                    Context context,
+                    MetadataOutput output,
+                    Looper outputLooper,
+                    int extensionRendererMode,
+                    ArrayList<Renderer> out) {
+            }
+
+            @Override
+            protected void buildCameraMotionRenderers(
+                    Context context,
+                    int extensionRendererMode,
+                    ArrayList<Renderer> out) {
+            }
+
+            @Override
+            protected void buildImageRenderers(
+                    Context context,
+                    ArrayList<Renderer> out) {
+            }
+        }.setEnableDecoderFallback(true);
+
+        player = new ExoPlayer.Builder(this, audioOnlyRenderers)
                 .setLoadControl(loadControl)
                 .setMediaSourceFactory(
                         new DefaultMediaSourceFactory(dataSourceFactory).setLoadErrorHandlingPolicy(errorHandlingPolicy)
                 )
-                // We manage all 3 Audio Focus cases (TRANSIENT, CAN_DUCK 30%, PERMANENT LOSS) explicitly
+                // Custom AudioFocusRequest owns all 4 focus states (prevents double-focus conflict with ExoPlayer's internal AudioFocusManager)
                 .setAudioAttributes(media3AudioAttrs, false)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .setHandleAudioBecomingNoisy(true)
                 .build();
+        TrackSelectionParameters audioOnlySelection = player.getTrackSelectionParameters()
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build();
+        player.setTrackSelectionParameters(audioOnlySelection);
+        player.clearVideoSurface();
         player.setPauseAtEndOfMediaItems(false);
         player.setScrubbingModeEnabled(false);
+        Log.i(TAG, "ExoPlayer initialized audio-only with WAKE_MODE_NETWORK and USAGE_MEDIA/CONTENT_TYPE_MUSIC");
 
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null) {
@@ -356,7 +423,11 @@ public class NativeQueueService extends MediaSessionService {
 
         WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
         if (wm != null) {
-            wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "TravelMoods:WifiLock");
+            @SuppressWarnings("deprecation")
+            int wifiMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+            wifiLock = wm.createWifiLock(wifiMode, "TravelMoods:WifiLock");
             wifiLock.setReferenceCounted(false);
         }
 
@@ -442,6 +513,8 @@ public class NativeQueueService extends MediaSessionService {
                     hasAudioFocus = false;
                     wasPlayingBeforeTransientLoss = player.getPlayWhenReady();
                     audioFocusLossReason = "transient";
+                    Log.i(TAG, "audio focus changed: AUDIOFOCUS_LOSS_TRANSIENT -> pausing (wasPlaying="
+                            + wasPlayingBeforeTransientLoss + ")");
                     if (player.getPlayWhenReady()) {
                         player.pause();
                     }
@@ -449,9 +522,11 @@ public class NativeQueueService extends MediaSessionService {
                     break;
 
                 case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
+                    // Duck smoothly to 30% without pausing ExoPlayer (prevents lock-sound / chime cut)
                     audioFocusLossReason = "duck";
-                    applyEffectiveVolume();
-                    notifyFocusChanged("duck", player.isPlaying());
+                    Log.i(TAG, "audio focus changed: AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> ducking to 30% (no pause)");
+                    animateFocusVolumeTo(0.3f);
+                    notifyFocusChanged("duck", player.getPlayWhenReady());
                     break;
 
                 case AudioManager.AUDIOFOCUS_LOSS:
@@ -459,6 +534,7 @@ public class NativeQueueService extends MediaSessionService {
                     wasPlayingBeforeTransientLoss = false;
                     userExplicitPause = true;
                     audioFocusLossReason = "permanent";
+                    Log.i(TAG, "audio focus changed: AUDIOFOCUS_LOSS -> permanent pause");
                     player.pause();
                     abandonAudioFocus();
                     notifyFocusChanged("permanent", false);
@@ -468,7 +544,9 @@ public class NativeQueueService extends MediaSessionService {
                     hasAudioFocus = true;
                     String prevReason = audioFocusLossReason;
                     audioFocusLossReason = "none";
-                    applyEffectiveVolume();
+                    Log.i(TAG, "audio focus changed: AUDIOFOCUS_GAIN (prev=" + prevReason
+                            + ") -> smoothly restoring 100% volume");
+                    animateFocusVolumeTo(1.0f);
                     if ("transient".equals(prevReason) && wasPlayingBeforeTransientLoss && !userExplicitPause) {
                         wasPlayingBeforeTransientLoss = false;
                         if (player.getPlaybackState() == Player.STATE_IDLE && player.getMediaItemCount() > 0) {
@@ -621,7 +699,11 @@ public class NativeQueueService extends MediaSessionService {
                 networkWasLost = false;
                 return;
             }
+            // NEVER reset/rebuffer an already healthy playing or buffered stream on capability/power transitions
+            boolean playerStoppedOrErrored =
+                    player.getPlaybackState() == Player.STATE_IDLE || player.getPlayerError() != null;
             if ((networkWasLost || (fromOnAvailable && networkSwitched))
+                    && playerStoppedOrErrored
                     && player.getPlayWhenReady()
                     && !userExplicitPause
                     && "none".equals(audioFocusLossReason)) {
@@ -637,6 +719,7 @@ public class NativeQueueService extends MediaSessionService {
                 for (int i = 0; i < count; i++) {
                     currentQueue.add(player.getMediaItemAt(i));
                 }
+                Log.i(TAG, "network recovered while player idle/errored -> rebuffering index=" + curIdx);
                 player.setMediaItems(currentQueue, curIdx, curPos);
                 player.prepare();
                 player.play();
@@ -1015,8 +1098,10 @@ public class NativeQueueService extends MediaSessionService {
             try {
                 if (active && !wakeLock.isHeld()) {
                     wakeLock.acquire(8 * 60 * 60 * 1000L);
+                    Log.i(TAG, "wake lock acquired (PARTIAL_WAKE_LOCK, WAKE_MODE_NETWORK)");
                 } else if (!active && wakeLock.isHeld()) {
                     wakeLock.release();
+                    Log.i(TAG, "wake lock released");
                 }
             } catch (Throwable ignored) {
             }
@@ -1026,8 +1111,10 @@ public class NativeQueueService extends MediaSessionService {
                 boolean wantWifiLock = active && isOnWifi;
                 if (wantWifiLock && !wifiLock.isHeld()) {
                     wifiLock.acquire();
+                    Log.i(TAG, "wifi lock acquired");
                 } else if (!wantWifiLock && wifiLock.isHeld()) {
                     wifiLock.release();
+                    Log.i(TAG, "wifi lock released");
                 }
             } catch (Throwable ignored) {
             }
@@ -1049,10 +1136,35 @@ public class NativeQueueService extends MediaSessionService {
         }
     }
 
+    private final Runnable focusRampRunnable = new Runnable() {
+        @Override
+        public void run() {
+            focusRampScheduled = false;
+            float diff = targetFocusDuckFactor - focusDuckFactor;
+            if (Math.abs(diff) <= 0.08f) {
+                focusDuckFactor = targetFocusDuckFactor;
+                applyEffectiveVolume();
+                return;
+            }
+            focusDuckFactor += Math.signum(diff) * 0.14f;
+            focusDuckFactor = Math.max(0.3f, Math.min(1.0f, focusDuckFactor));
+            applyEffectiveVolume();
+            focusRampScheduled = true;
+            mainHandler.postDelayed(this, 45L);
+        }
+    };
+
+    private void animateFocusVolumeTo(float target) {
+        targetFocusDuckFactor = Math.max(0.3f, Math.min(1.0f, target));
+        if (!focusRampScheduled) {
+            focusRampScheduled = true;
+            mainHandler.post(focusRampRunnable);
+        }
+    }
+
     private void applyEffectiveVolume() {
         if (player == null) return;
-        float focusFactor = "duck".equals(audioFocusLossReason) ? 0.3f : 1.0f;
-        float effective = Math.max(0.0f, Math.min(1.0f, userVolume * focusFactor * crossfadeFactor));
+        float effective = Math.max(0.0f, Math.min(1.0f, userVolume * focusDuckFactor * crossfadeFactor));
         player.setVolume(effective);
     }
 
@@ -1268,7 +1380,9 @@ public class NativeQueueService extends MediaSessionService {
         instance = null;
         eventListener = null;
         mainHandler.removeCallbacks(crossfadeTickRunnable);
+        mainHandler.removeCallbacks(focusRampRunnable);
         crossfadeTickerScheduled = false;
+        focusRampScheduled = false;
         releaseAudioEffects();
         updateLocks(false);
         abandonAudioFocus();

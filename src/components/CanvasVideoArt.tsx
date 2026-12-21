@@ -62,7 +62,8 @@ export const CanvasVideoArt: React.FC<CanvasVideoArtProps> = ({
     if (!el) return;
     el.muted = true;
     el.defaultMuted = true;
-    if (isVisible && isPlaying) {
+    const isPageVisible = typeof document === 'undefined' || document.visibilityState === 'visible';
+    if (isVisible && isPlaying && isPageVisible) {
       try {
         const playPromise = el.play();
         if (playPromise && typeof playPromise.catch === 'function') {
@@ -84,6 +85,15 @@ export const CanvasVideoArt: React.FC<CanvasVideoArtProps> = ({
 
   useEffect(() => {
     syncPlayback();
+  }, [isVisible, isPlaying, activeVideoSrc]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVis = () => syncPlayback();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, [isVisible, isPlaying, activeVideoSrc]);
 
   // Explicitly release decoded video buffer on unmount/source change
