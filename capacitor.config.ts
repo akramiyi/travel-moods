@@ -7,6 +7,13 @@ const config: CapacitorConfig = {
   appId: 'com.travelmoods.app',
   appName: 'Travel Moods',
   webDir: 'dist',
+  plugins: {
+    SystemBars: {
+      style: 'DARK',
+      insetsHandling: 'css',
+      initialViewportFitValueHint: 'cover',
+    },
+  },
   server: {
     hostname: appHost,
     androidScheme: 'https',

@@ -2592,10 +2592,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         {/* Center Main Feed Panel (#121212) */}
         <div
           ref={scrollContainerRef}
-          className="fixed inset-x-0 top-0 pt-14 bottom-0 [@media(max-height:500px)]:top-0 [@media(max-height:500px)]:pt-12 z-20 lg:static lg:pt-0 lg:flex-1 lg:min-w-0 lg:rounded-lg bg-gradient-to-b from-[#10494c]/35 via-[#121212] to-[#121212] overflow-y-auto"
+          className="fixed inset-x-0 top-0 pt-[var(--tm-mobile-header-h)] bottom-0 [@media(max-height:500px)]:top-0 [@media(max-height:500px)]:pt-[var(--tm-mobile-header-h)] z-20 lg:static lg:pt-0 lg:flex-1 lg:min-w-0 lg:rounded-lg bg-gradient-to-b from-[#10494c]/35 via-[#121212] to-[#121212] overflow-y-auto"
         >
           <div
-            className={`max-w-6xl mx-auto px-3.5 sm:px-5 pt-4 sm:pt-5 pb-40 lg:pb-10 space-y-6 ${
+            className={`max-w-6xl mx-auto px-3.5 sm:px-5 pt-3.5 sm:pt-5 pb-[var(--tm-content-pb)] lg:pb-10 space-y-6 ${
               showLikedView ||
               showDownloadedView ||
               Boolean(publicProfile) ||
@@ -3616,7 +3616,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
       {/* Spotify-Style Dedicated Search Tab Overlay */}
       {bottomNav === 'search' && !activeCustomPlaylist && (
-        <div className="lg:hidden fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-36">
+        <div className="lg:hidden fixed inset-x-0 top-[var(--tm-mobile-header-h)] bottom-[var(--tm-overlay-bottom)] z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-[var(--tm-overlay-pb)]">
           <div className="max-w-4xl mx-auto space-y-5">
             <div className="flex items-center gap-3">
               {user?.user_metadata?.avatar_url && (
@@ -3842,7 +3842,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
       {/* Your Library View Overlay */}
       {bottomNav === 'library' && !activeCustomPlaylist && (
-        <div className="lg:hidden fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-36 space-y-5">
+        <div className="lg:hidden fixed inset-x-0 top-[var(--tm-mobile-header-h)] bottom-[var(--tm-overlay-bottom)] z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-[var(--tm-overlay-pb)] space-y-5">
           <div className="max-w-4xl mx-auto space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-xl font-black text-white">Your Library</h2>
@@ -3980,11 +3980,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Inline Artist Profile / Album Details View inside Center Panel */}
       {(detailLoading || selectedArtist || selectedCollection) && (
         <div
-          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
+          className={`fixed inset-x-0 top-[var(--tm-mobile-header-h)] bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
             activeTrack && activeTrack.id !== 'placeholder'
               ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
-          } bg-[#121212] bg-gradient-to-b from-[#1a3338] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 py-5 pb-32 lg:pb-10`}
+          } bg-[#121212] bg-gradient-to-b from-[#1a3338] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 py-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           <div className="max-w-3xl mx-auto space-y-5">
             <button
@@ -4176,11 +4176,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Admin-Only Status of All Users Dashboard (Visible ONLY to meakramiyi@gmail.com) */}
       {showAdminUsersView && user && isAdminEmail(user.email) && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
+          className={`fixed inset-x-0 top-[var(--tm-mobile-header-h)] bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
             activeTrack && activeTrack.id !== 'placeholder'
               ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
-          } bg-gradient-to-b from-[#133828] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+          } bg-[#121212] bg-gradient-to-b from-[#133828] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           <div className="max-w-4xl mx-auto space-y-5">
             <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -4488,11 +4488,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Spotify-Style User Profile Inline View */}
       {showProfileView && user && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
+          className={`fixed inset-x-0 top-[var(--tm-mobile-header-h)] bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
             activeTrack && activeTrack.id !== 'placeholder'
               ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
-          } bg-[#121212] bg-gradient-to-b from-[#2b3a42] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+          } bg-[#121212] bg-gradient-to-b from-[#2b3a42] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           <div className="max-w-4xl mx-auto space-y-6">
             <button
@@ -4703,11 +4703,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Public Profile View (/@username) & Follow / Public Playlists */}
       {(publicProfileLoading || publicProfile || publicProfileError) && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
+          className={`fixed inset-x-0 top-[var(--tm-mobile-header-h)] bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
             activeTrack && activeTrack.id !== 'placeholder'
               ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
-          } bg-[#121212] bg-gradient-to-b from-[#1f3b3d] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+          } bg-[#121212] bg-gradient-to-b from-[#1f3b3d] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           <div className="max-w-4xl mx-auto space-y-6">
             <button
@@ -4876,11 +4876,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Offline Downloaded Songs View */}
       {showDownloadedView && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
+          className={`fixed inset-x-0 top-[var(--tm-mobile-header-h)] bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
             activeTrack && activeTrack.id !== 'placeholder'
               ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
-          } bg-[#121212] bg-gradient-to-b from-emerald-950 via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+          } bg-[#121212] bg-gradient-to-b from-emerald-950 via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           <div className="max-w-4xl mx-auto space-y-6">
             <button
@@ -5016,11 +5016,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Spotify-Style Liked Songs Inline Center View */}
       {showLikedView && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
+          className={`fixed inset-x-0 top-[var(--tm-mobile-header-h)] bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
             activeTrack && activeTrack.id !== 'placeholder'
               ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
-          } bg-[#121212] bg-gradient-to-b from-[#3b208c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+          } bg-[#121212] bg-gradient-to-b from-[#3b208c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           <div className="max-w-4xl mx-auto space-y-6">
             <button
@@ -5112,11 +5112,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Spotify-Style "Show all" Expanded Grid View */}
       {expandedShelf && !activeCustomPlaylist && !showLikedView && (
         <div
-          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
+          className={`fixed inset-x-0 top-[var(--tm-mobile-header-h)] bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
             activeTrack && activeTrack.id !== 'placeholder'
               ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
-          } bg-[#121212] bg-gradient-to-b from-[#1a2a2c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 py-5 pb-32 lg:pb-10`}
+          } bg-[#121212] bg-gradient-to-b from-[#1a2a2c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 py-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           <div className="max-w-5xl mx-auto space-y-5">
             <div className="flex items-center gap-3">
@@ -5450,11 +5450,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Shared Playlist Deep-Link View */}
       {sharedPlaylistView && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
+          className={`fixed inset-x-0 top-[var(--tm-mobile-header-h)] bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
             activeTrack && activeTrack.id !== 'placeholder'
               ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
               : 'lg:right-2 lg:bottom-2'
-          } bg-[#121212] bg-gradient-to-b from-[#1e3a4a] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-32 lg:pb-10`}
+          } bg-[#121212] bg-gradient-to-b from-[#1e3a4a] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 py-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           <div className="max-w-3xl mx-auto space-y-5">
             <button
@@ -5558,11 +5558,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Pic-1 Spotify Playlist Detail View (Full-width Center Panel Proportions) */}
       {activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-14 sm:top-16 bottom-14 z-30 lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg xl:right-[var(--tm-right,8px)] ${
+          className={`fixed inset-x-0 top-[var(--tm-mobile-header-h)] bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg xl:right-[var(--tm-right,8px)] ${
             activeTrack && activeTrack.id !== 'placeholder'
               ? 'lg:bottom-[72px]'
               : 'lg:bottom-2'
-          } bg-gradient-to-b from-[#175c67] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-6 py-5 pb-32 lg:pb-10`}
+          } bg-[#121212] bg-gradient-to-b from-[#175c67] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-6 py-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           <div className="w-full space-y-5">
             <div className="flex items-end gap-4 sm:gap-6 pt-1">
@@ -6205,7 +6205,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {showCreateSheet && (
         <div
           onClick={() => setShowCreateSheet(false)}
-          className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-end justify-center pb-16 px-3"
+          className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-end justify-center pb-[calc(var(--tm-overlay-bottom)+12px)] px-3"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -6481,55 +6481,82 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         return (
           <nav
             aria-label="Music navigation"
-            className="lg:hidden fixed bottom-0 inset-x-0 z-50 h-14 bg-black/95 backdrop-blur-xl border-t border-white/10 flex items-center justify-around text-[11px] font-medium"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-50 h-[calc(var(--tm-nav-h)+var(--tm-safe-bottom))] pb-[var(--tm-safe-bottom)] pl-[max(0.375rem,var(--tm-safe-left))] pr-[max(0.375rem,var(--tm-safe-right))] bg-[#0a0a0a]/90 backdrop-blur-2xl border-t border-white/12 shadow-[0_-8px_28px_rgba(0,0,0,0.65)] flex items-stretch justify-around text-[11px]"
           >
             <button
               type="button"
+              aria-current={isHomeActive ? 'page' : undefined}
               onClick={() => {
                 closeAllSubViews();
                 clearSearch();
                 setBottomNav('home');
                 scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              className={`flex flex-col items-center gap-0.5 cursor-pointer ${
-                isHomeActive ? 'text-white' : 'text-slate-400'
+              className={`relative flex-1 min-h-[44px] min-w-[56px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-0.5 [@media(max-height:500px)]:gap-1.5 rounded-xl px-1.5 py-1.5 cursor-pointer touch-manipulation transition-colors ${
+                isHomeActive
+                  ? 'text-white font-bold bg-white/[0.08]'
+                  : 'text-[#a3a3a3] font-medium hover:text-white/90'
               }`}
             >
-              <Home className="w-5 h-5" />
-              <span>Home</span>
+              {isHomeActive && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0.5 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-[#1ed760] [@media(max-height:500px)]:hidden"
+                />
+              )}
+              <Home className={`w-5 h-5 shrink-0 ${isHomeActive ? 'text-[#1ed760]' : ''}`} />
+              <span className="leading-none truncate">Home</span>
             </button>
 
             <button
               type="button"
+              aria-current={isSearchActive ? 'page' : undefined}
               onClick={() => {
-                if (isSearchActive && activeQuery) {
-                  clearSearch();
+                if (isSearchActive) {
+                  if (activeQuery) clearSearch();
+                  window.setTimeout(() => searchInputRef.current?.focus(), 120);
                 } else {
                   closeAllSubViews();
                   setBottomNav('search');
                 }
-                window.setTimeout(() => searchInputRef.current?.focus(), 120);
               }}
-              className={`flex flex-col items-center gap-0.5 cursor-pointer ${
-                isSearchActive ? 'text-white' : 'text-slate-400'
+              className={`relative flex-1 min-h-[44px] min-w-[56px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-0.5 [@media(max-height:500px)]:gap-1.5 rounded-xl px-1.5 py-1.5 cursor-pointer touch-manipulation transition-colors ${
+                isSearchActive
+                  ? 'text-white font-bold bg-white/[0.08]'
+                  : 'text-[#a3a3a3] font-medium hover:text-white/90'
               }`}
             >
-              <Search className="w-5 h-5" />
-              <span>Search</span>
+              {isSearchActive && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0.5 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-[#1ed760] [@media(max-height:500px)]:hidden"
+                />
+              )}
+              <Search className={`w-5 h-5 shrink-0 ${isSearchActive ? 'text-[#1ed760]' : ''}`} />
+              <span className="leading-none truncate">Search</span>
             </button>
 
             <button
               type="button"
+              aria-current={isLibraryActive ? 'page' : undefined}
               onClick={() => {
                 closeAllSubViews();
                 setBottomNav('library');
               }}
-              className={`flex flex-col items-center gap-0.5 cursor-pointer ${
-                isLibraryActive ? 'text-white' : 'text-slate-400'
+              className={`relative flex-1 min-h-[44px] min-w-[56px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-0.5 [@media(max-height:500px)]:gap-1.5 rounded-xl px-1.5 py-1.5 cursor-pointer touch-manipulation transition-colors ${
+                isLibraryActive
+                  ? 'text-white font-bold bg-white/[0.08]'
+                  : 'text-[#a3a3a3] font-medium hover:text-white/90'
               }`}
             >
-              <Library className="w-5 h-5" />
-              <span>Your Library</span>
+              {isLibraryActive && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0.5 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-[#1ed760] [@media(max-height:500px)]:hidden"
+                />
+              )}
+              <Library className={`w-5 h-5 shrink-0 ${isLibraryActive ? 'text-[#1ed760]' : ''}`} />
+              <span className="leading-none truncate">Your Library</span>
             </button>
 
             <button
@@ -6538,12 +6565,24 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
                 setShowCreateSheet((p) => !p);
               }}
-              className={`flex flex-col items-center gap-0.5 cursor-pointer ${
-                showCreateSheet ? 'text-white' : 'text-slate-400'
+              className={`relative flex-1 min-h-[44px] min-w-[56px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-0.5 [@media(max-height:500px)]:gap-1.5 rounded-xl px-1.5 py-1.5 cursor-pointer touch-manipulation transition-colors ${
+                showCreateSheet
+                  ? 'text-white font-bold bg-white/[0.08]'
+                  : 'text-[#a3a3a3] font-medium hover:text-white/90'
               }`}
             >
-              {showCreateSheet ? <X className="w-5 h-5" /> : <Plus className="w-5 h-5" />}
-              <span>{showCreateSheet ? 'Close' : 'Create'}</span>
+              {showCreateSheet && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0.5 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-[#1ed760] [@media(max-height:500px)]:hidden"
+                />
+              )}
+              {showCreateSheet ? (
+                <X className="w-5 h-5 shrink-0 text-[#1ed760]" />
+              ) : (
+                <Plus className="w-5 h-5 shrink-0" />
+              )}
+              <span className="leading-none truncate">{showCreateSheet ? 'Close' : 'Create'}</span>
             </button>
           </nav>
         );

@@ -1,5 +1,29 @@
 @import "tailwindcss";
 
+:root {
+  --tm-safe-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+  --tm-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
+  --tm-safe-left: max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
+  --tm-safe-right: max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px));
+  --tm-mobile-header-h: calc(max(10px, var(--tm-safe-top)) + 44px);
+  --tm-nav-h: 60px;
+  --tm-mini-h: 58px;
+  --tm-stack-gap: 8px;
+  --tm-mini-bottom: calc(var(--tm-nav-h) + var(--tm-safe-bottom) + var(--tm-stack-gap));
+  --tm-content-pb: calc(var(--tm-nav-h) + var(--tm-mini-h) + var(--tm-safe-bottom) + var(--tm-stack-gap) + 28px);
+  --tm-overlay-bottom: calc(var(--tm-nav-h) + var(--tm-safe-bottom));
+  --tm-overlay-pb: calc(var(--tm-mini-h) + var(--tm-stack-gap) + 32px);
+}
+
+@media (max-height: 500px) {
+  :root {
+    --tm-mobile-header-h: calc(max(6px, var(--tm-safe-top)) + 38px);
+    --tm-nav-h: 48px;
+    --tm-mini-h: 50px;
+    --tm-stack-gap: 6px;
+  }
+}
+
 html,
 body {
   overscroll-behavior-y: none;

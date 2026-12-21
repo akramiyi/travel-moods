@@ -3407,7 +3407,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       />
 
       {/* Unified Viewport-Bounded Bottom Flex Stack (ZERO overlap across all screen sizes!) */}
-      <div className={`fixed inset-x-0 bottom-0 top-14 sm:top-16 [@media(max-height:500px)]:top-12 z-40 pointer-events-none flex flex-col justify-end items-center px-2 sm:px-6 gap-1.5 sm:gap-2 ${isMusicPage ? 'pb-[124px] lg:pb-[84px]' : 'pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:pb-5 [@media(max-height:500px)]:pb-1.5'}`}>
+      <div className={`fixed inset-x-0 bottom-0 top-[var(--tm-mobile-header-h)] sm:top-16 [@media(max-height:500px)]:top-[var(--tm-mobile-header-h)] z-40 pointer-events-none flex flex-col justify-end items-center px-2 sm:px-6 gap-1.5 sm:gap-2 ${isMusicPage ? 'pb-[calc(var(--tm-mini-bottom)+var(--tm-mini-h)+12px)] lg:pb-[84px]' : 'pb-[max(0.5rem,var(--tm-safe-bottom))] sm:pb-5 [@media(max-height:500px)]:pb-1.5'}`}>
         {/* 0. Explore View */}
         <ExploreSection
           isOpen={showExplore}
@@ -4356,7 +4356,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             setMiniSwipeOffset(0);
             miniSwipeRef.current = null;
           }}
-          className="lg:hidden fixed inset-x-2 bottom-14 z-40 h-14 rounded-lg bg-[#3f1616] border border-white/10 px-2.5 flex items-center gap-2.5 shadow-xl overflow-hidden text-white touch-pan-y"
+          className="lg:hidden fixed left-[max(0.5rem,var(--tm-safe-left))] right-[max(0.5rem,var(--tm-safe-right))] bottom-[var(--tm-mini-bottom)] z-40 h-[var(--tm-mini-h)] rounded-xl bg-[#3f1616]/95 backdrop-blur-md border border-white/15 px-2.5 flex items-center gap-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.55)] overflow-hidden text-white touch-pan-y"
         >
           <button
             type="button"
@@ -4364,16 +4364,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               if (Date.now() - lastMiniSwipeAtRef.current < 300) return;
               setShowNowPlaying(true);
             }}
-            className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
+            className="flex items-center gap-2.5 flex-1 min-w-0 h-full text-left cursor-pointer"
           >
             <img
               src={currentTrack.coverUrl}
               alt={currentTrack.title}
               referrerPolicy="no-referrer"
-              className="w-10 h-10 rounded object-cover shrink-0 bg-[#1f1f1f]"
+              className="w-10 h-10 rounded-md object-cover shrink-0 bg-[#1f1f1f]"
             />
             <div className="min-w-0 flex-1 overflow-hidden">
               <div
+                className="min-w-0 w-full"
                 style={{
                   transform: miniSwipeOffset ? `translateX(${miniSwipeOffset}px)` : 'translateX(0px)',
                   opacity: miniSwipeOffset ? Math.max(0.35, 1 - Math.abs(miniSwipeOffset) / 95) : 1,
@@ -4383,14 +4384,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 <p className="text-[13px] font-bold text-white truncate leading-tight">
                   {currentTrack.title}
                 </p>
-                <div className="spotify-ticker-wrap w-full">
-                  <div className="spotify-ticker-track text-[11px] text-[#b3b3b3] leading-tight">
-                    <span className="pr-10">{currentTrack.artist}</span>
-                    <span className="pr-10" aria-hidden="true">
-                      {currentTrack.artist}
-                    </span>
-                  </div>
-                </div>
+                <p className="text-[11px] text-[#c7c7c7] truncate leading-tight mt-0.5">
+                  {currentTrack.artist}
+                </p>
               </div>
             </div>
           </button>
@@ -4401,16 +4397,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             type="button"
             aria-label={likedSongs.some((t) => t.id === currentTrack.id) ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
             onClick={() => toggleLikeTrack(currentTrack)}
-            className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer ${
+            className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer touch-manipulation ${
               likedSongs.some((t) => t.id === currentTrack.id)
                 ? 'bg-[#1ed760] text-black'
                 : 'border border-white/40 text-white'
             }`}
           >
             {likedSongs.some((t) => t.id === currentTrack.id) ? (
-              <Check className="w-3.5 h-3.5 stroke-[3]" />
+              <Check className="w-4 h-4 stroke-[3]" />
             ) : (
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-4 h-4" />
             )}
           </button>
 
@@ -4418,7 +4414,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             type="button"
             aria-label={isPlaying ? 'Pause' : 'Play'}
             onClick={handlePlayPause}
-            className="w-8 h-8 flex items-center justify-center text-white shrink-0 cursor-pointer"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-white shrink-0 cursor-pointer touch-manipulation hover:bg-white/10"
           >
             {isBuffering && isPlaying ? (
               <Loader2 className="w-5 h-5 animate-spin" />
@@ -4429,8 +4425,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             )}
           </button>
 
-          {/* Thin 2px bottom progress bar */}
-          <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-white/20 pointer-events-none">
+          {/* Thin 2px bottom progress bar neatly inset inside rounded card */}
+          <div className="absolute bottom-0 left-2 right-2 h-[2px] rounded-full overflow-hidden bg-white/20 pointer-events-none">
             <div className="h-full bg-white transition-all duration-150" style={{ width: `${progress}%` }} />
           </div>
         </div>
@@ -4496,7 +4492,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       {showDataSaverBanner && (
         <div
           className={`fixed ${
-            showBatteryPrompt ? 'bottom-[152px]' : 'bottom-[86px]'
+            isMusicPage
+              ? showBatteryPrompt
+                ? 'bottom-[calc(var(--tm-mini-bottom)+var(--tm-mini-h)+78px)] lg:bottom-[152px]'
+                : 'bottom-[calc(var(--tm-mini-bottom)+var(--tm-mini-h)+10px)] lg:bottom-[86px]'
+              : showBatteryPrompt
+              ? 'bottom-[calc(var(--tm-safe-bottom)+148px)]'
+              : 'bottom-[calc(var(--tm-safe-bottom)+80px)]'
           } left-1/2 -translate-x-1/2 z-[116] w-[92vw] max-w-md bg-[#2a1515] border border-amber-400/50 rounded-xl px-3.5 py-2.5 shadow-2xl flex items-center justify-between gap-2.5 text-white`}
         >
           <div className="min-w-0 flex-1">
@@ -4524,7 +4526,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       {/* Android APK: One-Tap Unrestricted Battery Prompt */}
       {showBatteryPrompt && (
-        <div className="fixed bottom-[86px] left-1/2 -translate-x-1/2 z-[115] w-[92vw] max-w-md bg-[#181818] border border-[#1ed760]/40 rounded-xl px-3.5 py-2.5 shadow-2xl flex items-center justify-between gap-2.5 text-white">
+        <div
+          className={`fixed ${
+            isMusicPage
+              ? 'bottom-[calc(var(--tm-mini-bottom)+var(--tm-mini-h)+10px)] lg:bottom-[86px]'
+              : 'bottom-[calc(var(--tm-safe-bottom)+80px)]'
+          } left-1/2 -translate-x-1/2 z-[115] w-[92vw] max-w-md bg-[#181818] border border-[#1ed760]/40 rounded-xl px-3.5 py-2.5 shadow-2xl flex items-center justify-between gap-2.5 text-white`}
+        >
           <div className="min-w-0 flex-1">
             <p className="text-xs font-bold text-[#1ed760] truncate">
               Lock-Screen Playback Guard

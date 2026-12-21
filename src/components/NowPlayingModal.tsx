@@ -357,7 +357,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         background: `linear-gradient(180deg, ${bgColor} 0%, #090d16 65%, #05070c 100%)`,
       }}
     >
-      <div className="max-w-lg mx-auto min-h-[100dvh] flex flex-col justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] gap-3 sm:gap-4">
+      <div className="max-w-lg mx-auto min-h-[100dvh] flex flex-col justify-between px-5 pt-[max(1rem,var(--tm-safe-top))] pb-[max(1.5rem,var(--tm-safe-bottom))] gap-3 sm:gap-4">
         {/* Top Bar */}
         <div className="flex items-center justify-between gap-3">
           <button
