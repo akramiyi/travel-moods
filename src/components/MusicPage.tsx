@@ -405,7 +405,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   });
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [playlistToast, setPlaylistToast] = useState<string | null>(null);
-  const [bottomNav, setBottomNav] = useState<'home' | 'search' | 'library'>('home');
+  const [bottomNav, setBottomNav] = useState<'home' | 'search' | 'library' | 'premium'>('home');
   const [showCreateSheet, setShowCreateSheet] = useState(false);
   const [showNamePrompt, setShowNamePrompt] = useState(false);
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
@@ -602,6 +602,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       targetPath = '/search';
     } else if (bottomNav === 'library') {
       targetPath = '/collection';
+    } else if (bottomNav === 'premium') {
+      targetPath = '/premium';
     }
 
     if (skipNextUrlPushRef.current) {
@@ -733,6 +735,17 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         setShowProfileView(false);
         setShowAdminUsersView(false);
         setBottomNav('library');
+      } else if (lower === '/premium') {
+        setActivePlaylistId(null);
+        setShowLikedView(false);
+        setShowDownloadedView(false);
+        setPublicProfile(null);
+        setSelectedArtist(null);
+        setSelectedCollection(null);
+        setExpandedShelf(null);
+        setShowProfileView(false);
+        setShowAdminUsersView(false);
+        setBottomNav('premium');
       } else if (lower === '/music' || lower === '/') {
         if (isPopState) {
           setActivePlaylistId(null);
@@ -1862,6 +1875,30 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       window.requestAnimationFrame(resetScroll);
     }
   }, [closeAllSubViews, clearSearch]);
+
+  const renderMobileAvatarButton = () => (
+    <button
+      type="button"
+      onClick={() => onOpenAuth?.()}
+      aria-label={user ? 'Account & Profile' : 'Sign In'}
+      className="w-8 h-8 rounded-full overflow-hidden shrink-0 bg-[#1f1f1f] flex items-center justify-center cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
+    >
+      {user?.user_metadata?.avatar_url ? (
+        <img
+          src={user.user_metadata.avatar_url}
+          alt="Profile"
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover"
+        />
+      ) : user ? (
+        <span className="w-full h-full bg-[#1ed760] text-black font-black text-xs flex items-center justify-center">
+          {(user.email || 'U')[0].toUpperCase()}
+        </span>
+      ) : (
+        <User className="w-4 h-4 text-white/80" />
+      )}
+    </button>
+  );
 
   const popularSongs = useMemo(() => {
     if (apiTracks.length > 0) return apiTracks;
@@ -3777,27 +3814,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           <div className="max-w-4xl mx-auto space-y-5">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <button
-                  type="button"
-                  onClick={() => onOpenAuth?.()}
-                  aria-label={user ? 'Account & Profile' : 'Sign In'}
-                  className="w-8 h-8 rounded-full overflow-hidden shrink-0 bg-[#1f1f1f] flex items-center justify-center cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
-                >
-                  {user?.user_metadata?.avatar_url ? (
-                    <img
-                      src={user.user_metadata.avatar_url}
-                      alt="Profile"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : user ? (
-                    <span className="w-full h-full bg-[#1ed760] text-black font-black text-xs flex items-center justify-center">
-                      {(user.email || 'U')[0].toUpperCase()}
-                    </span>
-                  ) : (
-                    <User className="w-4 h-4 text-white/80" />
-                  )}
-                </button>
+                {renderMobileAvatarButton()}
                 <h2 className="text-[22px] font-black text-white tracking-tight truncate">Search</h2>
               </div>
               <button
@@ -4115,27 +4132,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           <div className="max-w-4xl mx-auto space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-3 min-w-0">
-                <button
-                  type="button"
-                  onClick={() => onOpenAuth?.()}
-                  aria-label={user ? 'Account & Profile' : 'Sign In'}
-                  className="w-8 h-8 rounded-full overflow-hidden shrink-0 bg-[#1f1f1f] flex items-center justify-center cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
-                >
-                  {user?.user_metadata?.avatar_url ? (
-                    <img
-                      src={user.user_metadata.avatar_url}
-                      alt="Profile"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : user ? (
-                    <span className="w-full h-full bg-[#1ed760] text-black font-black text-xs flex items-center justify-center">
-                      {(user.email || 'U')[0].toUpperCase()}
-                    </span>
-                  ) : (
-                    <User className="w-4 h-4 text-white/80" />
-                  )}
-                </button>
+                {renderMobileAvatarButton()}
                 <h2 className="text-[22px] font-black text-white tracking-tight truncate">
                   Your Library
                 </h2>
@@ -4143,10 +4140,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => {
-                    if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
-                    setShowCreateSheet((p) => !p);
-                  }}
+                  onClick={() => setShowCreateSheet((p) => !p)}
                   aria-label="Create playlist"
                   title="Create playlist"
                   className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent]"
@@ -4253,6 +4247,101 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             </div>
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Travel Moods Premium / Unlimited Perks Tab (Mobile Bottom Nav Tab 4) */}
+      {bottomNav === 'premium' && !activeCustomPlaylist && (
+        <div className="lg:hidden fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-30 bg-[#121212] bg-gradient-to-b from-[#2f234a] via-[#121212] via-40% to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] pb-[var(--tm-overlay-pb)] space-y-5">
+          <div className="max-w-4xl mx-auto space-y-5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                {renderMobileAvatarButton()}
+                <h2 className="text-[22px] font-black text-white tracking-tight truncate">Premium</h2>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-white/10 text-white text-[10px] font-bold tracking-wider uppercase shrink-0">
+                All Unlocked
+              </span>
+            </div>
+
+            <div className="rounded-2xl bg-gradient-to-br from-[#342357] via-[#1b1929] to-[#171717] border border-white/15 p-5 space-y-3 shadow-2xl">
+              <span className="inline-block px-2.5 py-1 rounded-full bg-white text-black text-[10px] font-black uppercase tracking-wider">
+                Free Forever Pass
+              </span>
+              <h3 className="text-2xl font-black text-white leading-tight">
+                Travel Moods Unlimited
+              </h3>
+              <p className="text-xs text-white/80 leading-relaxed">
+                Ad-free 320kbps HD audio, offline downloads, native Equalizer, synced lyrics, and Canvas visuals — 100% free with zero subscriptions.
+              </p>
+              <div className="flex flex-wrap gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAllSubViews();
+                    setShowDownloadedView(true);
+                  }}
+                  className="px-4 py-2 rounded-full bg-white hover:bg-white/90 text-black text-xs font-bold cursor-pointer active:scale-95 transition-transform"
+                >
+                  Offline Library ({offlineTracks.length})
+                </button>
+                {!isNativeCapacitor() && (
+                  <a
+                    href={GITHUB_RELEASES_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Get Android App (GitHub)</span>
+                  </a>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <h4 className="text-sm font-bold text-white px-0.5">What&apos;s unlocked for you</h4>
+              {[
+                {
+                  title: 'Ad-Free 320kbps Direct Audio',
+                  desc: 'Stream directly from CDN with zero ads and zero server buffering',
+                  icon: Headphones,
+                },
+                {
+                  title: 'Offline Listening',
+                  desc: 'Download tracks directly on Android APK for playback anywhere',
+                  icon: Download,
+                },
+                {
+                  title: 'Equalizer, Crossfade & Sleep Timer',
+                  desc: 'Flat, Road Bass, Vocal & Night Chill hardware presets + auto fade',
+                  icon: Sparkles,
+                },
+                {
+                  title: 'Canvas Loops & Synced Lyrics',
+                  desc: 'Visual Now Playing loops with real-time & Hinglish lyrics',
+                  icon: Disc,
+                },
+              ].map((perk) => {
+                const PerkIcon = perk.icon;
+                return (
+                  <div
+                    key={perk.title}
+                    className="p-3.5 rounded-xl bg-[#1a1a1a] border border-white/[0.07] flex items-center gap-3.5"
+                  >
+                    <span className="w-10 h-10 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0">
+                      <PerkIcon className="w-5 h-5" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-white">{perk.title}</p>
+                      <p className="text-xs text-[#b3b3b3] leading-snug">{perk.desc}</p>
+                    </div>
+                    <Check className="w-4 h-4 text-[#1ed760] shrink-0" />
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
@@ -6502,6 +6591,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 type="button"
                 onClick={() => {
                   setShowCreateSheet(false);
+                  if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
                   setNewPlaylistName(`My playlist #${customPlaylists.length + 1}`);
                   setShowNamePrompt(true);
                 }}
@@ -6520,6 +6610,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 type="button"
                 onClick={() => {
                   setShowCreateSheet(false);
+                  if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
                   setNewPlaylistName(`Collab Mix #${customPlaylists.length + 1}`);
                   setShowNamePrompt(true);
                 }}
@@ -6538,6 +6629,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 type="button"
                 onClick={() => {
                   setShowCreateSheet(false);
+                  if (!requireAuth('Please sign up or sign in to import playlists.')) return;
                   setImportPlaylistName('');
                   setImportRawText('');
                   setImportStatusMsg(null);
@@ -6756,26 +6848,42 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         </div>
       )}
 
-      {/* Spotify-Style Fixed 3-Tab Bottom Navigation Bar (Mobile Only) */}
+      {/* Spotify-Style Fixed 5-Tab Bottom Navigation Bar (Mobile Only) */}
       {(() => {
         const isHomeActive = bottomNav === 'home' && !hasMobileSubView && !activeQuery;
         const isSearchActive = bottomNav === 'search' && !hasMobileSubView;
         const isLibraryActive =
           (bottomNav === 'library' && !hasMobileSubView) ||
           Boolean(activeCustomPlaylist || showLikedView || showDownloadedView);
+        const isPremiumActive = bottomNav === 'premium' && !hasMobileSubView;
+
+        const tabBtnClass = (active: boolean) =>
+          `min-h-[48px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-1.5 px-0.5 py-1.5 cursor-pointer touch-manipulation active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent] ${
+            active ? 'text-white' : 'text-[#A7A7A7] hover:text-white/85'
+          }`;
+        const labelClass = (active: boolean) =>
+          `text-[10px] leading-none tracking-[-0.01em] whitespace-nowrap ${
+            active ? 'font-bold' : 'font-medium'
+          }`;
+        const renderDot = (active: boolean) => (
+          <span
+            aria-hidden="true"
+            className={`mt-0.5 w-1 h-1 rounded-full transition-opacity duration-150 [@media(max-height:500px)]:hidden ${
+              active ? 'bg-white opacity-100' : 'opacity-0'
+            }`}
+          />
+        );
 
         return (
           <nav
             aria-label="Music navigation"
-            className="lg:hidden fixed bottom-0 inset-x-0 z-50 min-h-[calc(56px+var(--tm-safe-bottom))] h-[calc(var(--tm-nav-h)+var(--tm-safe-bottom))] pb-[var(--tm-safe-bottom)] pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] bg-black/95 backdrop-blur-xl border-t border-white/[0.06] grid grid-cols-3 items-stretch select-none"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-50 min-h-[calc(56px+var(--tm-safe-bottom))] h-[calc(var(--tm-nav-h)+var(--tm-safe-bottom))] pb-[var(--tm-safe-bottom)] pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] bg-black/95 backdrop-blur-xl border-t border-white/[0.06] grid grid-cols-5 items-stretch select-none"
           >
             <button
               type="button"
               aria-current={isHomeActive ? 'page' : undefined}
               onClick={handleGoHome}
-              className={`min-h-[48px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-2 px-2 py-1.5 cursor-pointer touch-manipulation active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent] ${
-                isHomeActive ? 'text-white' : 'text-[#A7A7A7] hover:text-white/85'
-              }`}
+              className={tabBtnClass(isHomeActive)}
             >
               <span className="relative flex flex-col items-center justify-center">
                 <Home
@@ -6783,20 +6891,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   strokeWidth={isHomeActive ? 2.1 : 1.7}
                   fill={isHomeActive ? 'currentColor' : 'none'}
                 />
-                <span
-                  aria-hidden="true"
-                  className={`mt-0.5 w-1 h-1 rounded-full transition-opacity duration-150 [@media(max-height:500px)]:hidden ${
-                    isHomeActive ? 'bg-white opacity-100' : 'opacity-0'
-                  }`}
-                />
+                {renderDot(isHomeActive)}
               </span>
-              <span
-                className={`text-[10.5px] leading-none tracking-[0.01em] truncate ${
-                  isHomeActive ? 'font-bold' : 'font-medium'
-                }`}
-              >
-                Home
-              </span>
+              <span className={labelClass(isHomeActive)}>Home</span>
             </button>
 
             <button
@@ -6811,29 +6908,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   setBottomNav('search');
                 }
               }}
-              className={`min-h-[48px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-2 px-2 py-1.5 cursor-pointer touch-manipulation active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent] ${
-                isSearchActive ? 'text-white' : 'text-[#A7A7A7] hover:text-white/85'
-              }`}
+              className={tabBtnClass(isSearchActive)}
             >
               <span className="relative flex flex-col items-center justify-center">
                 <Search
                   className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
                   strokeWidth={isSearchActive ? 2.5 : 1.7}
                 />
-                <span
-                  aria-hidden="true"
-                  className={`mt-0.5 w-1 h-1 rounded-full transition-opacity duration-150 [@media(max-height:500px)]:hidden ${
-                    isSearchActive ? 'bg-white opacity-100' : 'opacity-0'
-                  }`}
-                />
+                {renderDot(isSearchActive)}
               </span>
-              <span
-                className={`text-[10.5px] leading-none tracking-[0.01em] truncate ${
-                  isSearchActive ? 'font-bold' : 'font-medium'
-                }`}
-              >
-                Search
-              </span>
+              <span className={labelClass(isSearchActive)}>Search</span>
             </button>
 
             <button
@@ -6843,29 +6927,71 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 closeAllSubViews();
                 setBottomNav('library');
               }}
-              className={`min-h-[48px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-2 px-2 py-1.5 cursor-pointer touch-manipulation active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent] ${
-                isLibraryActive ? 'text-white' : 'text-[#A7A7A7] hover:text-white/85'
-              }`}
+              className={tabBtnClass(isLibraryActive)}
             >
               <span className="relative flex flex-col items-center justify-center">
                 <LibraryBig
                   className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
                   strokeWidth={isLibraryActive ? 2.3 : 1.7}
                 />
-                <span
+                {renderDot(isLibraryActive)}
+              </span>
+              <span className={labelClass(isLibraryActive)}>Your Library</span>
+            </button>
+
+            <button
+              type="button"
+              aria-current={isPremiumActive ? 'page' : undefined}
+              onClick={() => {
+                closeAllSubViews();
+                setBottomNav('premium');
+              }}
+              className={tabBtnClass(isPremiumActive)}
+            >
+              <span className="relative flex flex-col items-center justify-center">
+                <svg
+                  viewBox="0 0 24 24"
                   aria-hidden="true"
-                  className={`mt-0.5 w-1 h-1 rounded-full transition-opacity duration-150 [@media(max-height:500px)]:hidden ${
-                    isLibraryActive ? 'bg-white opacity-100' : 'opacity-0'
-                  }`}
-                />
+                  className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
+                >
+                  {isPremiumActive ? (
+                    <path
+                      fill="currentColor"
+                      d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.58 14.42a.62.62 0 0 1-.86.21c-2.36-1.44-5.34-1.77-8.84-.97a.62.62 0 1 1-.28-1.21c3.84-.88 7.12-.5 9.77 1.12.29.18.39.56.21.85Zm1.22-2.72a.78.78 0 0 1-1.07.26c-2.7-1.66-6.82-2.14-10.02-1.17a.78.78 0 1 1-.45-1.49c3.65-1.11 8.19-.57 11.28 1.33.36.22.48.7.26 1.07Zm.1-2.83c-3.24-1.92-8.58-2.1-11.67-1.16a.93.93 0 1 1-.54-1.78c3.55-1.08 9.44-.87 13.17 1.34a.93.93 0 0 1-.96 1.6Z"
+                    />
+                  ) : (
+                    <>
+                      <circle cx="12" cy="12" r="9.4" fill="none" stroke="currentColor" strokeWidth="1.65" />
+                      <path
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                        d="M7.6 9.8c3-.85 6.4-.65 9.2.85M8.3 12.6c2.5-.7 5.2-.5 7.5.75M9.1 15.2c1.95-.5 4-.35 5.8.55"
+                      />
+                    </>
+                  )}
+                </svg>
+                {renderDot(isPremiumActive)}
               </span>
-              <span
-                className={`text-[10.5px] leading-none tracking-[0.01em] truncate ${
-                  isLibraryActive ? 'font-bold' : 'font-medium'
-                }`}
-              >
-                Your Library
+              <span className={labelClass(isPremiumActive)}>Premium</span>
+            </button>
+
+            <button
+              type="button"
+              aria-expanded={showCreateSheet}
+              onClick={() => setShowCreateSheet((p) => !p)}
+              className={tabBtnClass(showCreateSheet)}
+            >
+              <span className="relative flex flex-col items-center justify-center">
+                {showCreateSheet ? (
+                  <X className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0" strokeWidth={2.3} />
+                ) : (
+                  <Plus className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0" strokeWidth={1.8} />
+                )}
+                {renderDot(showCreateSheet)}
               </span>
+              <span className={labelClass(showCreateSheet)}>{showCreateSheet ? 'Close' : 'Create'}</span>
             </button>
           </nav>
         );
