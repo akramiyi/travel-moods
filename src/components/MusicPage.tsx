@@ -6580,7 +6580,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {showCreateSheet && (
         <div
           onClick={() => setShowCreateSheet(false)}
-          className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-[2px] flex flex-col justify-end items-center pb-[calc(var(--tm-overlay-bottom)+10px)] px-3"
+          className="fixed inset-0 z-[48] lg:z-[60] bg-black/70 backdrop-blur-[3px] flex flex-col justify-end items-center pb-[calc(var(--tm-overlay-bottom)+14px)] lg:pb-8 px-3"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -6647,7 +6647,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               </button>
             </div>
 
-            <div className="flex justify-end pr-1">
+            <div className="hidden lg:flex justify-end pr-1">
               <button
                 type="button"
                 aria-label="Close create sheet"
@@ -6979,19 +6979,24 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
             <button
               type="button"
+              aria-label={showCreateSheet ? 'Close create sheet' : 'Create'}
               aria-expanded={showCreateSheet}
               onClick={() => setShowCreateSheet((p) => !p)}
-              className={tabBtnClass(showCreateSheet)}
+              className={tabBtnClass(false)}
             >
-              <span className="relative flex flex-col items-center justify-center">
-                {showCreateSheet ? (
-                  <X className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0" strokeWidth={2.3} />
-                ) : (
-                  <Plus className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0" strokeWidth={1.8} />
-                )}
-                {renderDot(showCreateSheet)}
-              </span>
-              <span className={labelClass(showCreateSheet)}>{showCreateSheet ? 'Close' : 'Create'}</span>
+              {showCreateSheet ? (
+                <span className="w-11 h-11 [@media(max-height:500px)]:w-9 [@media(max-height:500px)]:h-9 rounded-full bg-white text-black shadow-2xl flex items-center justify-center">
+                  <X className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 stroke-[2.3]" />
+                </span>
+              ) : (
+                <>
+                  <span className="relative flex flex-col items-center justify-center">
+                    <Plus className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0" strokeWidth={1.8} />
+                    {renderDot(false)}
+                  </span>
+                  <span className={labelClass(false)}>Create</span>
+                </>
+              )}
             </button>
           </nav>
         );
