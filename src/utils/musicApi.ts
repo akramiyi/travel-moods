@@ -10,6 +10,7 @@ import {
   getLikedArtistsFromLibrary,
   getLikedGenresFromLibrary,
   getRecentHistory,
+  getUserTasteFromStorage,
   setCachedRecommendations,
 } from './recommendationFeedback';
 
@@ -405,6 +406,7 @@ export async function fetchSongSuggestions(
     const { likeCountsByArtist, skipCountsByArtist } = getArtistFeedbackMaps();
     const likedGenres = getLikedGenresFromLibrary();
     const likedArtists = getLikedArtistsFromLibrary();
+    const { followedArtists, preferredLanguages, preferredMoods } = getUserTasteFromStorage();
 
     // Primary: 6-channel hybrid recommendation engine v2 API
     try {
@@ -425,6 +427,9 @@ export async function fetchSongSuggestions(
           skipCountsByArtist,
           likedGenres,
           likedArtists,
+          followedArtists,
+          preferredLanguages,
+          preferredMoods,
           limit: desiredLimit,
         }),
       });
@@ -461,4 +466,57 @@ export async function fetchSongSuggestions(
 
   const finalTracks = await task;
   return finalTracks.slice(0, limit);
+}
+
+export async function fetchPersonalizedRecommendations(params: {
+  followedArtists?: string[];
+  preferredLanguages?: string[];
+  preferredMoods?: string[];
+  limit?: number;
+}): Promise<Track[]> {
+  try {
+    const { recentIds, recentTitles } = getRecentHistory();
+    const { likeCountsByArtist, skipCountsByArtist } = getArtistFeedbackMaps();
+    const likedGenres = getLikedGenresFromLibrary();
+    const likedArtists = getLikedArtistsFromLibrary();
+    const fallbackTaste = getUserTasteFromStorage();
+
+    const followedArtists =
+      params.followedArtists && params.followedArtists.length > 0
+        ? params.followedArtists
+        : fallbackTaste.followedArtists;
+    const preferredLanguages =
+      params.preferredLanguages && params.preferredLanguages.length > 0
+        ? params.preferredLanguages
+        : fallbackTaste.preferredLanguages;
+    const preferredMoods =
+      params.preferredMoods && params.preferredMoods.length > 0
+        ? params.preferredMoods
+        : fallbackTaste.preferredMoods;
+
+    const res = await fetch(resolveApiUrl('/api/music/recommendations'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        language: preferredLanguages[0] || 'hindi',
+        mood: preferredMoods[0] || '',
+        localHour: new Date().getHours(),
+        recentIds,
+        recentTitles,
+        likeCountsByArtist,
+        skipCountsByArtist,
+        likedGenres,
+        likedArtists,
+        followedArtists,
+        preferredLanguages,
+        preferredMoods,
+        limit: params.limit || 12,
+      }),
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.tracks) ? data.tracks : [];
+  } catch {
+    return [];
+  }
 }

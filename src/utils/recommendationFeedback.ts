@@ -309,6 +309,59 @@ export function getCachedRecommendations(trackId: string): Track[] | null {
   return record.tracks;
 }
 
+export function clearRecommendationCache(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(CACHE_KEY_PREFIX)) {
+        localStorage.removeItem(k);
+      }
+    }
+    bumpFeedbackVersion();
+  } catch {
+    // Ignore
+  }
+}
+
+export function getUserTasteFromStorage(): {
+  followedArtists: string[];
+  preferredLanguages: string[];
+  preferredMoods: string[];
+} {
+  const followedRaw = safeReadJson<Array<{ id?: string; name?: string }>>(
+    'tm_followed_artists',
+    safeReadJson<Array<{ id?: string; name?: string }>>('travel_moods_liked_artists', [])
+  );
+  const followedArtists = Array.from(
+    new Set(
+      (Array.isArray(followedRaw) ? followedRaw : [])
+        .map((a) => normalizeArtistFeedbackKey(a?.name || ''))
+        .filter(Boolean)
+    )
+  ).slice(0, 20);
+
+  const langsRaw = safeReadJson<string[]>('tm_preferred_languages', []);
+  const preferredLanguages = Array.from(
+    new Set(
+      (Array.isArray(langsRaw) ? langsRaw : [])
+        .map((l) => String(l || '').trim().toLowerCase())
+        .filter(Boolean)
+    )
+  ).slice(0, 10);
+
+  const moodsRaw = safeReadJson<string[]>('tm_preferred_moods', []);
+  const preferredMoods = Array.from(
+    new Set(
+      (Array.isArray(moodsRaw) ? moodsRaw : [])
+        .map((m) => String(m || '').trim().toLowerCase())
+        .filter(Boolean)
+    )
+  ).slice(0, 10);
+
+  return { followedArtists, preferredLanguages, preferredMoods };
+}
+
 export function setCachedRecommendations(trackId: string, tracks: Track[]): void {
   const cleanId = (trackId || '').trim();
   if (!cleanId || !Array.isArray(tracks) || tracks.length === 0) return;

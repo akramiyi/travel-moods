@@ -9,6 +9,7 @@ import {
   fetchCatalogArtists,
   fetchCollectionDetails,
   fetchArtistDetails,
+  fetchPersonalizedRecommendations,
   CatalogAlbum,
   CatalogArtist,
   ArtistProfileData,
@@ -65,6 +66,7 @@ import {
   LayoutGrid,
   List,
   History,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   GITHUB_RELEASES_URL,
@@ -91,6 +93,8 @@ import {
 import {
   User as SupabaseUser,
   CustomPlaylist,
+  UserPreferences,
+  FollowedArtistItem,
   fetchLikedSongsFromDb,
   fetchUserPlaylistsFromDb,
   createPlaylistInDb,
@@ -114,7 +118,17 @@ import {
   unfollowUserInDb,
   getFollowedUserHandles,
   fetchFriendsListeningFeed,
+  readLocalPreferences,
+  readLocalFollowedArtists,
+  writeLocalFollowedArtists,
+  fetchUserPreferencesFromDb,
+  fetchFollowedArtistsFromDb,
+  followArtistInDb,
+  unfollowArtistInDb,
 } from '../utils/supabaseClient';
+import { ONBOARDING_LANGUAGES, ONBOARDING_MOODS } from '../data/curatedArtists';
+import { clearRecommendationCache } from '../utils/recommendationFeedback';
+import { OnboardingModal } from './OnboardingModal';
 import {
   buildPlaylistShareUrl,
   buildSongShareUrl,
@@ -155,8 +169,9 @@ interface MusicPageProps {
   upcomingQueue?: Track[];
   isPlaying: boolean;
   isNowPlayingOpen?: boolean;
+  isAuthModalOpen?: boolean;
   user?: SupabaseUser | null;
-  menuAction?: { type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools'; nonce: number } | null;
+  menuAction?: { type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools' | 'taste'; nonce: number } | null;
   onTabChange?: (tab: 'moods' | 'music') => void;
   onMobileHeaderHiddenChange?: (hidden: boolean) => void;
   onOpenAuth?: () => void;
@@ -171,6 +186,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   upcomingQueue = [],
   isPlaying,
   isNowPlayingOpen = false,
+  isAuthModalOpen = false,
   user,
   menuAction,
   onTabChange,
@@ -196,15 +212,15 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
   const [topAlbums, setTopAlbums] = useState<CatalogAlbum[]>([]);
   const [topArtists, setTopArtists] = useState<CatalogArtist[]>([]);
-  const [likedArtists, setLikedArtists] = useState<CatalogArtist[]>(() => {
-    try {
-      const raw = localStorage.getItem('travel_moods_liked_artists');
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  });
+  const [likedArtists, setLikedArtists] = useState<CatalogArtist[]>(() => readLocalFollowedArtists());
+  const [userPreferences, setUserPreferences] = useState<UserPreferences>(() => readLocalPreferences());
+  const [tasteLoadedForUserId, setTasteLoadedForUserId] = useState<string | null>(null);
+  const [showOnboardingModal, setShowOnboardingModal] = useState(false);
+  const [onboardingMode, setOnboardingMode] = useState<'onboarding' | 'edit'>('onboarding');
+  const [followedArtistsTracks, setFollowedArtistsTracks] = useState<Track[]>([]);
+  const [madeForYouTracks, setMadeForYouTracks] = useState<Track[]>([]);
+  const [personalizedLoading, setPersonalizedLoading] = useState(false);
+  const onboardingDismissedSessionRef = React.useRef<string | null>(null);
   const [artistSearchQuery, setArtistSearchQuery] = useState('');
   const [artistSearchResults, setArtistSearchResults] = useState<CatalogArtist[]>([]);
   const [artistSearching, setArtistSearching] = useState(false);
@@ -855,7 +871,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     else if (menuAction.type === 'recents') setExpandedShelf('recent');
     else if (menuAction.type === 'liked') setShowLikedView(true);
     else if (menuAction.type === 'tools') setShowToolsView(true);
-    else if (menuAction.type === 'admin' && isAdminEmail(user?.email)) {
+    else if (menuAction.type === 'taste') {
+      setOnboardingMode('edit');
+      setShowOnboardingModal(true);
+    } else if (menuAction.type === 'admin' && isAdminEmail(user?.email)) {
       setShowAdminUsersView(true);
       loadAdminUsers();
     }
@@ -1527,11 +1546,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   };
 
   useEffect(() => {
-    try {
-      localStorage.setItem('travel_moods_liked_artists', JSON.stringify(likedArtists));
-    } catch {
-      // Ignore storage quota errors
-    }
+    writeLocalFollowedArtists(
+      likedArtists.map((a) => ({
+        id: a.id,
+        name: a.name,
+        coverUrl: a.coverUrl || '',
+        role: a.role || 'Artist',
+      }))
+    );
   }, [likedArtists]);
 
   const likedArtistIdSet = useMemo(
@@ -1539,13 +1561,45 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     [likedArtists]
   );
 
-  const toggleLikeArtist = useCallback((art: CatalogArtist) => {
-    setLikedArtists((prev) => {
-      const exists = prev.some((a) => a.id === art.id);
-      if (exists) return prev.filter((a) => a.id !== art.id);
-      return [art, ...prev];
-    });
-  }, []);
+  const toggleLikeArtist = useCallback(
+    (art: CatalogArtist) => {
+      if (!requireAuth('Please sign in to follow artists.')) return;
+      const isAlready = likedArtistIdSet.has(art.id);
+      const nextItem: FollowedArtistItem = {
+        id: art.id,
+        name: art.name,
+        coverUrl: art.coverUrl || '',
+        role: art.role || 'Artist',
+      };
+      setLikedArtists((prev) => {
+        const next = isAlready
+          ? prev.filter((a) => a.id !== art.id)
+          : [art, ...prev.filter((a) => a.id !== art.id)];
+        writeLocalFollowedArtists(
+          next.map((a) => ({
+            id: a.id,
+            name: a.name,
+            coverUrl: a.coverUrl || '',
+            role: a.role || 'Artist',
+          }))
+        );
+        return next;
+      });
+      clearRecommendationCache();
+      if (user?.id) {
+        if (isAlready) {
+          void unfollowArtistInDb(user.id, art.id);
+        } else {
+          void followArtistInDb(user.id, nextItem);
+        }
+      }
+      setPlaylistToast(
+        isAlready ? `Unfollowed ${art.name}` : `Following ${art.name}`
+      );
+      window.setTimeout(() => setPlaylistToast(null), 2000);
+    },
+    [likedArtistIdSet, requireAuth, user?.id]
+  );
 
   useEffect(() => {
     if (expandedShelf !== 'artists') return;
@@ -1692,31 +1746,245 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       .replace(/\s+/g, ' ')
       .trim();
 
-  const loadInitialMusic = useCallback(async (tag: string) => {
-    setIsLoading(true);
-    setErrorMsg(null);
-    try {
-      const q = tag === 'all' ? 'hindi hits' : `hindi ${tag}`;
-      const res = await searchMusicTracks(q, 20);
-      const seen = new Set<string>();
-      const unique = res.tracks.filter((t) => {
-        const key = normalizeTrackKey(t);
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
-      setApiTracks(unique);
-      setProvider(res.provider);
-    } catch {
-      setErrorMsg('Could not load live catalog tracks. Showing curated local collection.');
-    } finally {
-      setIsLoading(false);
-    }
+  const HOME_VARIANT_BLOCK_RE =
+    /(?:\b(?:remix|re[\s-]?mix|lofi|lo[\s-]?fi|slowed(?:\s*\+\s*reverb)?|reverb|unplugged|version|female[\s-]?version|male[\s-]?version|mashup|cover|instrumental|sped[\s-]?up|8d|dj[\s-]?mix|karaoke|tribute|ringtone|reprise|background\s*score|bgm|theme)\b)/i;
+
+  const isTrackAllowedByLanguages = useCallback((t: Track, langs: string[]): boolean => {
+    if (!langs || langs.length === 0) return true;
+    const allowed = new Set(langs.map((l) => l.toLowerCase()));
+    if (allowed.has('hindi')) allowed.add('urdu');
+    const lang = String(t.language || '').trim().toLowerCase();
+    if (!lang || lang === 'unknown') return true;
+    return allowed.has(lang);
   }, []);
+
+  const lastShelfSignatureRef = React.useRef<string>('');
+  const refreshPersonalizedShelves = useCallback(
+    async (
+      prefs: UserPreferences,
+      artists: CatalogArtist[],
+      force = false,
+      signedIn = Boolean(user?.id)
+    ) => {
+      const prefLangs =
+        prefs.preferredLanguages && prefs.preferredLanguages.length > 0
+          ? prefs.preferredLanguages
+          : ['hindi', 'english'];
+      const prefMoods = prefs.preferredMoods || [];
+      const artistNames = artists.map((a) => a.name).filter(Boolean);
+
+      const sig = JSON.stringify({
+        signedIn,
+        langs: prefLangs,
+        moods: prefMoods,
+        artists: artistNames,
+        done: Boolean(prefs.onboardingCompleted),
+      });
+      if (!force && lastShelfSignatureRef.current === sig) return;
+      lastShelfSignatureRef.current = sig;
+
+      if (artistNames.length === 0) {
+        setFollowedArtistsTracks([]);
+      }
+      if (artistNames.length === 0 && !signedIn && prefMoods.length === 0) {
+        setMadeForYouTracks([]);
+        return;
+      }
+
+      setPersonalizedLoading(true);
+      try {
+        const artistBatchesPromise =
+          artistNames.length > 0
+            ? Promise.all(
+                artistNames.slice(0, 4).map(async (artName) => {
+                  const res = await searchMusicTracks(artName, 8).catch(() => ({ tracks: [] }));
+                  const artLower = artName.toLowerCase();
+                  return (res.tracks || []).filter(
+                    (tr) =>
+                      tr?.title &&
+                      !HOME_VARIANT_BLOCK_RE.test(tr.title) &&
+                      (tr.artist || '').toLowerCase().includes(artLower)
+                  );
+                })
+              )
+            : Promise.resolve([]);
+
+        const madeForYouPromise =
+          signedIn || artistNames.length > 0 || prefMoods.length > 0 || prefs.onboardingCompleted
+            ? fetchPersonalizedRecommendations({
+                followedArtists: artistNames,
+                preferredLanguages: prefLangs,
+                preferredMoods: prefMoods,
+                limit: 12,
+              })
+            : Promise.resolve([]);
+
+        const [artistBatches, madeTracks] = await Promise.all([
+          artistBatchesPromise,
+          madeForYouPromise,
+        ]);
+
+        // Round-robin interleave tracks from followed artists so each artist gets visibility
+        const interleaved: Track[] = [];
+        const seenArtistTrackIds = new Set<string>();
+        const seenArtistTitles = new Set<string>();
+        let round = 0;
+        while (interleaved.length < 14 && round < 10) {
+          let progressed = false;
+          for (const batch of artistBatches) {
+            if (round < batch.length) {
+              const cand = batch[round];
+              const cid = cand.track_id || cand.id;
+              const tkey = normalizeTrackKey(cand);
+              if (
+                cid &&
+                !seenArtistTrackIds.has(cid) &&
+                !seenArtistTitles.has(tkey) &&
+                isTrackAllowedByLanguages(cand, prefLangs)
+              ) {
+                seenArtistTrackIds.add(cid);
+                seenArtistTitles.add(tkey);
+                interleaved.push(cand);
+                progressed = true;
+                if (interleaved.length >= 14) break;
+              }
+            }
+          }
+          if (!progressed && artistBatches.every((b) => round >= b.length)) break;
+          round++;
+        }
+
+        // If strict language filter left empty when user followed an English/Punjabi artist, keep clean artist tracks
+        if (interleaved.length === 0 && artistBatches.some((b) => b.length > 0)) {
+          for (const batch of artistBatches) {
+            for (const cand of batch.slice(0, 3)) {
+              const cid = cand.track_id || cand.id;
+              if (cid && !seenArtistTrackIds.has(cid)) {
+                seenArtistTrackIds.add(cid);
+                interleaved.push(cand);
+              }
+            }
+          }
+        }
+
+        setFollowedArtistsTracks(interleaved);
+        setMadeForYouTracks(
+          (madeTracks || []).filter(
+            (t) =>
+              t?.title &&
+              !HOME_VARIANT_BLOCK_RE.test(t.title) &&
+              isTrackAllowedByLanguages(t, prefLangs)
+          )
+        );
+      } catch {
+        // Non-fatal
+      } finally {
+        setPersonalizedLoading(false);
+      }
+    },
+    [user?.id, isTrackAllowedByLanguages]
+  );
+
+  const loadInitialMusic = useCallback(
+    async (tag: string, overrideLangs?: string[]) => {
+      setIsLoading(true);
+      setErrorMsg(null);
+      try {
+        const langs =
+          overrideLangs && overrideLangs.length > 0
+            ? overrideLangs
+            : userPreferences.preferredLanguages;
+        const primaryLang = langs[0] || 'hindi';
+        const tagTerm = tag === 'lofi' ? 'chill acoustic' : tag;
+        const q = tag === 'all' ? `${primaryLang} hits` : `${primaryLang} ${tagTerm}`;
+        const res = await searchMusicTracks(q, 20);
+        const seen = new Set<string>();
+        const unique = res.tracks.filter((t) => {
+          if (HOME_VARIANT_BLOCK_RE.test(t.title)) return false;
+          if (!isTrackAllowedByLanguages(t, langs)) return false;
+          const key = normalizeTrackKey(t);
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+        setApiTracks(unique);
+        setProvider(res.provider);
+      } catch {
+        setErrorMsg('Could not load live catalog tracks. Showing curated local collection.');
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [userPreferences.preferredLanguages, isTrackAllowedByLanguages]
+  );
 
   useEffect(() => {
     loadInitialMusic(selectedVibe);
   }, [selectedVibe, loadInitialMusic]);
+
+  useEffect(() => {
+    const uid = user?.id;
+    if (!uid) {
+      onboardingDismissedSessionRef.current = null;
+      setTasteLoadedForUserId(null);
+      const localPrefs = readLocalPreferences();
+      const localArtists = readLocalFollowedArtists();
+      setUserPreferences(localPrefs);
+      setLikedArtists(localArtists);
+      setShowOnboardingModal(false);
+      if (localArtists.length === 0) {
+        setFollowedArtistsTracks([]);
+        setMadeForYouTracks([]);
+      }
+      return;
+    }
+
+    let cancelled = false;
+    Promise.all([fetchUserPreferencesFromDb(uid), fetchFollowedArtistsFromDb(uid)]).then(
+      ([dbPrefs, dbArtists]) => {
+        if (cancelled) return;
+        const cleanPrefs: UserPreferences = {
+          preferredLanguages: dbPrefs.preferredLanguages,
+          preferredMoods: dbPrefs.preferredMoods,
+          onboardingCompleted: dbPrefs.onboardingCompleted,
+          updatedAt: dbPrefs.updatedAt,
+        };
+        setUserPreferences(cleanPrefs);
+        setLikedArtists(dbArtists);
+        setTasteLoadedForUserId(uid);
+        void refreshPersonalizedShelves(cleanPrefs, dbArtists);
+        const primaryLang = cleanPrefs.preferredLanguages[0] || 'hindi';
+        fetchCatalogAlbums(`${primaryLang} top`, 8).then((albs) => {
+          if (!cancelled && albs.length > 0) setTopAlbums(albs);
+        });
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, refreshPersonalizedShelves]);
+
+  useEffect(() => {
+    if (!user?.id || tasteLoadedForUserId !== user.id) return;
+    if (isAuthModalOpen) return;
+    if (
+      !userPreferences.onboardingCompleted &&
+      onboardingDismissedSessionRef.current !== user.id
+    ) {
+      setOnboardingMode('onboarding');
+      setShowOnboardingModal(true);
+    }
+  }, [
+    user?.id,
+    tasteLoadedForUserId,
+    userPreferences.onboardingCompleted,
+    isAuthModalOpen,
+  ]);
+
+  useEffect(() => {
+    if (user?.id && tasteLoadedForUserId !== user.id) return;
+    void refreshPersonalizedShelves(userPreferences, likedArtists);
+  }, [user?.id, tasteLoadedForUserId, userPreferences, likedArtists, refreshPersonalizedShelves]);
 
   const runSearch = useCallback(async (q: string, saveHistory: boolean = false) => {
     const reqSeq = ++searchSeqRef.current;
@@ -3186,6 +3454,137 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             ))}
           </div>
         </section>
+
+        {/* Personalized Shelves (Logged-in / Followed Artists / Onboarding) */}
+        {followedArtistsTracks.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="min-w-0">
+                <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+                  From artists you follow
+                </h2>
+                <p className="text-xs text-[#b3b3b3] truncate">
+                  {likedArtists.slice(0, 3).map((a) => a.name).join(', ')}
+                </p>
+              </div>
+              {likedArtists.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setExpandedShelf('artists')}
+                  className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer shrink-0"
+                >
+                  Artists
+                </button>
+              )}
+            </div>
+            <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
+              {followedArtistsTracks.map((t, idx) => {
+                const isActive = currentTrackId === t.id;
+                return (
+                  <button
+                    key={`fol-art-trk-${t.id}-${idx}`}
+                    type="button"
+                    onClick={() =>
+                      onPlayQueue(followedArtistsTracks, idx, 'From artists you follow')
+                    }
+                    className={`w-[152px] sm:w-[172px] shrink-0 p-2.5 sm:p-3 rounded-lg text-left transition-colors group cursor-pointer ${
+                      isActive ? 'bg-[#1c251e] ring-1 ring-[#1ed760]/45' : 'hover:bg-[#1f1f1f]'
+                    }`}
+                  >
+                    <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
+                      <img
+                        src={t.coverUrl || '/pwa-512x512.png'}
+                        alt={t.title}
+                        loading="lazy"
+                        className="w-full h-full object-cover"
+                      />
+                      <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
+                        <Play className="w-4 h-4 fill-current ml-0.5" />
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {isActive && (
+                        <Volume2 className="w-3.5 h-3.5 text-[#1ed760] shrink-0" aria-label="Playing" />
+                      )}
+                      <h3 className="font-semibold text-sm text-white truncate flex-1">{t.title}</h3>
+                    </div>
+                    <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {(madeForYouTracks.length > 0 || personalizedLoading) && (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+                  Made for you
+                </h2>
+                <p className="text-xs text-[#b3b3b3] truncate">
+                  {[
+                    ...userPreferences.preferredLanguages.slice(0, 2).map((l) => l.charAt(0).toUpperCase() + l.slice(1)),
+                    ...userPreferences.preferredMoods.slice(0, 2).map((m) => m.charAt(0).toUpperCase() + m.slice(1)),
+                  ]
+                    .filter(Boolean)
+                    .join(' • ') || 'Personalized mix'}
+                </p>
+              </div>
+              {user && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOnboardingMode('edit');
+                    setShowOnboardingModal(true);
+                  }}
+                  className="text-xs font-bold text-[#1ed760] hover:underline cursor-pointer shrink-0"
+                >
+                  Edit taste
+                </button>
+              )}
+            </div>
+            {personalizedLoading && madeForYouTracks.length === 0 ? (
+              renderSkeletonGrid(6)
+            ) : (
+              <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
+                {madeForYouTracks.map((t, idx) => {
+                  const isActive = currentTrackId === t.id;
+                  return (
+                    <button
+                      key={`mfy-trk-${t.id}-${idx}`}
+                      type="button"
+                      onClick={() => onPlayQueue(madeForYouTracks, idx, 'Made for you')}
+                      className={`w-[152px] sm:w-[172px] shrink-0 p-2.5 sm:p-3 rounded-lg text-left transition-colors group cursor-pointer ${
+                        isActive ? 'bg-[#1c251e] ring-1 ring-[#1ed760]/45' : 'hover:bg-[#1f1f1f]'
+                      }`}
+                    >
+                      <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
+                        <img
+                          src={t.coverUrl || '/pwa-512x512.png'}
+                          alt={t.title}
+                          loading="lazy"
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
+                          <Play className="w-4 h-4 fill-current ml-0.5" />
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {isActive && (
+                          <Volume2 className="w-3.5 h-3.5 text-[#1ed760] shrink-0" aria-label="Playing" />
+                        )}
+                        <h3 className="font-semibold text-sm text-white truncate flex-1">{t.title}</h3>
+                      </div>
+                      <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* 2. Popular Songs Horizontal Shelf */}
         <section className="space-y-3">
@@ -5502,28 +5901,68 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   {customPlaylists.length} {customPlaylists.length === 1 ? 'Playlist' : 'Playlists'} •{' '}
                   {likedSongs.length} Liked {likedSongs.length === 1 ? 'Song' : 'Songs'}
                 </p>
-                {username && (
-                  <div className="flex items-center gap-2 flex-wrap pt-1">
-                    <button
-                      type="button"
-                      onClick={() => openPublicProfile(username)}
-                      className="px-3 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer"
-                    >
-                      Open /@{username}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const url = `${window.location.origin}/@${encodeURIComponent(username)}`;
-                        const ok = await copyShareLink(url);
-                        setPlaylistToast(ok ? 'Public profile link copied!' : 'Copy failed');
-                        window.setTimeout(() => setPlaylistToast(null), 2000);
-                      }}
-                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#1ed760]/20 hover:bg-[#1ed760]/30 text-[#1ed760] text-xs font-semibold cursor-pointer"
-                    >
-                      <Share2 className="w-3.5 h-3.5" />
-                      <span>Copy Profile Link</span>
-                    </button>
+                <div className="flex items-center gap-2 flex-wrap pt-1">
+                  {username && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openPublicProfile(username)}
+                        className="px-3 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        Open /@{username}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const url = `${window.location.origin}/@${encodeURIComponent(username)}`;
+                          const ok = await copyShareLink(url);
+                          setPlaylistToast(ok ? 'Public profile link copied!' : 'Copy failed');
+                          window.setTimeout(() => setPlaylistToast(null), 2000);
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#1ed760]/20 hover:bg-[#1ed760]/30 text-[#1ed760] text-xs font-semibold cursor-pointer"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Copy Profile Link</span>
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOnboardingMode('edit');
+                      setShowOnboardingModal(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-[#1ed760]" />
+                    <span>Edit Music Taste</span>
+                  </button>
+                </div>
+                {(userPreferences.preferredLanguages.length > 0 ||
+                  userPreferences.preferredMoods.length > 0 ||
+                  likedArtists.length > 0) && (
+                  <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                    {userPreferences.preferredLanguages.map((lang) => (
+                      <span
+                        key={`prof-lang-${lang}`}
+                        className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-white/85"
+                      >
+                        {ONBOARDING_LANGUAGES.find((o) => o.id === lang)?.label || lang}
+                      </span>
+                    ))}
+                    {userPreferences.preferredMoods.map((mood) => (
+                      <span
+                        key={`prof-mood-${mood}`}
+                        className="px-2 py-0.5 rounded-full bg-[#1ed760]/15 text-[10px] font-semibold text-[#1ed760]"
+                      >
+                        {ONBOARDING_MOODS.find((o) => o.id === mood)?.label || mood}
+                      </span>
+                    ))}
+                    {likedArtists.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-white/5 text-[10px] font-mono text-[#b3b3b3]">
+                        {likedArtists.length} followed artist{likedArtists.length === 1 ? '' : 's'}
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
@@ -7498,6 +7937,40 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             </div>
           </form>
         </div>
+      )}
+
+      {user && (
+        <OnboardingModal
+          isOpen={showOnboardingModal}
+          userId={user.id}
+          mode={onboardingMode}
+          initialPreferences={userPreferences}
+          initialFollowedArtists={likedArtists.map((a) => ({
+            id: a.id,
+            name: a.name,
+            coverUrl: a.coverUrl || '',
+            role: a.role || 'Artist',
+          }))}
+          onClose={() => {
+            if (onboardingMode === 'onboarding' && user?.id) {
+              onboardingDismissedSessionRef.current = user.id;
+            }
+            setShowOnboardingModal(false);
+          }}
+          onComplete={({ preferences, followedArtists }) => {
+            setUserPreferences(preferences);
+            setLikedArtists(followedArtists);
+            setShowOnboardingModal(false);
+            void loadInitialMusic(selectedVibe, preferences.preferredLanguages);
+            void refreshPersonalizedShelves(preferences, followedArtists, true, true);
+            const primaryLang = preferences.preferredLanguages[0] || 'hindi';
+            fetchCatalogAlbums(`${primaryLang} top`, 8).then((albs) => {
+              if (albs.length > 0) setTopAlbums(albs);
+            });
+            setPlaylistToast('Your music taste has been personalized!');
+            window.setTimeout(() => setPlaylistToast(null), 2400);
+          }}
+        />
       )}
 
       {/* Spotify-Style Fixed 5-Tab Bottom Navigation Bar (Mobile Only) */}

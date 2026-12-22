@@ -506,6 +506,15 @@ export async function handleRecommendationsRequest(req: Request): Promise<Respon
           : {},
       likedGenres: Array.isArray(body?.likedGenres) ? body.likedGenres : parseCsv(url.searchParams.get('likedGenres')),
       likedArtists: Array.isArray(body?.likedArtists) ? body.likedArtists : parseCsv(url.searchParams.get('likedArtists')),
+      followedArtists: Array.isArray(body?.followedArtists)
+        ? body.followedArtists
+        : parseCsv(url.searchParams.get('followedArtists')),
+      preferredLanguages: Array.isArray(body?.preferredLanguages)
+        ? body.preferredLanguages
+        : parseCsv(url.searchParams.get('preferredLanguages')),
+      preferredMoods: Array.isArray(body?.preferredMoods)
+        ? body.preferredMoods
+        : parseCsv(url.searchParams.get('preferredMoods')),
       limit: Number(body?.limit || url.searchParams.get('limit') || 12) || 12,
     });
 

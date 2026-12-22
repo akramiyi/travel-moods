@@ -254,6 +254,20 @@ export async function signUpWithEmail(email: string, password: string) {
 }
 
 export async function signOutUser() {
+  if (typeof localStorage !== 'undefined') {
+    try {
+      [
+        PREFERRED_LANGUAGES_KEY,
+        PREFERRED_MOODS_KEY,
+        FOLLOWED_ARTISTS_KEY,
+        LEGACY_LIKED_ARTISTS_KEY,
+        'tm_onboarding_completed',
+      ].forEach((k) => localStorage.removeItem(k));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  notifyTasteUpdated();
   if (!supabase) return;
   await supabase.auth.signOut();
 }
@@ -1291,6 +1305,347 @@ export async function fetchFriendsListeningFeed(
       });
   } catch {
     return [];
+  }
+}
+
+// ---------- User Preferences & Artist Follows (Onboarding + Personalization) ----------
+export const PREFERRED_LANGUAGES_KEY = 'tm_preferred_languages';
+export const PREFERRED_MOODS_KEY = 'tm_preferred_moods';
+export const FOLLOWED_ARTISTS_KEY = 'tm_followed_artists';
+const LEGACY_LIKED_ARTISTS_KEY = 'travel_moods_liked_artists';
+
+export interface UserPreferences {
+  preferredLanguages: string[];
+  preferredMoods: string[];
+  onboardingCompleted: boolean;
+  updatedAt?: string;
+}
+
+export interface FollowedArtistItem {
+  id: string;
+  name: string;
+  coverUrl: string;
+  role: string;
+  followedAt?: string;
+}
+
+const DEFAULT_PREFERENCES: UserPreferences = {
+  preferredLanguages: ['hindi', 'english'],
+  preferredMoods: [],
+  onboardingCompleted: false,
+};
+
+function notifyTasteUpdated(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('tm-taste-updated'));
+  }
+}
+
+export function readLocalPreferences(): UserPreferences {
+  if (typeof localStorage === 'undefined') return { ...DEFAULT_PREFERENCES };
+  try {
+    const rawLangs = localStorage.getItem(PREFERRED_LANGUAGES_KEY);
+    const rawMoods = localStorage.getItem(PREFERRED_MOODS_KEY);
+    const langs = rawLangs ? JSON.parse(rawLangs) : DEFAULT_PREFERENCES.preferredLanguages;
+    const moods = rawMoods ? JSON.parse(rawMoods) : [];
+    const onboardingCompleted = localStorage.getItem('tm_onboarding_completed') === '1';
+    return {
+      preferredLanguages:
+        Array.isArray(langs) && langs.length > 0
+          ? langs.map((l) => String(l).toLowerCase()).filter(Boolean)
+          : ['hindi', 'english'],
+      preferredMoods: Array.isArray(moods)
+        ? moods.map((m) => String(m).toLowerCase()).filter(Boolean)
+        : [],
+      onboardingCompleted,
+    };
+  } catch {
+    return { ...DEFAULT_PREFERENCES };
+  }
+}
+
+export function writeLocalPreferences(prefs: UserPreferences): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const langs = Array.isArray(prefs.preferredLanguages)
+      ? prefs.preferredLanguages.map((l) => String(l).toLowerCase()).filter(Boolean)
+      : ['hindi', 'english'];
+    const moods = Array.isArray(prefs.preferredMoods)
+      ? prefs.preferredMoods.map((m) => String(m).toLowerCase()).filter(Boolean)
+      : [];
+    localStorage.setItem(
+      PREFERRED_LANGUAGES_KEY,
+      JSON.stringify(langs.length > 0 ? langs : ['hindi', 'english'])
+    );
+    localStorage.setItem(PREFERRED_MOODS_KEY, JSON.stringify(moods));
+    localStorage.setItem('tm_onboarding_completed', prefs.onboardingCompleted ? '1' : '0');
+    notifyTasteUpdated();
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function readLocalFollowedArtists(): FollowedArtistItem[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw =
+      localStorage.getItem(FOLLOWED_ARTISTS_KEY) ||
+      localStorage.getItem(LEGACY_LIKED_ARTISTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((a: any) => a && a.id && a.name)
+      .map((a: any) => ({
+        id: String(a.id),
+        name: String(a.name),
+        coverUrl: String(a.coverUrl || a.artist_image || ''),
+        role: String(a.role || 'Artist'),
+        followedAt: a.followedAt ? String(a.followedAt) : undefined,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function writeLocalFollowedArtists(artists: FollowedArtistItem[]): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const clean = artists
+      .filter((a) => a && a.id && a.name)
+      .map((a) => ({
+        id: String(a.id),
+        name: String(a.name),
+        coverUrl: String(a.coverUrl || ''),
+        role: String(a.role || 'Artist'),
+        followedAt: a.followedAt,
+      }));
+    const serialized = JSON.stringify(clean);
+    localStorage.setItem(FOLLOWED_ARTISTS_KEY, serialized);
+    localStorage.setItem(LEGACY_LIKED_ARTISTS_KEY, serialized);
+    notifyTasteUpdated();
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function fetchUserPreferencesFromDb(
+  userId: string
+): Promise<UserPreferences & { exists: boolean }> {
+  const local = readLocalPreferences();
+  if (!supabase || !userId) return { ...local, exists: false };
+  try {
+    const { data, error } = await supabase
+      .from('user_preferences')
+      .select('preferred_languages, preferred_moods, onboarding_completed, updated_at')
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (error) {
+      return { ...local, exists: false };
+    }
+    if (!data) {
+      const fresh: UserPreferences = {
+        preferredLanguages: ['hindi', 'english'],
+        preferredMoods: [],
+        onboardingCompleted: false,
+      };
+      writeLocalPreferences(fresh);
+      return { ...fresh, exists: false };
+    }
+
+    const prefs: UserPreferences = {
+      preferredLanguages:
+        Array.isArray(data.preferred_languages) && data.preferred_languages.length > 0
+          ? data.preferred_languages.map((l: string) => String(l).toLowerCase())
+          : ['hindi', 'english'],
+      preferredMoods: Array.isArray(data.preferred_moods)
+        ? data.preferred_moods.map((m: string) => String(m).toLowerCase())
+        : [],
+      onboardingCompleted: Boolean(data.onboarding_completed),
+      updatedAt: data.updated_at || undefined,
+    };
+    writeLocalPreferences(prefs);
+    return { ...prefs, exists: true };
+  } catch {
+    return { ...local, exists: false };
+  }
+}
+
+export async function upsertUserPreferencesInDb(
+  userId: string,
+  prefs: UserPreferences
+): Promise<boolean> {
+  const normalized: UserPreferences = {
+    preferredLanguages:
+      prefs.preferredLanguages.length > 0
+        ? Array.from(new Set(prefs.preferredLanguages.map((l) => l.toLowerCase().trim()).filter(Boolean)))
+        : ['hindi', 'english'],
+    preferredMoods: Array.from(
+      new Set(prefs.preferredMoods.map((m) => m.toLowerCase().trim()).filter(Boolean))
+    ),
+    onboardingCompleted: Boolean(prefs.onboardingCompleted),
+    updatedAt: new Date().toISOString(),
+  };
+  writeLocalPreferences(normalized);
+
+  if (!supabase || !userId) return true;
+  try {
+    const { error } = await supabase.from('user_preferences').upsert(
+      {
+        user_id: userId,
+        preferred_languages: normalized.preferredLanguages,
+        preferred_moods: normalized.preferredMoods,
+        onboarding_completed: normalized.onboardingCompleted,
+        updated_at: normalized.updatedAt,
+      },
+      { onConflict: 'user_id' }
+    );
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchFollowedArtistsFromDb(
+  userId: string
+): Promise<FollowedArtistItem[]> {
+  const local = readLocalFollowedArtists();
+  if (!supabase || !userId) return local;
+  try {
+    const { data, error } = await supabase
+      .from('user_artist_follows')
+      .select('artist_id, artist_name, artist_image, followed_at')
+      .eq('user_id', userId)
+      .order('followed_at', { ascending: false });
+
+    if (error || !Array.isArray(data)) return local;
+
+    const list: FollowedArtistItem[] = data.map((row: any) => ({
+      id: String(row.artist_id),
+      name: String(row.artist_name),
+      coverUrl: String(row.artist_image || ''),
+      role: 'Artist',
+      followedAt: row.followed_at || undefined,
+    }));
+    writeLocalFollowedArtists(list);
+    return list;
+  } catch {
+    return local;
+  }
+}
+
+export async function followArtistInDb(
+  userId: string | undefined,
+  artist: FollowedArtistItem
+): Promise<boolean> {
+  const prev = readLocalFollowedArtists().filter((a) => a.id !== artist.id);
+  const nextItem: FollowedArtistItem = {
+    ...artist,
+    role: artist.role || 'Artist',
+    followedAt: new Date().toISOString(),
+  };
+  writeLocalFollowedArtists([nextItem, ...prev]);
+
+  if (!supabase || !userId) return true;
+  try {
+    const { error } = await supabase.from('user_artist_follows').upsert(
+      {
+        user_id: userId,
+        artist_id: String(artist.id),
+        artist_name: String(artist.name),
+        artist_image: String(artist.coverUrl || ''),
+        followed_at: nextItem.followedAt,
+      },
+      { onConflict: 'user_id,artist_id' }
+    );
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function unfollowArtistInDb(
+  userId: string | undefined,
+  artistId: string
+): Promise<boolean> {
+  const prev = readLocalFollowedArtists();
+  writeLocalFollowedArtists(prev.filter((a) => a.id !== artistId));
+
+  if (!supabase || !userId) return true;
+  try {
+    const { error } = await supabase
+      .from('user_artist_follows')
+      .delete()
+      .eq('user_id', userId)
+      .eq('artist_id', String(artistId));
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function syncFollowedArtistsInDb(
+  userId: string | undefined,
+  artists: FollowedArtistItem[]
+): Promise<boolean> {
+  const deduped = Array.from(
+    new Map(
+      artists
+        .filter((a) => a && a.id && a.name)
+        .map((a) => [
+          String(a.id),
+          {
+            id: String(a.id),
+            name: String(a.name),
+            coverUrl: String(a.coverUrl || ''),
+            role: 'Artist',
+            followedAt: a.followedAt || new Date().toISOString(),
+          },
+        ])
+    ).values()
+  );
+  writeLocalFollowedArtists(deduped);
+
+  if (!supabase || !userId) return true;
+  try {
+    const existingRes = await supabase
+      .from('user_artist_follows')
+      .select('artist_id')
+      .eq('user_id', userId);
+
+    const existingIds = new Set<string>(
+      Array.isArray(existingRes.data)
+        ? existingRes.data.map((r: any) => String(r.artist_id))
+        : []
+    );
+    const desiredIds = new Set<string>(deduped.map((a) => a.id));
+    const toRemove = Array.from(existingIds).filter((id) => !desiredIds.has(id));
+
+    if (toRemove.length > 0) {
+      await supabase
+        .from('user_artist_follows')
+        .delete()
+        .eq('user_id', userId)
+        .in('artist_id', toRemove);
+    }
+
+    if (deduped.length > 0) {
+      const rows = deduped.map((a) => ({
+        user_id: userId,
+        artist_id: a.id,
+        artist_name: a.name,
+        artist_image: a.coverUrl || '',
+        followed_at: a.followedAt || new Date().toISOString(),
+      }));
+      const { error } = await supabase
+        .from('user_artist_follows')
+        .upsert(rows, { onConflict: 'user_id,artist_id' });
+      return !error;
+    }
+    return true;
+  } catch {
+    return false;
   }
 }
 

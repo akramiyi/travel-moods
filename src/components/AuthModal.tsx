@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Mail, Lock, LogOut, Loader2, User as UserIcon, RefreshCw, Check, Users, Sparkles } from 'lucide-react';
+import { X, Mail, Lock, LogOut, Loader2, User as UserIcon, RefreshCw, Check, Users, Sparkles, SlidersHorizontal } from 'lucide-react';
 import {
   User,
   signInWithGoogle,
@@ -20,7 +20,7 @@ interface AuthModalProps {
   onClose: () => void;
   user: User | null;
   notice?: string | null;
-  onNavigateMenu?: (type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools') => void;
+  onNavigateMenu?: (type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools' | 'taste') => void;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, notice, onNavigateMenu }) => {
@@ -82,6 +82,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
     };
   }, []);
 
+  const wasSignedOutWhileOpenRef = React.useRef(false);
+  useEffect(() => {
+    if (isOpen && !user) {
+      wasSignedOutWhileOpenRef.current = true;
+    } else if (!isOpen) {
+      wasSignedOutWhileOpenRef.current = false;
+    }
+  }, [isOpen, user]);
+
   useEffect(() => {
     if (!user) {
       setUsername('');
@@ -89,13 +98,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
     }
     setLoading(false);
     setErrorMsg(null);
+    if (wasSignedOutWhileOpenRef.current && isOpen) {
+      wasSignedOutWhileOpenRef.current = false;
+      onClose();
+    }
     const local = getDisplayUsername(user);
     if (local) {
       setUsername(local);
     } else {
       getOrCreateUsername(user).then((u) => setUsername(u));
     }
-  }, [user]);
+  }, [user, isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -300,6 +313,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
               <button
                 type="button"
                 onClick={() => {
+                  onNavigateMenu?.('taste');
+                  onClose();
+                }}
+                className="w-full px-3 py-2 rounded text-left text-sm text-white/90 hover:bg-white/10 flex items-center justify-between cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <SlidersHorizontal className="w-4 h-4 text-[#1ed760] shrink-0" />
+                  <span>Edit Music Taste</span>
+                </span>
+                <span className="text-[10px] font-mono text-[#1ed760]">Tune</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   onNavigateMenu?.('tools');
                   onClose();
                 }}
@@ -338,10 +365,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
                 <span className="text-[10px] font-mono text-[#b3b3b3]">320kbps</span>
               </button>
               {showSettingsInfo && (
-                <div className="mx-2 my-1 p-2.5 rounded bg-[#1f1f1f] text-[11px] text-[#b3b3b3] space-y-1">
+                <div className="mx-2 my-1 p-2.5 rounded bg-[#1f1f1f] text-[11px] text-[#b3b3b3] space-y-1.5">
                   <p className="text-white font-semibold">Playback &amp; Sync</p>
                   <p>• Audio Quality: High (320kbps AAC)</p>
                   <p>• Cloud Sync: Active ({user.email})</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onNavigateMenu?.('taste');
+                      onClose();
+                    }}
+                    className="mt-1 w-full py-1.5 px-2.5 rounded bg-white/10 hover:bg-white/15 text-[#1ed760] font-semibold text-left cursor-pointer"
+                  >
+                    Edit Music Taste (Languages &amp; Artists)
+                  </button>
                 </div>
               )}
             </div>

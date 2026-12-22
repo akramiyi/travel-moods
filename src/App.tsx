@@ -79,7 +79,7 @@ export default function App() {
   const [openNowPlayingNonce, setOpenNowPlayingNonce] = useState(0);
   const [isNowPlayingOpen, setIsNowPlayingOpen] = useState(false);
   const [hideMusicMobileHeader, setHideMusicMobileHeader] = useState(false);
-  const [menuAction, setMenuAction] = useState<{ type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools'; nonce: number } | null>(null);
+  const [menuAction, setMenuAction] = useState<{ type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools' | 'taste'; nonce: number } | null>(null);
 
   const openAuthWithNotice = (msg?: string) => {
     setAuthNotice(msg || null);
@@ -350,6 +350,7 @@ export default function App() {
           onOpenAuth={() => openAuthWithNotice()}
           onOpenNowPlaying={() => setOpenNowPlayingNonce((n) => n + 1)}
           onRequireAuth={openAuthWithNotice}
+          isAuthModalOpen={showAuthModal}
           onPlayQueue={(tracks, index, label) => {
             setExternalPlayRequest({ tracks, index, label, nonce: Date.now() });
           }}
