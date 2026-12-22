@@ -4461,7 +4461,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         <>
           <div
             aria-hidden="true"
-            className="lg:hidden fixed bottom-0 inset-x-0 z-[38] h-[calc(var(--tm-mini-bottom)+14px)] bg-gradient-to-t from-[#080808] via-[#0a0a0a]/95 to-transparent pointer-events-none"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-[38] h-[calc(var(--tm-mini-bottom)+18px)] bg-gradient-to-t from-black via-black/95 to-transparent pointer-events-none"
           />
           <div
             onClick={(e) => e.stopPropagation()}

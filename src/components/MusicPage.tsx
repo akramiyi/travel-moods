@@ -31,7 +31,7 @@ import {
   ListPlus,
   Trash2,
   Home,
-  Library,
+  LibraryBig,
   Plus,
   Music,
   Users,
@@ -2435,7 +2435,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 <PanelLeftOpen className="w-5 h-5" />
               ) : (
                 <>
-                  <Library className="w-5 h-5" />
+                  <LibraryBig className="w-5 h-5" />
                   <span className="text-sm font-bold text-white">Your Library</span>
                 </>
               )}
@@ -3946,28 +3946,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    if (!requireAuth('Please sign up or sign in to import playlists.')) return;
-                    setImportPlaylistName('');
-                    setImportRawText('');
-                    setImportStatusMsg(null);
-                    setShowImportModal(true);
-                  }}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Import</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
                     if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
-                    setNewPlaylistName(`My playlist #${customPlaylists.length + 1}`);
-                    setShowNamePrompt(true);
+                    setShowCreateSheet((p) => !p);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white text-black text-xs font-bold cursor-pointer"
+                  aria-label="Create playlist"
+                  title="Create playlist"
+                  className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent]"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>New Playlist</span>
+                  <Plus className="w-5 h-5" />
                 </button>
               </div>
             </div>
@@ -6552,7 +6538,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         </div>
       )}
 
-      {/* Spotify-Style Fixed Bottom Navigation Bar (Mobile Only) */}
+      {/* Spotify-Style Fixed 3-Tab Bottom Navigation Bar (Mobile Only) */}
       {(() => {
         const hasCenterSubView = Boolean(
           activeCustomPlaylist ||
@@ -6576,7 +6562,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         return (
           <nav
             aria-label="Music navigation"
-            className="lg:hidden fixed bottom-0 inset-x-0 z-50 h-[calc(var(--tm-nav-h)+var(--tm-safe-bottom))] pb-[var(--tm-safe-bottom)] pl-[max(0.375rem,var(--tm-safe-left))] pr-[max(0.375rem,var(--tm-safe-right))] bg-[#0a0a0a]/90 backdrop-blur-2xl border-t border-white/12 shadow-[0_-8px_28px_rgba(0,0,0,0.65)] flex items-stretch justify-around text-[11px]"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-50 min-h-[calc(56px+var(--tm-safe-bottom))] h-[calc(var(--tm-nav-h)+var(--tm-safe-bottom))] pb-[var(--tm-safe-bottom)] pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] bg-black/95 backdrop-blur-xl border-t border-white/[0.06] grid grid-cols-3 items-stretch select-none"
           >
             <button
               type="button"
@@ -6587,20 +6573,30 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 setBottomNav('home');
                 scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              className={`relative flex-1 min-h-[44px] min-w-[56px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-0.5 [@media(max-height:500px)]:gap-1.5 rounded-xl px-1.5 py-1.5 cursor-pointer touch-manipulation transition-colors ${
-                isHomeActive
-                  ? 'text-white font-bold bg-white/[0.08]'
-                  : 'text-[#a3a3a3] font-medium hover:text-white/90'
+              className={`min-h-[48px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-2 px-2 py-1.5 cursor-pointer touch-manipulation active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent] ${
+                isHomeActive ? 'text-white' : 'text-[#A7A7A7] hover:text-white/85'
               }`}
             >
-              {isHomeActive && (
+              <span className="relative flex flex-col items-center justify-center">
+                <Home
+                  className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
+                  strokeWidth={isHomeActive ? 2.1 : 1.7}
+                  fill={isHomeActive ? 'currentColor' : 'none'}
+                />
                 <span
                   aria-hidden="true"
-                  className="absolute top-0.5 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-[#1ed760] [@media(max-height:500px)]:hidden"
+                  className={`mt-0.5 w-1 h-1 rounded-full transition-opacity duration-150 [@media(max-height:500px)]:hidden ${
+                    isHomeActive ? 'bg-white opacity-100' : 'opacity-0'
+                  }`}
                 />
-              )}
-              <Home className={`w-5 h-5 shrink-0 ${isHomeActive ? 'text-[#1ed760]' : ''}`} />
-              <span className="leading-none truncate">Home</span>
+              </span>
+              <span
+                className={`text-[10.5px] leading-none tracking-[0.01em] truncate ${
+                  isHomeActive ? 'font-bold' : 'font-medium'
+                }`}
+              >
+                Home
+              </span>
             </button>
 
             <button
@@ -6615,20 +6611,29 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   setBottomNav('search');
                 }
               }}
-              className={`relative flex-1 min-h-[44px] min-w-[56px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-0.5 [@media(max-height:500px)]:gap-1.5 rounded-xl px-1.5 py-1.5 cursor-pointer touch-manipulation transition-colors ${
-                isSearchActive
-                  ? 'text-white font-bold bg-white/[0.08]'
-                  : 'text-[#a3a3a3] font-medium hover:text-white/90'
+              className={`min-h-[48px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-2 px-2 py-1.5 cursor-pointer touch-manipulation active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent] ${
+                isSearchActive ? 'text-white' : 'text-[#A7A7A7] hover:text-white/85'
               }`}
             >
-              {isSearchActive && (
+              <span className="relative flex flex-col items-center justify-center">
+                <Search
+                  className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
+                  strokeWidth={isSearchActive ? 2.5 : 1.7}
+                />
                 <span
                   aria-hidden="true"
-                  className="absolute top-0.5 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-[#1ed760] [@media(max-height:500px)]:hidden"
+                  className={`mt-0.5 w-1 h-1 rounded-full transition-opacity duration-150 [@media(max-height:500px)]:hidden ${
+                    isSearchActive ? 'bg-white opacity-100' : 'opacity-0'
+                  }`}
                 />
-              )}
-              <Search className={`w-5 h-5 shrink-0 ${isSearchActive ? 'text-[#1ed760]' : ''}`} />
-              <span className="leading-none truncate">Search</span>
+              </span>
+              <span
+                className={`text-[10.5px] leading-none tracking-[0.01em] truncate ${
+                  isSearchActive ? 'font-bold' : 'font-medium'
+                }`}
+              >
+                Search
+              </span>
             </button>
 
             <button
@@ -6638,46 +6643,29 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 closeAllSubViews();
                 setBottomNav('library');
               }}
-              className={`relative flex-1 min-h-[44px] min-w-[56px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-0.5 [@media(max-height:500px)]:gap-1.5 rounded-xl px-1.5 py-1.5 cursor-pointer touch-manipulation transition-colors ${
-                isLibraryActive
-                  ? 'text-white font-bold bg-white/[0.08]'
-                  : 'text-[#a3a3a3] font-medium hover:text-white/90'
+              className={`min-h-[48px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-2 px-2 py-1.5 cursor-pointer touch-manipulation active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent] ${
+                isLibraryActive ? 'text-white' : 'text-[#A7A7A7] hover:text-white/85'
               }`}
             >
-              {isLibraryActive && (
+              <span className="relative flex flex-col items-center justify-center">
+                <LibraryBig
+                  className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
+                  strokeWidth={isLibraryActive ? 2.3 : 1.7}
+                />
                 <span
                   aria-hidden="true"
-                  className="absolute top-0.5 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-[#1ed760] [@media(max-height:500px)]:hidden"
+                  className={`mt-0.5 w-1 h-1 rounded-full transition-opacity duration-150 [@media(max-height:500px)]:hidden ${
+                    isLibraryActive ? 'bg-white opacity-100' : 'opacity-0'
+                  }`}
                 />
-              )}
-              <Library className={`w-5 h-5 shrink-0 ${isLibraryActive ? 'text-[#1ed760]' : ''}`} />
-              <span className="leading-none truncate">Your Library</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
-                setShowCreateSheet((p) => !p);
-              }}
-              className={`relative flex-1 min-h-[44px] min-w-[56px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-0.5 [@media(max-height:500px)]:gap-1.5 rounded-xl px-1.5 py-1.5 cursor-pointer touch-manipulation transition-colors ${
-                showCreateSheet
-                  ? 'text-white font-bold bg-white/[0.08]'
-                  : 'text-[#a3a3a3] font-medium hover:text-white/90'
-              }`}
-            >
-              {showCreateSheet && (
-                <span
-                  aria-hidden="true"
-                  className="absolute top-0.5 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-[#1ed760] [@media(max-height:500px)]:hidden"
-                />
-              )}
-              {showCreateSheet ? (
-                <X className="w-5 h-5 shrink-0 text-[#1ed760]" />
-              ) : (
-                <Plus className="w-5 h-5 shrink-0" />
-              )}
-              <span className="leading-none truncate">{showCreateSheet ? 'Close' : 'Create'}</span>
+              </span>
+              <span
+                className={`text-[10.5px] leading-none tracking-[0.01em] truncate ${
+                  isLibraryActive ? 'font-bold' : 'font-medium'
+                }`}
+              >
+                Your Library
+              </span>
             </button>
           </nav>
         );
