@@ -61,6 +61,10 @@ import {
   Headphones,
   Camera,
   Volume2,
+  ArrowUpDown,
+  LayoutGrid,
+  List,
+  History,
 } from 'lucide-react';
 import {
   GITHUB_RELEASES_URL,
@@ -475,6 +479,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     window.addEventListener('mouseup', onUp);
   }, []);
   const [libraryFilter, setLibraryFilter] = useState<'all' | 'playlists' | 'liked' | 'downloaded'>('all');
+  const [libraryMobileFilter, setLibraryMobileFilter] = useState<
+    'all' | 'playlists' | 'albums' | 'artists' | 'downloaded'
+  >('all');
+  const [librarySortBy, setLibrarySortBy] = useState<
+    'recents' | 'recently_added' | 'alphabetical' | 'creator'
+  >('recents');
+  const [libraryViewMode, setLibraryViewMode] = useState<'list' | 'grid'>('list');
+  const [showLibrarySortSheet, setShowLibrarySortSheet] = useState(false);
+  const [librarySearchOpen, setLibrarySearchOpen] = useState(false);
+  const [librarySearchText, setLibrarySearchText] = useState('');
   const [showLikedView, setShowLikedView] = useState(false);
   const [showDownloadedView, setShowDownloadedView] = useState(false);
   const [offlineTracks, setOfflineTracks] = useState<NativeOfflineTrackItem[]>(() =>
@@ -813,6 +827,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setShowAdminUsersView(false);
     setExpandedShelf(null);
     setShowCreateSheet(false);
+    setShowLibrarySortSheet(false);
     setShowSearchDropdown(false);
   }, []);
 
@@ -4126,130 +4141,418 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         </div>
       )}
 
-      {/* Your Library View Overlay */}
-      {bottomNav === 'library' && !activeCustomPlaylist && (
-        <div className="lg:hidden fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] pb-[var(--tm-overlay-pb)] space-y-5">
-          <div className="max-w-4xl mx-auto space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-3 min-w-0">
-                {renderMobileAvatarButton()}
-                <h2 className="text-[22px] font-black text-white tracking-tight truncate">
-                  Your Library
-                </h2>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setShowCreateSheet((p) => !p)}
-                  aria-label="Create playlist"
-                  title="Create playlist"
-                  className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent]"
-                >
-                  <Plus className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
+      {/* Spotify-Style Your Library View Overlay */}
+      {bottomNav === 'library' && !activeCustomPlaylist && (() => {
+        const ownerName =
+          user?.user_metadata?.full_name || (username ? `@${username}` : 'Travel Moods');
+        type LibEntry = {
+          key: string;
+          kind: 'liked' | 'downloaded' | 'playlist' | 'artist' | 'album';
+          title: string;
+          subtitle: string;
+          creator: string;
+          pinned?: boolean;
+          coverUrl?: string;
+          collageUrls?: string[];
+          playlistId?: string;
+          artistId?: string;
+          albumId?: string;
+          onTap: () => void;
+          onDelete?: () => void;
+        };
 
-            <button
-              type="button"
-              onClick={() => {
-                setShowLikedView(false);
-                setShowDownloadedView(true);
-              }}
-              className="w-full p-3.5 rounded-2xl bg-gradient-to-r from-emerald-900/70 to-teal-900/60 border border-white/15 flex items-center justify-between text-left cursor-pointer"
-            >
-              <div>
-                <p className="text-sm font-bold text-white">Downloaded Songs</p>
-                <p className="text-xs text-white/70">{offlineTracks.length} offline tracks</p>
-              </div>
-              <span className="w-9 h-9 rounded-full bg-[#1ed760] text-black flex items-center justify-center">
-                <Download className="w-4 h-4" />
-              </span>
-            </button>
+        const rawEntries: LibEntry[] = [];
+        if (libraryMobileFilter === 'all' || libraryMobileFilter === 'playlists') {
+          if (user || likedSongs.length > 0) {
+            rawEntries.push({
+              key: 'lib-liked',
+              kind: 'liked',
+              title: 'Liked Songs',
+              subtitle: `Playlist • ${likedSongs.length} ${likedSongs.length === 1 ? 'song' : 'songs'}`,
+              creator: ownerName,
+              pinned: true,
+              onTap: () => {
+                if (!requireAuth('Please sign up or sign in to view Liked Songs.')) return;
+                setShowDownloadedView(false);
+                setShowLikedView(true);
+              },
+            });
+          }
+        }
+        if (
+          libraryMobileFilter === 'all' ||
+          libraryMobileFilter === 'playlists' ||
+          libraryMobileFilter === 'downloaded'
+        ) {
+          rawEntries.push({
+            key: 'lib-downloaded',
+            kind: 'downloaded',
+            title: 'Downloaded Songs',
+            subtitle: `Playlist • ${offlineTracks.length} offline ${offlineTracks.length === 1 ? 'track' : 'tracks'}`,
+            creator: 'Saved on device',
+            pinned: true,
+            onTap: () => {
+              setShowLikedView(false);
+              setShowDownloadedView(true);
+            },
+          });
+        }
+        if (user && (libraryMobileFilter === 'all' || libraryMobileFilter === 'playlists')) {
+          const orderedPls =
+            librarySortBy === 'recently_added' ? [...customPlaylists].reverse() : customPlaylists;
+          for (const pl of orderedPls) {
+            const trackUrls = pl.tracks
+              .map((t) => t.coverUrl)
+              .filter((u): u is string => Boolean(u));
+            rawEntries.push({
+              key: `lib-pl-${pl.id}`,
+              kind: 'playlist',
+              title: pl.name,
+              subtitle: `Playlist • ${ownerName} • ${pl.tracks.length} ${pl.tracks.length === 1 ? 'song' : 'songs'}`,
+              creator: ownerName,
+              coverUrl: pl.coverUrl || trackUrls[0],
+              collageUrls: !pl.coverUrl && trackUrls.length >= 4 ? trackUrls.slice(0, 4) : undefined,
+              playlistId: pl.id,
+              onTap: () => setActivePlaylistId(pl.id),
+              onDelete: () => handleDeletePlaylist(pl.id),
+            });
+          }
+        }
+        if (libraryMobileFilter === 'all' || libraryMobileFilter === 'artists') {
+          const artistSource =
+            likedArtists.length > 0
+              ? likedArtists
+              : libraryMobileFilter === 'artists'
+              ? topArtists
+              : [];
+          for (const art of artistSource) {
+            rawEntries.push({
+              key: `lib-art-${art.id}`,
+              kind: 'artist',
+              title: art.name,
+              subtitle: 'Artist',
+              creator: art.name,
+              coverUrl: art.coverUrl,
+              artistId: art.id,
+              onTap: () => openArtistProfile(art.id),
+            });
+          }
+        }
+        if (libraryMobileFilter === 'albums') {
+          for (const alb of topAlbums) {
+            rawEntries.push({
+              key: `lib-alb-${alb.id}`,
+              kind: 'album',
+              title: alb.name,
+              subtitle: `Album • ${alb.artist || 'Various Artists'}`,
+              creator: alb.artist || 'Various Artists',
+              coverUrl: alb.coverUrl,
+              albumId: alb.id,
+              onTap: () => openAlbumDetails(alb.id),
+            });
+          }
+        }
 
-            {!user ? (
-              <div className="p-6 rounded-2xl bg-white/5 border border-white/10 text-center space-y-3">
-                <p className="text-sm font-bold text-white">Sign up or Sign in to view your Library</p>
-                <p className="text-xs text-slate-400">
-                  Apne Liked Songs save karne aur custom Playlists banane ke liye account login karein.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => onRequireAuth?.('Please sign up or sign in to access Your Library.')}
-                  className="px-5 py-2 rounded-full bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-bold cursor-pointer"
-                >
-                  Sign Up / Sign In
-                </button>
-              </div>
-            ) : (
-              <>
+        const qLower = librarySearchText.trim().toLowerCase();
+        const filteredEntries = qLower
+          ? rawEntries.filter(
+              (item) =>
+                item.title.toLowerCase().includes(qLower) ||
+                item.subtitle.toLowerCase().includes(qLower) ||
+                item.creator.toLowerCase().includes(qLower)
+            )
+          : rawEntries;
 
-            {likedSongs.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setShowDownloadedView(false);
-                  setShowLikedView(true);
-                }}
-                className="w-full p-3.5 rounded-2xl bg-gradient-to-r from-indigo-900/70 to-emerald-900/60 border border-white/15 flex items-center justify-between text-left cursor-pointer"
+        const sortedEntries = [...filteredEntries].sort((a, b) => {
+          if (librarySortBy === 'alphabetical') {
+            return a.title.localeCompare(b.title);
+          }
+          if (librarySortBy === 'creator') {
+            return a.creator.localeCompare(b.creator) || a.title.localeCompare(b.title);
+          }
+          if (a.pinned && !b.pinned) return -1;
+          if (!a.pinned && b.pinned) return 1;
+          return 0;
+        });
+
+        const sortLabelMap: Record<typeof librarySortBy, string> = {
+          recents: 'Recents',
+          recently_added: 'Recently added',
+          alphabetical: 'Alphabetical',
+          creator: 'Creator',
+        };
+
+        const renderEntryThumb = (item: LibEntry, sizeClass: string) => {
+          if (item.kind === 'liked') {
+            return (
+              <div
+                className={`${sizeClass} rounded-md bg-gradient-to-br from-[#450af5] via-[#6e55f7] to-[#c4efd9] flex items-center justify-center shrink-0 shadow-md`}
               >
-                <div>
-                  <p className="text-sm font-bold text-white">Liked Songs</p>
-                  <p className="text-xs text-white/70">{likedSongs.length} songs</p>
-                </div>
-                <span className="w-9 h-9 rounded-full bg-[#1ed760] text-black flex items-center justify-center">
-                  <Heart className="w-4 h-4 fill-current" />
-                </span>
-              </button>
-            )}
+                <Heart className="w-6 h-6 text-white fill-white" />
+              </div>
+            );
+          }
+          if (item.kind === 'downloaded') {
+            return (
+              <div
+                className={`${sizeClass} rounded-md bg-gradient-to-br from-[#006450] to-[#0c8a66] flex items-center justify-center shrink-0 shadow-md`}
+              >
+                <Download className="w-6 h-6 text-white" />
+              </div>
+            );
+          }
+          if (item.collageUrls && item.collageUrls.length >= 4) {
+            return (
+              <div className={`${sizeClass} rounded-md overflow-hidden grid grid-cols-2 grid-rows-2 shrink-0 bg-[#282828]`}>
+                {item.collageUrls.map((u, i) => (
+                  <img key={i} src={u} alt="" loading="lazy" className="w-full h-full object-cover" />
+                ))}
+              </div>
+            );
+          }
+          if (item.coverUrl) {
+            return (
+              <img
+                src={item.coverUrl}
+                alt={item.title}
+                loading="lazy"
+                className={`${sizeClass} ${item.kind === 'artist' ? 'rounded-full' : 'rounded-md'} object-cover shrink-0 bg-[#282828]`}
+              />
+            );
+          }
+          return (
+            <div
+              className={`${sizeClass} ${item.kind === 'artist' ? 'rounded-full' : 'rounded-md'} bg-[#282828] flex items-center justify-center shrink-0`}
+            >
+              <Music className="w-6 h-6 text-[#b3b3b3]" />
+            </div>
+          );
+        };
 
-            <div className="space-y-2">
-              {customPlaylists.length === 0 ? (
-                <p className="text-xs text-slate-400 py-6 text-center">
-                  No playlists yet. Tap Create below to make your first playlist!
-                </p>
-              ) : (
-                customPlaylists.map((pl) => (
-                  <div
-                    key={pl.id}
-                    className="p-3 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-between gap-3"
+        return (
+          <div className="lg:hidden fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] pb-[var(--tm-overlay-pb)] space-y-4">
+            <div className="max-w-4xl mx-auto space-y-3.5">
+              {/* Top Header Row: Avatar + Title + Recents / Search / Create(+) */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-3 min-w-0">
+                  {renderMobileAvatarButton()}
+                  <h2 className="text-[22px] font-black text-white tracking-tight truncate">
+                    Your Library
+                  </h2>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setExpandedShelf('recent')}
+                    aria-label="Recently played"
+                    title="Recently played"
+                    className="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
                   >
+                    <History className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLibrarySearchOpen((prev) => {
+                        if (prev) setLibrarySearchText('');
+                        return !prev;
+                      });
+                    }}
+                    aria-label="Search in Your Library"
+                    title="Search in Your Library"
+                    className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-colors [-webkit-tap-highlight-color:transparent] ${
+                      librarySearchOpen ? 'bg-white/15 text-[#1ed760]' : 'hover:bg-white/10 text-white'
+                    }`}
+                  >
+                    <Search className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateSheet((p) => !p)}
+                    aria-label="Create playlist"
+                    title="Create playlist"
+                    className="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
+                  >
+                    <Plus className="w-6 h-6" />
+                  </button>
+                </div>
+              </div>
+
+              {librarySearchOpen && (
+                <div className="relative">
+                  <Search className="w-4 h-4 text-[#b3b3b3] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={librarySearchText}
+                    onChange={(e) => setLibrarySearchText(e.target.value)}
+                    placeholder="Find in Your Library..."
+                    className="w-full rounded-lg bg-[#242424] text-sm text-white placeholder:text-[#b3b3b3] pl-9 pr-9 py-2.5 focus:outline-none focus:ring-1 focus:ring-white/30"
+                  />
+                  {librarySearchText && (
                     <button
                       type="button"
-                      onClick={() => setActivePlaylistId(pl.id)}
-                      className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                      onClick={() => setLibrarySearchText('')}
+                      aria-label="Clear library search"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#b3b3b3] hover:text-white cursor-pointer"
                     >
-                      <div className="w-12 h-12 rounded-xl bg-white/10 flex items-center justify-center shrink-0 overflow-hidden">
-                        {pl.coverUrl ? (
-                          <img src={pl.coverUrl} alt={pl.name} className="w-full h-full object-cover" />
-                        ) : (
-                          <Music className="w-5 h-5 text-slate-300" />
-                        )}
-                      </div>
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Spotify Library Filter Pills */}
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                {libraryMobileFilter !== 'all' && (
+                  <button
+                    type="button"
+                    aria-label="Reset filter"
+                    onClick={() => setLibraryMobileFilter('all')}
+                    className="w-8 h-8 rounded-full bg-[#242424] hover:bg-[#333333] text-white flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+                {(
+                  [
+                    { id: 'playlists', label: 'Playlists' },
+                    { id: 'albums', label: 'Albums' },
+                    { id: 'artists', label: 'Artists' },
+                    { id: 'downloaded', label: 'Downloaded' },
+                  ] as const
+                ).map((chip) => {
+                  const active = libraryMobileFilter === chip.id;
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setLibraryMobileFilter(active ? 'all' : chip.id)}
+                      className={`px-3.5 py-1.5 rounded-full text-xs shrink-0 transition-colors cursor-pointer [-webkit-tap-highlight-color:transparent] ${
+                        active
+                          ? 'bg-[#1ed760] text-black font-bold'
+                          : 'bg-[#232323] text-white/90 font-medium hover:bg-[#2a2a2a]'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Sort Trigger + Grid/List Toggle Row */}
+              <div className="flex items-center justify-between pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowLibrarySortSheet(true)}
+                  className="inline-flex items-center gap-1.5 py-1 pr-2 text-xs font-bold text-white cursor-pointer active:opacity-80 [-webkit-tap-highlight-color:transparent]"
+                >
+                  <ArrowUpDown className="w-4 h-4" />
+                  <span>{sortLabelMap[librarySortBy]}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLibraryViewMode((m) => (m === 'list' ? 'grid' : 'list'))}
+                  aria-label={libraryViewMode === 'list' ? 'Switch to grid view' : 'Switch to list view'}
+                  className="p-1.5 text-white hover:text-white/80 cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
+                >
+                  {libraryViewMode === 'list' ? (
+                    <LayoutGrid className="w-5 h-5" />
+                  ) : (
+                    <List className="w-5 h-5" />
+                  )}
+                </button>
+              </div>
+
+              {/* Library Items: List or Grid */}
+              {sortedEntries.length === 0 ? (
+                <p className="text-xs text-[#b3b3b3] py-10 text-center">
+                  No matching items in Your Library yet.
+                </p>
+              ) : libraryViewMode === 'grid' ? (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+                  {sortedEntries.map((item) => (
+                    <div
+                      key={item.key}
+                      role="button"
+                      tabIndex={0}
+                      onClick={item.onTap}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          item.onTap();
+                        }
+                      }}
+                      className="text-left space-y-2 cursor-pointer group"
+                    >
+                      {renderEntryThumb(item, 'w-full aspect-square')}
                       <div className="min-w-0">
-                        <p className="text-sm font-bold text-white truncate">{pl.name}</p>
-                        <p className="text-xs text-slate-400">
-                          Playlist • {pl.tracks.length} {pl.tracks.length === 1 ? 'song' : 'songs'}
+                        <p className="text-sm font-semibold text-white truncate">{item.title}</p>
+                        <p className="text-xs text-[#b3b3b3] truncate flex items-center gap-1 mt-0.5">
+                          {item.pinned && <Pin className="w-3 h-3 text-[#1ed760] fill-current shrink-0 rotate-45" />}
+                          <span className="truncate">{item.subtitle}</span>
                         </p>
                       </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeletePlaylist(pl.id)}
-                      aria-label={`Delete ${pl.name}`}
-                      className="p-2 rounded-full text-slate-400 hover:text-red-400 cursor-pointer"
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {sortedEntries.map((item) => (
+                    <div
+                      key={item.key}
+                      className="flex items-center justify-between gap-2 group"
                     >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                      <button
+                        type="button"
+                        onClick={item.onTap}
+                        className="flex items-center gap-3.5 min-w-0 flex-1 text-left cursor-pointer active:opacity-80 [-webkit-tap-highlight-color:transparent]"
+                      >
+                        {renderEntryThumb(item, 'w-16 h-16')}
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[15px] font-semibold text-white truncate">{item.title}</p>
+                          <p className="text-xs text-[#b3b3b3] truncate flex items-center gap-1 mt-0.5">
+                            {item.pinned && <Pin className="w-3 h-3 text-[#1ed760] fill-current shrink-0 rotate-45" />}
+                            <span className="truncate">{item.subtitle}</span>
+                          </p>
+                        </div>
+                      </button>
+                      {item.onDelete && (
+                        <button
+                          type="button"
+                          onClick={item.onDelete}
+                          aria-label={`Delete ${item.title}`}
+                          className="p-2 rounded-full text-[#7a7a7a] hover:text-red-400 cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {!user && (
+                <div className="p-4 rounded-2xl bg-[#1a1a1a] border border-white/10 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-white">Sync playlists &amp; likes</p>
+                    <p className="text-[11px] text-[#b3b3b3] truncate">
+                      Sign in to save your custom playlists
+                    </p>
                   </div>
-                ))
+                  <button
+                    type="button"
+                    onClick={() => onRequireAuth?.('Please sign up or sign in to access Your Library.')}
+                    className="px-4 py-1.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold shrink-0 cursor-pointer"
+                  >
+                    Sign In
+                  </button>
+                </div>
               )}
             </div>
-              </>
-            )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Travel Moods Premium / Unlimited Perks Tab (Mobile Bottom Nav Tab 4) */}
       {bottomNav === 'premium' && !activeCustomPlaylist && (
@@ -6573,6 +6876,54 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Spotify-Style Sort By Bottom Sheet (Your Library) */}
+      {showLibrarySortSheet && (
+        <div
+          onClick={() => setShowLibrarySortSheet(false)}
+          className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-[2px] flex items-end justify-center"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-t-2xl bg-[#242424] border-t border-white/10 pt-3 pb-[calc(var(--tm-safe-bottom)+18px)] px-5 space-y-4 shadow-[0_-16px_48px_rgba(0,0,0,0.85)]"
+          >
+            <div className="w-10 h-1 rounded-full bg-white/30 mx-auto" />
+            <h3 className="text-base font-bold text-white text-center">Sort by</h3>
+            <div className="space-y-1">
+              {(
+                [
+                  { id: 'recents', label: 'Recents' },
+                  { id: 'recently_added', label: 'Recently added' },
+                  { id: 'alphabetical', label: 'Alphabetical' },
+                  { id: 'creator', label: 'Creator' },
+                ] as const
+              ).map((opt) => {
+                const selected = librarySortBy === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setLibrarySortBy(opt.id);
+                      setShowLibrarySortSheet(false);
+                    }}
+                    className="w-full flex items-center justify-between py-3 px-1 rounded-lg hover:bg-white/5 text-left cursor-pointer [-webkit-tap-highlight-color:transparent]"
+                  >
+                    <span
+                      className={`text-[15px] font-semibold ${
+                        selected ? 'text-[#1ed760]' : 'text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </span>
+                    {selected && <Check className="w-5 h-5 text-[#1ed760] shrink-0" strokeWidth={2.6} />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
 
