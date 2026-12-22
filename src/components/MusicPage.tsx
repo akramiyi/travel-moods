@@ -76,6 +76,10 @@ import {
   readCachedOfflineTracks,
   getOfflineTracksNative,
   removeOfflineTrackNative,
+  checkBatteryOptimizationIgnored,
+  requestUnrestrictedBattery,
+  checkDataSaverEnabled,
+  openDataSaverSettings,
   type NativeOfflineTrackItem,
 } from '../utils/capacitorAudio';
 import { romanizeLyricsText } from '../utils/romanizeLyrics';
@@ -152,7 +156,7 @@ interface MusicPageProps {
   isPlaying: boolean;
   isNowPlayingOpen?: boolean;
   user?: SupabaseUser | null;
-  menuAction?: { type: 'profile' | 'recents' | 'liked' | 'admin'; nonce: number } | null;
+  menuAction?: { type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools'; nonce: number } | null;
   onTabChange?: (tab: 'moods' | 'music') => void;
   onMobileHeaderHiddenChange?: (hidden: boolean) => void;
   onOpenAuth?: () => void;
@@ -409,7 +413,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   });
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [playlistToast, setPlaylistToast] = useState<string | null>(null);
-  const [bottomNav, setBottomNav] = useState<'home' | 'search' | 'library' | 'premium'>('home');
+  const [bottomNav, setBottomNav] = useState<'home' | 'search' | 'library'>('home');
+  const [showToolsView, setShowToolsView] = useState(false);
+  const [batteryUnrestricted, setBatteryUnrestricted] = useState<boolean | null>(null);
+  const [dataSaverActive, setDataSaverActive] = useState<boolean>(false);
+  const [apkUpdateInfo, setApkUpdateInfo] = useState<{
+    checking: boolean;
+    publishedAt?: string;
+    sizeMb?: string;
+    downloadUrl?: string;
+    error?: string;
+  }>({ checking: false });
+  const [webCacheEstimateMb, setWebCacheEstimateMb] = useState<string | null>(null);
   const [showCreateSheet, setShowCreateSheet] = useState(false);
   const [showNamePrompt, setShowNamePrompt] = useState(false);
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
@@ -608,6 +623,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       targetPath = '/recents';
     } else if (showProfileView) {
       targetPath = '/profile';
+    } else if (showToolsView) {
+      targetPath = '/tools';
     } else if (showAdminUsersView) {
       targetPath = '/admin/users';
     } else if (activeQuery) {
@@ -616,8 +633,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       targetPath = '/search';
     } else if (bottomNav === 'library') {
       targetPath = '/collection';
-    } else if (bottomNav === 'premium') {
-      targetPath = '/premium';
     }
 
     if (skipNextUrlPushRef.current) {
@@ -637,6 +652,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     selectedArtist?.id,
     expandedShelf,
     showProfileView,
+    showToolsView,
     showAdminUsersView,
     activeQuery,
     bottomNav,
@@ -749,7 +765,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         setShowProfileView(false);
         setShowAdminUsersView(false);
         setBottomNav('library');
-      } else if (lower === '/premium') {
+      } else if (lower === '/tools' || lower === '/premium') {
         setActivePlaylistId(null);
         setShowLikedView(false);
         setShowDownloadedView(false);
@@ -759,7 +775,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         setExpandedShelf(null);
         setShowProfileView(false);
         setShowAdminUsersView(false);
-        setBottomNav('premium');
+        setShowToolsView(true);
       } else if (lower === '/music' || lower === '/') {
         if (isPopState) {
           setActivePlaylistId(null);
@@ -824,6 +840,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setPublicProfileLoading(false);
     setDetailLoading(false);
     setShowProfileView(false);
+    setShowToolsView(false);
     setShowAdminUsersView(false);
     setExpandedShelf(null);
     setShowCreateSheet(false);
@@ -837,11 +854,30 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     if (menuAction.type === 'profile') setShowProfileView(true);
     else if (menuAction.type === 'recents') setExpandedShelf('recent');
     else if (menuAction.type === 'liked') setShowLikedView(true);
+    else if (menuAction.type === 'tools') setShowToolsView(true);
     else if (menuAction.type === 'admin' && isAdminEmail(user?.email)) {
       setShowAdminUsersView(true);
       loadAdminUsers();
     }
   }, [menuAction, user?.email, loadAdminUsers, closeAllSubViews]);
+
+  useEffect(() => {
+    if (!showToolsView) return;
+    if (isNativeCapacitor()) {
+      checkBatteryOptimizationIgnored().then(setBatteryUnrestricted).catch(() => {});
+      checkDataSaverEnabled().then(setDataSaverActive).catch(() => {});
+    }
+    if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
+      navigator.storage
+        .estimate()
+        .then((est) => {
+          if (typeof est.usage === 'number') {
+            setWebCacheEstimateMb((est.usage / (1024 * 1024)).toFixed(2));
+          }
+        })
+        .catch(() => {});
+    }
+  }, [showToolsView]);
 
   useEffect(() => {
     const syncOffline = () => setOfflineTracks(readCachedOfflineTracks());
@@ -1094,6 +1130,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       showLikedView ||
       showDownloadedView ||
       showProfileView ||
+      showToolsView ||
       publicProfile ||
       publicProfileError ||
       selectedArtist ||
@@ -4554,42 +4591,132 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         );
       })()}
 
-      {/* Travel Moods Premium / Unlimited Perks Tab (Mobile Bottom Nav Tab 4) */}
-      {bottomNav === 'premium' && !activeCustomPlaylist && (
-        <div className="lg:hidden fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-30 bg-[#121212] bg-gradient-to-b from-[#2f234a] via-[#121212] via-40% to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] pb-[var(--tm-overlay-pb)] space-y-5">
-          <div className="max-w-4xl mx-auto space-y-5">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                {renderMobileAvatarButton()}
-                <h2 className="text-[22px] font-black text-white tracking-tight truncate">Premium</h2>
-              </div>
-              <span className="px-2.5 py-1 rounded-full bg-white/10 text-white text-[10px] font-bold tracking-wider uppercase shrink-0">
-                All Unlocked
-              </span>
-            </div>
+      {/* Travel Moods Unlimited • Features & Tools View (Linked from Profile Menu) */}
+      {showToolsView && !activeCustomPlaylist && (() => {
+        const offlineBytes = offlineTracks.reduce((sum, t) => sum + (Number(t.fileSize) || 0), 0);
+        const offlineMb = (offlineBytes / (1024 * 1024)).toFixed(1);
+        const handleClearCache = async () => {
+          try {
+            const toDelete: string[] = [];
+            for (let i = 0; i < window.localStorage.length; i++) {
+              const k = window.localStorage.key(i);
+              if (
+                k &&
+                (k.startsWith('travel_moods_lyrics_') ||
+                  k.startsWith('travel_moods_rec_') ||
+                  k.startsWith('travel_moods_canvas_'))
+              ) {
+                toDelete.push(k);
+              }
+            }
+            toDelete.forEach((k) => window.localStorage.removeItem(k));
+            if (typeof caches !== 'undefined') {
+              const keys = await caches.keys();
+              await Promise.all(keys.map((k) => caches.delete(k)));
+            }
+            if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
+              const est = await navigator.storage.estimate();
+              if (typeof est.usage === 'number') {
+                setWebCacheEstimateMb((est.usage / (1024 * 1024)).toFixed(2));
+              }
+            }
+            setPlaylistToast('Cache cleared cleanly!');
+          } catch {
+            setPlaylistToast('Could not clear some cache entries');
+          }
+          window.setTimeout(() => setPlaylistToast(null), 2400);
+        };
 
-            <div className="rounded-2xl bg-gradient-to-br from-[#342357] via-[#1b1929] to-[#171717] border border-white/15 p-5 space-y-3 shadow-2xl">
-              <span className="inline-block px-2.5 py-1 rounded-full bg-white text-black text-[10px] font-black uppercase tracking-wider">
-                Free Forever Pass
-              </span>
-              <h3 className="text-2xl font-black text-white leading-tight">
-                Travel Moods Unlimited
-              </h3>
-              <p className="text-xs text-white/80 leading-relaxed">
-                Ad-free 320kbps HD audio, offline downloads, native Equalizer, synced lyrics, and Canvas visuals — 100% free with zero subscriptions.
-              </p>
-              <div className="flex flex-wrap gap-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    closeAllSubViews();
-                    setShowDownloadedView(true);
-                  }}
-                  className="px-4 py-2 rounded-full bg-white hover:bg-white/90 text-black text-xs font-bold cursor-pointer active:scale-95 transition-transform"
-                >
-                  Offline Library ({offlineTracks.length})
-                </button>
-                {!isNativeCapacitor() && (
+        const handleClearDownloads = async () => {
+          if (offlineTracks.length === 0) return;
+          for (const t of offlineTracks) {
+            await removeOfflineTrackNative(t.trackId);
+          }
+          setOfflineTracks(await getOfflineTracksNative().catch(() => []));
+          setPlaylistToast('All offline downloads removed');
+          window.setTimeout(() => setPlaylistToast(null), 2400);
+        };
+
+        const handleCheckApkUpdates = async () => {
+          setApkUpdateInfo({ checking: true });
+          try {
+            const res = await fetch('https://api.github.com/repos/akramiyi/travel-moods/releases/latest');
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            const apkAsset = Array.isArray(data?.assets)
+              ? data.assets.find((a: any) => String(a?.name || '').endsWith('.apk'))
+              : null;
+            setApkUpdateInfo({
+              checking: false,
+              publishedAt: apkAsset?.updated_at
+                ? new Date(apkAsset.updated_at).toLocaleString()
+                : data?.published_at
+                ? new Date(data.published_at).toLocaleString()
+                : 'Latest available',
+              sizeMb: apkAsset?.size ? (apkAsset.size / (1024 * 1024)).toFixed(1) : undefined,
+              downloadUrl: apkAsset?.browser_download_url || GITHUB_RELEASES_URL,
+            });
+          } catch {
+            setApkUpdateInfo({
+              checking: false,
+              error: 'Could not reach GitHub Releases API right now.',
+              downloadUrl: GITHUB_RELEASES_URL,
+            });
+          }
+        };
+
+        return (
+          <div
+            className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
+              activeTrack && activeTrack.id !== 'placeholder'
+                ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
+                : 'lg:right-2 lg:bottom-2'
+            } bg-[#121212] bg-gradient-to-b from-[#2a1f45] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          >
+            <div className="max-w-3xl mx-auto space-y-5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowToolsView(false)}
+                    className="p-2 rounded-full bg-black/40 hover:bg-black/60 text-white cursor-pointer shrink-0"
+                    aria-label="Back"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Sparkles className="w-5 h-5 text-[#1ed760] shrink-0" />
+                    <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight truncate">
+                      Features &amp; Tools
+                    </h2>
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-white/10 text-white text-[10px] font-bold tracking-wider uppercase shrink-0">
+                  100% Free
+                </span>
+              </div>
+
+              <div className="rounded-2xl bg-gradient-to-br from-[#342357] via-[#1b1929] to-[#171717] border border-white/15 p-5 space-y-3 shadow-2xl">
+                <span className="inline-block px-2.5 py-1 rounded-full bg-[#1ed760] text-black text-[10px] font-black uppercase tracking-wider">
+                  Travel Moods Unlimited
+                </span>
+                <h3 className="text-2xl font-black text-white leading-tight">
+                  Everything Unlocked Free
+                </h3>
+                <p className="text-xs text-white/80 leading-relaxed">
+                  Ad-free 320kbps HD audio, offline APK downloads, native Equalizer, synced lyrics, and Canvas visuals — personal music player with zero subscriptions.
+                </p>
+                <div className="flex flex-wrap gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowToolsView(false);
+                      setShowDownloadedView(true);
+                    }}
+                    className="px-4 py-2 rounded-full bg-white hover:bg-white/90 text-black text-xs font-bold cursor-pointer active:scale-95 transition-transform"
+                  >
+                    Offline Library ({offlineTracks.length})
+                  </button>
                   <a
                     href={GITHUB_RELEASES_URL}
                     target="_blank"
@@ -4599,55 +4726,229 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     <ExternalLink className="w-3.5 h-3.5" />
                     <span>Get Android App (GitHub)</span>
                   </a>
-                )}
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <h4 className="text-sm font-bold text-white px-0.5">Included Audio Features</h4>
+                {[
+                  {
+                    title: 'Ad-Free 320kbps Direct Audio',
+                    desc: 'Stream directly from CDN with zero ads and zero server buffering',
+                    icon: Headphones,
+                  },
+                  {
+                    title: 'Offline Listening',
+                    desc: 'Download tracks directly on Android APK for playback anywhere',
+                    icon: Download,
+                  },
+                  {
+                    title: 'Equalizer, Crossfade & Sleep Timer',
+                    desc: 'Flat, Road Bass, Vocal & Night Chill hardware presets + auto fade',
+                    icon: Sparkles,
+                  },
+                  {
+                    title: 'Canvas Loops & Synced Lyrics',
+                    desc: 'Visual Now Playing loops with real-time & Hinglish lyrics',
+                    icon: Disc,
+                  },
+                ].map((perk) => {
+                  const PerkIcon = perk.icon;
+                  return (
+                    <div
+                      key={perk.title}
+                      className="p-3.5 rounded-xl bg-[#1a1a1a] border border-white/[0.07] flex items-center gap-3.5"
+                    >
+                      <span className="w-10 h-10 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0">
+                        <PerkIcon className="w-5 h-5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-bold text-white">{perk.title}</p>
+                        <p className="text-xs text-[#b3b3b3] leading-snug">{perk.desc}</p>
+                      </div>
+                      <Check className="w-4 h-4 text-[#1ed760] shrink-0" />
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Practical System & App Tools */}
+              <div className="space-y-3">
+                <h4 className="text-sm font-bold text-white px-0.5">System &amp; Maintenance Tools</h4>
+
+                {/* a) Offline Storage Manager */}
+                <div className="p-4 rounded-xl bg-[#1a1a1a] border border-white/10 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold text-white">Offline Storage Manager</p>
+                      <p className="text-xs text-[#b3b3b3]">
+                        {offlineTracks.length} offline tracks ({offlineMb} MB)
+                        {webCacheEstimateMb ? ` • App cache ~${webCacheEstimateMb} MB` : ''}
+                      </p>
+                    </div>
+                    <Download className="w-5 h-5 text-[#1ed760] shrink-0" />
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowToolsView(false);
+                        setShowDownloadedView(true);
+                      }}
+                      className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Manage Offline Tracks
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearCache}
+                      className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Clear Cache
+                    </button>
+                    {offlineTracks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleClearDownloads}
+                        className="px-3.5 py-1.5 rounded-full bg-red-500/20 hover:bg-red-500/30 text-red-300 text-xs font-semibold cursor-pointer"
+                      >
+                        Clear All Downloads
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* b) Battery Optimization / Autostart Helper */}
+                <div className="p-4 rounded-xl bg-[#1a1a1a] border border-white/10 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold text-white">Battery Optimization &amp; Autostart</p>
+                      <p className="text-xs text-[#b3b3b3]">
+                        {isNativeCapacitor()
+                          ? batteryUnrestricted
+                            ? 'Battery status: Unrestricted ✓'
+                            : 'Allow Unrestricted battery so lock-screen playback never stops'
+                          : 'System battery & data settings available in Android APK'}
+                        {dataSaverActive ? ' • Data Saver ON' : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!isNativeCapacitor()) {
+                          setPlaylistToast('Battery settings open in Android APK');
+                          window.setTimeout(() => setPlaylistToast(null), 2200);
+                          return;
+                        }
+                        await requestUnrestrictedBattery();
+                        const ignored = await checkBatteryOptimizationIgnored().catch(() => false);
+                        setBatteryUnrestricted(ignored);
+                      }}
+                      className="px-3.5 py-1.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold cursor-pointer"
+                    >
+                      Battery Unrestricted Settings
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!isNativeCapacitor()) {
+                          setPlaylistToast('Data Saver shortcut available in Android APK');
+                          window.setTimeout(() => setPlaylistToast(null), 2200);
+                          return;
+                        }
+                        await openDataSaverSettings();
+                      }}
+                      className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Data Saver Settings
+                    </button>
+                  </div>
+                </div>
+
+                {/* c) Check for APK Updates */}
+                <div className="p-4 rounded-xl bg-[#1a1a1a] border border-white/10 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold text-white">Check for APK Updates</p>
+                      <p className="text-xs text-[#b3b3b3]">
+                        Fetch latest Android build status from GitHub Releases
+                      </p>
+                    </div>
+                    <RefreshCw className={`w-4 h-4 text-[#b3b3b3] ${apkUpdateInfo.checking ? 'animate-spin' : ''}`} />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCheckApkUpdates}
+                      disabled={apkUpdateInfo.checking}
+                      className="px-3.5 py-1.5 rounded-full bg-white text-black hover:bg-white/90 text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {apkUpdateInfo.checking ? 'Checking...' : 'Check for Updates'}
+                    </button>
+                    <a
+                      href={apkUpdateInfo.downloadUrl || GITHUB_RELEASES_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-semibold"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Open GitHub Releases</span>
+                    </a>
+                  </div>
+                  {apkUpdateInfo.publishedAt && (
+                    <p className="text-xs text-[#1ed760] font-mono">
+                      Latest APK: {apkUpdateInfo.publishedAt}
+                      {apkUpdateInfo.sizeMb ? ` (${apkUpdateInfo.sizeMb} MB)` : ''}
+                    </p>
+                  )}
+                  {apkUpdateInfo.error && (
+                    <p className="text-xs text-amber-300">{apkUpdateInfo.error}</p>
+                  )}
+                </div>
+
+                {/* d) Background Playback & Troubleshooting Guide */}
+                <div className="p-4 rounded-xl bg-[#1a1a1a] border border-white/10 space-y-2">
+                  <p className="text-sm font-bold text-white">Background Playback Troubleshooting</p>
+                  <ul className="text-xs text-[#b3b3b3] space-y-1.5 leading-relaxed">
+                    <li>• Set Android Battery usage to <span className="text-white font-semibold">Unrestricted</span> above.</li>
+                    <li>• On Realme/ColorOS/MIUI, enable <span className="text-white font-semibold">Allow Background Activity / Auto-launch</span> in App Info.</li>
+                    <li>• Keep Android <span className="text-white font-semibold">Data Saver OFF</span> so 10+ queued tracks pre-resolve seamlessly.</li>
+                    <li>• Calls pause audio automatically &amp; resume when ended; other media apps pause until resumed manually.</li>
+                  </ul>
+                </div>
+
+                {/* e) GitHub Repo / About / Contact */}
+                <div className="p-4 rounded-xl bg-[#1a1a1a] border border-white/10 flex items-center justify-between gap-3 flex-wrap">
+                  <div>
+                    <p className="text-sm font-bold text-white">Travel Moods — Personal Music Player</p>
+                    <p className="text-xs text-[#b3b3b3]">Open-source project • Feedback &amp; bug reports on GitHub</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <a
+                      href={GITHUB_REPO_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-semibold"
+                    >
+                      GitHub Repo
+                    </a>
+                    <a
+                      href={`${GITHUB_REPO_URL}/issues`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-semibold"
+                    >
+                      Contact / Issues
+                    </a>
+                  </div>
+                </div>
               </div>
             </div>
-
-            <div className="space-y-2.5">
-              <h4 className="text-sm font-bold text-white px-0.5">What&apos;s unlocked for you</h4>
-              {[
-                {
-                  title: 'Ad-Free 320kbps Direct Audio',
-                  desc: 'Stream directly from CDN with zero ads and zero server buffering',
-                  icon: Headphones,
-                },
-                {
-                  title: 'Offline Listening',
-                  desc: 'Download tracks directly on Android APK for playback anywhere',
-                  icon: Download,
-                },
-                {
-                  title: 'Equalizer, Crossfade & Sleep Timer',
-                  desc: 'Flat, Road Bass, Vocal & Night Chill hardware presets + auto fade',
-                  icon: Sparkles,
-                },
-                {
-                  title: 'Canvas Loops & Synced Lyrics',
-                  desc: 'Visual Now Playing loops with real-time & Hinglish lyrics',
-                  icon: Disc,
-                },
-              ].map((perk) => {
-                const PerkIcon = perk.icon;
-                return (
-                  <div
-                    key={perk.title}
-                    className="p-3.5 rounded-xl bg-[#1a1a1a] border border-white/[0.07] flex items-center gap-3.5"
-                  >
-                    <span className="w-10 h-10 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0">
-                      <PerkIcon className="w-5 h-5" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-bold text-white">{perk.title}</p>
-                      <p className="text-xs text-[#b3b3b3] leading-snug">{perk.desc}</p>
-                    </div>
-                    <Check className="w-4 h-4 text-[#1ed760] shrink-0" />
-                  </div>
-                );
-              })}
-            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Inline Artist Profile / Album Details View inside Center Panel */}
       {(detailLoading || selectedArtist || selectedCollection) && (
@@ -6931,7 +7232,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {showCreateSheet && (
         <div
           onClick={() => setShowCreateSheet(false)}
-          className="fixed inset-0 z-[48] lg:z-[60] bg-black/70 backdrop-blur-[3px] flex flex-col justify-end items-center pb-[calc(var(--tm-overlay-bottom)+14px)] lg:pb-8 px-3"
+          className="fixed inset-0 z-[48] lg:z-[60] bg-black/70 backdrop-blur-[3px] flex flex-col justify-end items-center pb-[calc(var(--tm-nav-h)+var(--tm-safe-bottom)+12px)] lg:pb-8 px-3"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -7201,12 +7502,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
       {/* Spotify-Style Fixed 5-Tab Bottom Navigation Bar (Mobile Only) */}
       {(() => {
-        const isHomeActive = bottomNav === 'home' && !hasMobileSubView && !activeQuery;
-        const isSearchActive = bottomNav === 'search' && !hasMobileSubView;
+        const isHomeActive = bottomNav === 'home' && !hasMobileSubView && !activeQuery && !showCreateSheet;
+        const isSearchActive = bottomNav === 'search' && !hasMobileSubView && !showCreateSheet;
         const isLibraryActive =
-          (bottomNav === 'library' && !hasMobileSubView) ||
-          Boolean(activeCustomPlaylist || showLikedView || showDownloadedView);
-        const isPremiumActive = bottomNav === 'premium' && !hasMobileSubView;
+          ((bottomNav === 'library' && !hasMobileSubView) ||
+            Boolean(activeCustomPlaylist || showLikedView || showDownloadedView)) &&
+          !showCreateSheet;
+        const isToolsActive =
+          showToolsView && !activeCustomPlaylist && !showLikedView && !showDownloadedView && !showCreateSheet;
 
         const tabBtnClass = (active: boolean) =>
           `min-h-[48px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-1.5 px-0.5 py-1.5 cursor-pointer touch-manipulation active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent] ${
@@ -7292,57 +7595,42 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
             <button
               type="button"
-              aria-current={isPremiumActive ? 'page' : undefined}
+              aria-current={isToolsActive ? 'page' : undefined}
               onClick={() => {
                 closeAllSubViews();
-                setBottomNav('premium');
+                setShowToolsView(true);
               }}
-              className={tabBtnClass(isPremiumActive)}
+              className={tabBtnClass(isToolsActive)}
             >
               <span className="relative flex flex-col items-center justify-center">
-                <svg
-                  viewBox="0 0 24 24"
-                  aria-hidden="true"
+                <Sparkles
                   className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
-                >
-                  {isPremiumActive ? (
-                    <path
-                      fill="currentColor"
-                      d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.58 14.42a.62.62 0 0 1-.86.21c-2.36-1.44-5.34-1.77-8.84-.97a.62.62 0 1 1-.28-1.21c3.84-.88 7.12-.5 9.77 1.12.29.18.39.56.21.85Zm1.22-2.72a.78.78 0 0 1-1.07.26c-2.7-1.66-6.82-2.14-10.02-1.17a.78.78 0 1 1-.45-1.49c3.65-1.11 8.19-.57 11.28 1.33.36.22.48.7.26 1.07Zm.1-2.83c-3.24-1.92-8.58-2.1-11.67-1.16a.93.93 0 1 1-.54-1.78c3.55-1.08 9.44-.87 13.17 1.34a.93.93 0 0 1-.96 1.6Z"
-                    />
-                  ) : (
-                    <>
-                      <circle cx="12" cy="12" r="9.4" fill="none" stroke="currentColor" strokeWidth="1.65" />
-                      <path
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.6"
-                        strokeLinecap="round"
-                        d="M7.6 9.8c3-.85 6.4-.65 9.2.85M8.3 12.6c2.5-.7 5.2-.5 7.5.75M9.1 15.2c1.95-.5 4-.35 5.8.55"
-                      />
-                    </>
-                  )}
-                </svg>
-                {renderDot(isPremiumActive)}
+                  strokeWidth={isToolsActive ? 2.2 : 1.7}
+                  fill={isToolsActive ? 'currentColor' : 'none'}
+                />
+                {renderDot(isToolsActive)}
               </span>
-              <span className={labelClass(isPremiumActive)}>Premium</span>
+              <span className={labelClass(isToolsActive)}>Unlimited</span>
             </button>
 
             <button
               type="button"
               aria-label={showCreateSheet ? 'Close create sheet' : 'Create'}
               aria-expanded={showCreateSheet}
-              onClick={() => setShowCreateSheet((p) => !p)}
+              onClick={() => setShowCreateSheet((prev) => !prev)}
               className={tabBtnClass(false)}
             >
               {showCreateSheet ? (
-                <span className="w-11 h-11 [@media(max-height:500px)]:w-9 [@media(max-height:500px)]:h-9 rounded-full bg-white text-black shadow-2xl flex items-center justify-center">
-                  <X className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 stroke-[2.3]" />
+                <span className="w-11 h-11 rounded-full bg-white text-black shadow-2xl flex items-center justify-center">
+                  <X className="w-6 h-6 stroke-[2.3]" />
                 </span>
               ) : (
                 <>
                   <span className="relative flex flex-col items-center justify-center">
-                    <Plus className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0" strokeWidth={1.8} />
+                    <Plus
+                      className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
+                      strokeWidth={1.7}
+                    />
                     {renderDot(false)}
                   </span>
                   <span className={labelClass(false)}>Create</span>

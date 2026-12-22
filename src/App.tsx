@@ -79,7 +79,7 @@ export default function App() {
   const [openNowPlayingNonce, setOpenNowPlayingNonce] = useState(0);
   const [isNowPlayingOpen, setIsNowPlayingOpen] = useState(false);
   const [hideMusicMobileHeader, setHideMusicMobileHeader] = useState(false);
-  const [menuAction, setMenuAction] = useState<{ type: 'profile' | 'recents' | 'liked' | 'admin'; nonce: number } | null>(null);
+  const [menuAction, setMenuAction] = useState<{ type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools'; nonce: number } | null>(null);
 
   const openAuthWithNotice = (msg?: string) => {
     setAuthNotice(msg || null);

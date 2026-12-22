@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Mail, Lock, LogOut, Loader2, User as UserIcon, RefreshCw, Check, Users } from 'lucide-react';
+import { X, Mail, Lock, LogOut, Loader2, User as UserIcon, RefreshCw, Check, Users, Sparkles } from 'lucide-react';
 import {
   User,
   signInWithGoogle,
@@ -20,7 +20,7 @@ interface AuthModalProps {
   onClose: () => void;
   user: User | null;
   notice?: string | null;
-  onNavigateMenu?: (type: 'profile' | 'recents' | 'liked' | 'admin') => void;
+  onNavigateMenu?: (type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools') => void;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, notice, onNavigateMenu }) => {
@@ -297,6 +297,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
               >
                 Liked Songs
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigateMenu?.('tools');
+                  onClose();
+                }}
+                className="w-full px-3 py-2 rounded text-left text-sm text-white/90 hover:bg-white/10 flex items-center justify-between cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#1ed760] shrink-0" />
+                  <span>Features &amp; Tools</span>
+                </span>
+                <span className="text-[10px] font-mono text-[#1ed760]">Unlimited</span>
+              </button>
               {isAdminEmail(user.email) && (
                 <button
                   type="button"
@@ -505,6 +519,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
               </button>
             </form>
 
+            {onNavigateMenu && (
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigateMenu('tools');
+                  onClose();
+                }}
+                className="w-full py-2 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-white flex items-center justify-between cursor-pointer transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#1ed760]" />
+                  <span>Travel Moods Unlimited • Features &amp; Tools</span>
+                </span>
+                <span className="text-[10px] font-mono text-[#1ed760]">Open</span>
+              </button>
+            )}
             <p className="text-[11px] text-slate-400 text-center pt-1 leading-relaxed">
               Travel Moods — Personal Music Player. Google &amp; email sign-in via Supabase Auth syncs your playlists &amp; likes.{' '}
               <a

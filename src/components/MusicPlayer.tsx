@@ -146,12 +146,12 @@ const AuroraBackground = React.memo(() => (
 const MiniMarqueeText: React.FC<{
   text: string;
   trackKey: string;
+  isPlaying: boolean;
   className?: string;
-}> = React.memo(({ text, trackKey, className = '' }) => {
+}> = React.memo(({ text, trackKey, isPlaying, className = '' }) => {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const measureRef = useRef<HTMLSpanElement | null>(null);
   const [overflowPx, setOverflowPx] = useState(0);
-  const [textWidthPx, setTextWidthPx] = useState(0);
 
   useEffect(() => {
     const check = () => {
@@ -160,8 +160,7 @@ const MiniMarqueeText: React.FC<{
       if (!wrap || !measure) return;
       const w = measure.offsetWidth;
       const c = wrap.clientWidth;
-      setTextWidthPx(w);
-      setOverflowPx(c > 0 && w > c + 2 ? w - c : 0);
+      setOverflowPx(c > 0 && w > c + 2 ? w - c + 8 : 0);
     };
     check();
     const rafId = window.requestAnimationFrame(check);
@@ -176,8 +175,8 @@ const MiniMarqueeText: React.FC<{
     };
   }, [text]);
 
-  const shouldScroll = overflowPx > 0;
-  const durationSec = Math.max(7, Math.min(20, Number(((textWidthPx + 44) / 28).toFixed(1))));
+  const shouldScroll = isPlaying && overflowPx > 0;
+  const durationSec = Math.max(7, Math.min(18, Number(((overflowPx * 2) / 36 + 4).toFixed(1))));
 
   return (
     <div
@@ -195,12 +194,14 @@ const MiniMarqueeText: React.FC<{
         <span
           key={`${trackKey}-${text}`}
           className="spotify-mini-marquee-track"
-          style={{ '--marquee-duration': `${durationSec}s` } as React.CSSProperties}
+          style={
+            {
+              '--marquee-shift': `-${overflowPx}px`,
+              '--marquee-duration': `${durationSec}s`,
+            } as React.CSSProperties
+          }
         >
-          <span className="pr-10">{text}</span>
-          <span className="pr-10" aria-hidden="true">
-            {text}
-          </span>
+          {text}
         </span>
       ) : (
         <span className="block truncate">{text}</span>
@@ -4600,11 +4601,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 <MiniMarqueeText
                   text={currentTrack.title}
                   trackKey={`${currentTrack.id}-title`}
+                  isPlaying={isPlaying}
                   className="text-[13px] font-bold text-white leading-tight"
                 />
                 <MiniMarqueeText
                   text={currentTrack.artist}
                   trackKey={`${currentTrack.id}-artist`}
+                  isPlaying={isPlaying}
                   className="text-[11px] text-[#c7c7c7] leading-tight mt-0.5"
                 />
               </div>

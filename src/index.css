@@ -167,12 +167,15 @@ body {
   animation: spotify-ticker 14s linear infinite;
 }
 
-@keyframes spotify-ticker-pause {
+@keyframes spotify-bounce-marquee {
   0%, 16% {
-    transform: translateX(0%);
+    transform: translateX(0px);
   }
-  100% {
-    transform: translateX(-50%);
+  45%, 62% {
+    transform: translateX(var(--marquee-shift, 0px));
+  }
+  90%, 100% {
+    transform: translateX(0px);
   }
 }
 
@@ -183,15 +186,13 @@ body {
 }
 
 .spotify-mini-marquee-wrap.is-scrolling {
-  mask-image: linear-gradient(90deg, transparent 0%, #000 4%, #000 92%, transparent 100%);
-  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 4%, #000 92%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 3%, #000 92%, transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 3%, #000 92%, transparent 100%);
 }
 
 .spotify-mini-marquee-track {
-  display: inline-flex;
-  align-items: center;
-  width: max-content;
+  display: inline-block;
   white-space: nowrap;
   will-change: transform;
-  animation: spotify-ticker-pause var(--marquee-duration, 10s) linear infinite;
+  animation: spotify-bounce-marquee var(--marquee-duration, 9s) ease-in-out infinite;
 }
