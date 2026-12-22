@@ -39,6 +39,10 @@ export interface PendingQueueTrackItem {
 export interface NativeQueuePlaybackState {
   index: number;
   trackId: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  artworkUrl?: string;
   currentTime: number;
   duration: number;
   isPlaying: boolean;
@@ -122,7 +126,15 @@ interface NativeQueuePluginInterface {
   openDataSaverSettings(): Promise<{ opened: boolean }>;
   addListener(
     eventName: 'trackChange',
-    cb: (ev: { index: number; trackId: string; title: string; artist: string; reason: number }) => void
+    cb: (ev: {
+      index: number;
+      trackId: string;
+      title: string;
+      artist: string;
+      album?: string;
+      artworkUrl?: string;
+      reason: number;
+    }) => void
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'stateChange',
@@ -259,8 +271,14 @@ export function registerCapMediaHandlers(handlers: {
         handlers.onSeekTo(d.seekTime);
       }
     });
-    MediaSession.setActionHandler({ action: 'seekbackward' }, () => handlers.onSeekBy?.(-10));
-    MediaSession.setActionHandler({ action: 'seekforward' }, () => handlers.onSeekBy?.(10));
+    MediaSession.setActionHandler({ action: 'seekbackward' }, (d: any) => {
+      const offset = typeof d?.seekTime === 'number' && d.seekTime > 0 ? d.seekTime : 10;
+      handlers.onSeekBy?.(-offset);
+    });
+    MediaSession.setActionHandler({ action: 'seekforward' }, (d: any) => {
+      const offset = typeof d?.seekTime === 'number' && d.seekTime > 0 ? d.seekTime : 10;
+      handlers.onSeekBy?.(offset);
+    });
   } catch {
     // Ignore
   }
@@ -289,7 +307,15 @@ let nqEndedHandle: PluginListenerHandle | null = null;
 let nqErrorHandle: PluginListenerHandle | null = null;
 
 type NativeQueueCallbacks = {
-  onTrackChange?: (ev: { index: number; trackId: string; title: string; artist: string; reason: number }) => void;
+  onTrackChange?: (ev: {
+    index: number;
+    trackId: string;
+    title: string;
+    artist: string;
+    album?: string;
+    artworkUrl?: string;
+    reason: number;
+  }) => void;
   onStateChange?: (ev: {
     isPlaying: boolean;
     state: 'playing' | 'paused';
@@ -864,6 +890,8 @@ export async function seekNativeCapAudio(timeSec: number, durationSec?: number):
   const safeTime = Math.max(0, Math.min(timeSec, Math.max(0, total - 0.5)));
   try {
     await NativeAudio.setCurrentTime({ assetId: currentAssetId, time: safeTime });
+    await syncCapMediaPlaybackState('playing');
+    await syncCapMediaPosition(total, safeTime, 1.0);
     return true;
   } catch (err) {
     console.warn('[Capacitor NativeAudio] seek failed:', err);

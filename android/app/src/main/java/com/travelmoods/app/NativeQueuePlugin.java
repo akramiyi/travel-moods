@@ -164,6 +164,8 @@ public class NativeQueuePlugin extends Plugin {
                 data.put("trackId", mediaItem.mediaId);
                 data.put("title", mediaItem.mediaMetadata.title != null ? mediaItem.mediaMetadata.title.toString() : "");
                 data.put("artist", mediaItem.mediaMetadata.artist != null ? mediaItem.mediaMetadata.artist.toString() : "");
+                data.put("album", mediaItem.mediaMetadata.albumTitle != null ? mediaItem.mediaMetadata.albumTitle.toString() : "");
+                data.put("artworkUrl", mediaItem.mediaMetadata.artworkUri != null ? mediaItem.mediaMetadata.artworkUri.toString() : "");
                 data.put("reason", reason);
                 notifyListeners("trackChange", data);
             }
@@ -530,7 +532,13 @@ public class NativeQueuePlugin extends Plugin {
             long maxMs = Math.max(0L, durMs - 500L);
             long clampedMs = Math.max(0L, Math.min((long) (timeSec * 1000.0), maxMs));
             mc.seekTo(clampedMs);
-            call.resolve(new JSObject().put("ok", true));
+            boolean forcePlay = Boolean.TRUE.equals(call.getBoolean("forcePlay", true));
+            if (forcePlay) {
+                lastPauseReason = "none";
+                NativeQueueService.prepareForPlaybackWithFocus();
+                mc.play();
+            }
+            call.resolve(new JSObject().put("ok", true).put("position", clampedMs / 1000.0).put("duration", durMs / 1000.0));
         });
     }
 
@@ -593,6 +601,10 @@ public class NativeQueuePlugin extends Plugin {
             JSObject res = new JSObject();
             res.put("index", mc.getCurrentMediaItemIndex());
             res.put("trackId", cur != null ? cur.mediaId : "");
+            res.put("title", (cur != null && cur.mediaMetadata.title != null) ? cur.mediaMetadata.title.toString() : "");
+            res.put("artist", (cur != null && cur.mediaMetadata.artist != null) ? cur.mediaMetadata.artist.toString() : "");
+            res.put("album", (cur != null && cur.mediaMetadata.albumTitle != null) ? cur.mediaMetadata.albumTitle.toString() : "");
+            res.put("artworkUrl", (cur != null && cur.mediaMetadata.artworkUri != null) ? cur.mediaMetadata.artworkUri.toString() : "");
             res.put("currentTime", posMs / 1000.0);
             res.put("duration", durSec);
             res.put("isPlaying", mc.isPlaying() || (mc.getPlayWhenReady() && mc.getPlaybackState() == Player.STATE_BUFFERING));

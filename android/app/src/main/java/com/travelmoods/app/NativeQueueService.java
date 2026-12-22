@@ -29,6 +29,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.media3.common.C;
+import androidx.media3.common.ForwardingPlayer;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.PlaybackException;
@@ -54,11 +55,17 @@ import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaNotification;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
+import androidx.media3.session.SessionCommand;
+import androidx.media3.session.SessionCommands;
+import androidx.media3.session.SessionResult;
 import com.google.common.collect.ImmutableList;
+import com.google.common.util.concurrent.Futures;
+import com.google.common.util.concurrent.ListenableFuture;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -97,6 +104,18 @@ public class NativeQueueService extends MediaSessionService {
     }
 
     private static final String TAG = "NativeQueueService";
+    private static final long SEEK_STEP_MS = 10_000L;
+    private static final long URL_REFRESH_AGE_MS = 90L * 60L * 1000L;
+    private static final long WAKE_LOCK_TIMEOUT_MS = 10L * 60L * 60L * 1000L;
+    private static final int DEEP_QUEUE_MIN_AHEAD = 10;
+    private static final int DEEP_QUEUE_TARGET_AHEAD = 12;
+
+    private static final String CUSTOM_CMD_PLAY = "play";
+    private static final String CUSTOM_CMD_PAUSE = "pause";
+    private static final String CUSTOM_CMD_SEEK_BACKWARD = "seekbackward";
+    private static final String CUSTOM_CMD_SEEK_FORWARD = "seekforward";
+    private static final String CUSTOM_CMD_SEEK_TO = "seekto";
+
     private static volatile NativeQueueService instance;
     private static volatile ServiceEventListener eventListener;
 
@@ -104,6 +123,9 @@ public class NativeQueueService extends MediaSessionService {
     private final ExecutorService resolveExecutor = Executors.newSingleThreadExecutor();
     private final List<PendingTrackInfo> pendingTracks = new CopyOnWriteArrayList<>();
     private final Set<String> failedResolveIds = ConcurrentHashMap.newKeySet();
+    private final Set<String> playedOrQueuedHistoryIds = ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<String, Long> itemResolvedAtMs = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Boolean> refreshInFlightIds = new ConcurrentHashMap<>();
 
     private ExoPlayer player;
     private MediaSession mediaSession;
@@ -148,6 +170,7 @@ public class NativeQueueService extends MediaSessionService {
 
     private volatile String apiBaseUrl = "https://travel-moods.pages.dev";
     private volatile boolean topUpInFlight = false;
+    private final Runnable topUpRetryRunnable = this::triggerDeepQueueTopUpIfNeeded;
 
     public static void setEventListener(@Nullable ServiceEventListener listener) {
         eventListener = listener;
@@ -402,6 +425,8 @@ public class NativeQueueService extends MediaSessionService {
                 // Custom AudioFocusRequest owns all 4 focus states (prevents double-focus conflict with ExoPlayer's internal AudioFocusManager)
                 .setAudioAttributes(media3AudioAttrs, false)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
+                .setSeekBackIncrementMs(SEEK_STEP_MS)
+                .setSeekForwardIncrementMs(SEEK_STEP_MS)
                 .setHandleAudioBecomingNoisy(true)
                 .build();
         TrackSelectionParameters audioOnlySelection = player.getTrackSelectionParameters()
@@ -424,9 +449,7 @@ public class NativeQueueService extends MediaSessionService {
         WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
         if (wm != null) {
             @SuppressWarnings("deprecation")
-            int wifiMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                    ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                    : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+            int wifiMode = WifiManager.WIFI_MODE_FULL_HIGH_PERF;
             wifiLock = wm.createWifiLock(wifiMode, "TravelMoods:WifiLock");
             wifiLock.setReferenceCounted(false);
         }
@@ -444,8 +467,152 @@ public class NativeQueueService extends MediaSessionService {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        mediaSession = new MediaSession.Builder(this, player)
+        ForwardingPlayer mediaSessionPlayer = new ForwardingPlayer(player) {
+            @Override
+            public void play() {
+                // Separate explicit play handler (never toggles)
+                onSessionPlay();
+            }
+
+            @Override
+            public void pause() {
+                // Separate explicit pause handler (never toggles)
+                onSessionPause();
+            }
+
+            @Override
+            public void setPlayWhenReady(boolean playWhenReady) {
+                if (playWhenReady) {
+                    onSessionPlay();
+                } else {
+                    onSessionPause();
+                }
+            }
+
+            @Override
+            public void seekTo(long positionMs) {
+                long clampedMs = clampSeekMs(getDuration(), positionMs);
+                preparePlaybackForSeek();
+                super.seekTo(clampedMs);
+                super.play();
+            }
+
+            @Override
+            public void seekTo(int mediaItemIndex, long positionMs) {
+                long targetDur = (mediaItemIndex == getCurrentMediaItemIndex()) ? getDuration() : C.TIME_UNSET;
+                long clampedMs = clampSeekMs(targetDur, positionMs);
+                preparePlaybackForSeek();
+                super.seekTo(mediaItemIndex, clampedMs);
+                super.play();
+            }
+
+            @Override
+            public void seekBack() {
+                long targetMs = clampSeekMs(getDuration(), Math.max(0L, getCurrentPosition()) - SEEK_STEP_MS);
+                preparePlaybackForSeek();
+                super.seekTo(targetMs);
+                super.play();
+            }
+
+            @Override
+            public void seekForward() {
+                long targetMs = clampSeekMs(getDuration(), Math.max(0L, getCurrentPosition()) + SEEK_STEP_MS);
+                preparePlaybackForSeek();
+                super.seekTo(targetMs);
+                super.play();
+            }
+
+            @Override
+            public Commands getAvailableCommands() {
+                return super.getAvailableCommands()
+                        .buildUpon()
+                        .addAll(
+                                COMMAND_PLAY_PAUSE,
+                                COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                                COMMAND_SEEK_TO_DEFAULT_POSITION,
+                                COMMAND_SEEK_BACK,
+                                COMMAND_SEEK_FORWARD,
+                                COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                                COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
+                        )
+                        .build();
+            }
+        };
+
+        MediaSession.Callback sessionCallback = new MediaSession.Callback() {
+            @NonNull
+            @Override
+            public MediaSession.ConnectionResult onConnect(
+                    @NonNull MediaSession session,
+                    @NonNull MediaSession.ControllerInfo controller) {
+                SessionCommands sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                        .buildUpon()
+                        .add(new SessionCommand(CUSTOM_CMD_PLAY, Bundle.EMPTY))
+                        .add(new SessionCommand(CUSTOM_CMD_PAUSE, Bundle.EMPTY))
+                        .add(new SessionCommand(CUSTOM_CMD_SEEK_BACKWARD, Bundle.EMPTY))
+                        .add(new SessionCommand(CUSTOM_CMD_SEEK_FORWARD, Bundle.EMPTY))
+                        .add(new SessionCommand(CUSTOM_CMD_SEEK_TO, Bundle.EMPTY))
+                        .build();
+                Player.Commands playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+                        .buildUpon()
+                        .addAll(
+                                Player.COMMAND_PLAY_PAUSE,
+                                Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                                Player.COMMAND_SEEK_TO_DEFAULT_POSITION,
+                                Player.COMMAND_SEEK_BACK,
+                                Player.COMMAND_SEEK_FORWARD,
+                                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
+                        )
+                        .build();
+                return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                        .setAvailableSessionCommands(sessionCommands)
+                        .setAvailablePlayerCommands(playerCommands)
+                        .build();
+            }
+
+            @NonNull
+            @Override
+            public ListenableFuture<SessionResult> onCustomCommand(
+                    @NonNull MediaSession session,
+                    @NonNull MediaSession.ControllerInfo controller,
+                    @NonNull SessionCommand customCommand,
+                    @NonNull Bundle args) {
+                String action = customCommand.customAction;
+                if (CUSTOM_CMD_PLAY.equals(action)) {
+                    onSessionPlay();
+                    return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
+                }
+                if (CUSTOM_CMD_PAUSE.equals(action)) {
+                    onSessionPause();
+                    return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
+                }
+                if (CUSTOM_CMD_SEEK_BACKWARD.equals(action)) {
+                    long offsetMs = args.containsKey("seekOffset")
+                            ? (long) (args.getDouble("seekOffset", 10.0) * 1000.0)
+                            : SEEK_STEP_MS;
+                    onSessionSeekTo(Math.max(0L, player.getCurrentPosition()) - Math.max(1000L, offsetMs));
+                    return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
+                }
+                if (CUSTOM_CMD_SEEK_FORWARD.equals(action)) {
+                    long offsetMs = args.containsKey("seekOffset")
+                            ? (long) (args.getDouble("seekOffset", 10.0) * 1000.0)
+                            : SEEK_STEP_MS;
+                    onSessionSeekTo(Math.max(0L, player.getCurrentPosition()) + Math.max(1000L, offsetMs));
+                    return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
+                }
+                if (CUSTOM_CMD_SEEK_TO.equals(action)) {
+                    double sec = args.getDouble("seekTime", 0.0);
+                    onSessionSeekTo((long) (sec * 1000.0));
+                    return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
+                }
+                return MediaSession.Callback.super.onCustomCommand(session, controller, customCommand, args);
+            }
+        };
+
+        mediaSession = new MediaSession.Builder(this, mediaSessionPlayer)
                 .setSessionActivity(sessionActivityPendingIntent)
+                .setCallback(sessionCallback)
                 .build();
 
         // Pre-create Media3 notification channel cleanly on Android 8+ (minSdk 26)
@@ -726,7 +893,65 @@ public class NativeQueueService extends MediaSessionService {
             } else {
                 networkWasLost = false;
             }
+            if (!userExplicitPause && player.getPlayWhenReady()) {
+                triggerDeepQueueTopUpIfNeeded();
+            }
         });
+    }
+
+    private long clampSeekMs(long durationMs, long positionMs) {
+        if (positionMs < 0L) positionMs = 0L;
+        if (durationMs != C.TIME_UNSET && durationMs > 0L) {
+            long maxMs = Math.max(0L, durationMs - 500L);
+            return Math.min(positionMs, maxMs);
+        }
+        return positionMs;
+    }
+
+    private void preparePlaybackForSeek() {
+        userExplicitPause = false;
+        pausedDueToNoisy = false;
+        audioFocusLossReason = "none";
+        requestAudioFocus();
+        applyEffectiveVolume();
+        if (player != null && player.getPlaybackState() == Player.STATE_IDLE && player.getMediaItemCount() > 0) {
+            player.prepare();
+        }
+        updateLocks(true);
+    }
+
+    private void onSessionPlay() {
+        if (player == null) return;
+        userExplicitPause = false;
+        pausedDueToNoisy = false;
+        audioFocusLossReason = "none";
+        requestAudioFocus();
+        applyEffectiveVolume();
+        if (player.getPlaybackState() == Player.STATE_IDLE && player.getMediaItemCount() > 0) {
+            player.prepare();
+        }
+        player.play();
+        updateLocks(true);
+        updateWidgetState();
+    }
+
+    private void onSessionPause() {
+        if (player == null) return;
+        userExplicitPause = true;
+        wasPlayingBeforeTransientLoss = false;
+        pausedDueToNoisy = false;
+        player.pause();
+        updateLocks(false);
+        updateWidgetState();
+    }
+
+    private void onSessionSeekTo(long rawPosMs) {
+        if (player == null) return;
+        long clampedMs = clampSeekMs(player.getDuration(), rawPosMs);
+        preparePlaybackForSeek();
+        player.seekTo(clampedMs);
+        player.play();
+        updateWidgetState();
     }
 
     @OptIn(markerClass = UnstableApi.class)
@@ -740,6 +965,9 @@ public class NativeQueueService extends MediaSessionService {
 
             @Override
             public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
+                if (mediaItem != null && !mediaItem.mediaId.isEmpty()) {
+                    playedOrQueuedHistoryIds.add(mediaItem.mediaId);
+                }
                 if (crossfadeEnabled
                         && (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
                         || reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)) {
@@ -751,6 +979,12 @@ public class NativeQueueService extends MediaSessionService {
                     crossfadeFactor = 1.0f;
                     applyEffectiveVolume();
                 }
+                // Renew long-duration wake/wifi locks per track transition so 4-5h+ sessions never expire
+                if (player != null && player.getPlayWhenReady()) {
+                    updateLocks(true);
+                }
+                pruneOldPlayedQueueItems();
+                refreshUpcomingExpiringUrlsIfNeeded();
                 triggerDeepQueueTopUpIfNeeded();
                 updateWidgetState();
             }
@@ -781,6 +1015,9 @@ public class NativeQueueService extends MediaSessionService {
 
             @Override
             public void onPlaybackStateChanged(int playbackState) {
+                if (playbackState == Player.STATE_READY && player != null && player.getPlayWhenReady()) {
+                    triggerDeepQueueTopUpIfNeeded();
+                }
                 if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
                     if (player != null && !player.getPlayWhenReady()) {
                         updateLocks(false);
@@ -861,20 +1098,88 @@ public class NativeQueueService extends MediaSessionService {
         });
     }
 
+    private void pruneOldPlayedQueueItems() {
+        if (player == null) return;
+        int curIdx = player.getCurrentMediaItemIndex();
+        if (curIdx > 45) {
+            int removeCount = curIdx - 25;
+            for (int i = 0; i < removeCount; i++) {
+                String id = player.getMediaItemAt(i).mediaId;
+                if (!id.isEmpty()) playedOrQueuedHistoryIds.add(id);
+            }
+            player.removeMediaItems(0, removeCount);
+        }
+    }
+
+    private void refreshUpcomingExpiringUrlsIfNeeded() {
+        if (player == null || userExplicitPause) return;
+        int count = player.getMediaItemCount();
+        int curIdx = Math.max(0, player.getCurrentMediaItemIndex());
+        long now = System.currentTimeMillis();
+        int limit = Math.min(count - 1, curIdx + 3);
+        for (int i = curIdx + 1; i <= limit; i++) {
+            final int targetIdx = i;
+            MediaItem mi = player.getMediaItemAt(i);
+            String tid = mi.mediaId;
+            if (tid.isEmpty()) continue;
+            MediaItem.LocalConfiguration cfg = mi.localConfiguration;
+            String uriStr = (cfg != null && cfg.uri != null) ? cfg.uri.toString() : "";
+            if (!uriStr.startsWith("http")) continue;
+            Long resolvedAt = itemResolvedAtMs.get(tid);
+            if (resolvedAt == null || (now - resolvedAt) < URL_REFRESH_AGE_MS) continue;
+            if (refreshInFlightIds.putIfAbsent(tid, Boolean.TRUE) != null) continue;
+
+            final String titleStr = mi.mediaMetadata.title != null ? mi.mediaMetadata.title.toString() : "";
+            final String artistStr = mi.mediaMetadata.artist != null ? mi.mediaMetadata.artist.toString() : "";
+            final String albumStr = mi.mediaMetadata.albumTitle != null ? mi.mediaMetadata.albumTitle.toString() : "";
+            final String artStr = mi.mediaMetadata.artworkUri != null ? mi.mediaMetadata.artworkUri.toString() : "";
+
+            resolveExecutor.execute(() -> {
+                try {
+                    MediaItem fresh = resolveTrackDirect(new PendingTrackInfo(tid, titleStr, artistStr, albumStr, artStr));
+                    if (fresh == null) return;
+                    mainHandler.post(() -> {
+                        if (player == null) return;
+                        int curCount = player.getMediaItemCount();
+                        int nowCurIdx = player.getCurrentMediaItemIndex();
+                        int checkIdx = Math.min(targetIdx, curCount - 1);
+                        if (checkIdx > nowCurIdx && checkIdx < curCount && tid.equals(player.getMediaItemAt(checkIdx).mediaId)) {
+                            player.replaceMediaItem(checkIdx, fresh);
+                        } else {
+                            for (int k = nowCurIdx + 1; k < curCount; k++) {
+                                if (tid.equals(player.getMediaItemAt(k).mediaId)) {
+                                    player.replaceMediaItem(k, fresh);
+                                    break;
+                                }
+                            }
+                        }
+                    });
+                } finally {
+                    refreshInFlightIds.remove(tid);
+                }
+            });
+        }
+    }
+
     private void triggerDeepQueueTopUpIfNeeded() {
+        mainHandler.removeCallbacks(topUpRetryRunnable);
         if (topUpInFlight || player == null) return;
         mainHandler.post(() -> {
             if (topUpInFlight || player == null) return;
             int count = player.getMediaItemCount();
             int curIdx = Math.max(0, player.getCurrentMediaItemIndex());
             int remainingAhead = (count - 1) - curIdx;
-            if (count == 0 || remainingAhead >= 10) return;
+            if (count == 0 || remainingAhead >= DEEP_QUEUE_MIN_AHEAD) return;
 
-            int needed = Math.min(4, 11 - remainingAhead);
+            int needed = Math.min(5, DEEP_QUEUE_TARGET_AHEAD - remainingAhead);
             List<PendingTrackInfo> batch = new ArrayList<>();
             Set<String> alreadyInQueue = new HashSet<>();
             for (int i = 0; i < count; i++) {
-                alreadyInQueue.add(player.getMediaItemAt(i).mediaId);
+                String id = player.getMediaItemAt(i).mediaId;
+                if (!id.isEmpty()) {
+                    alreadyInQueue.add(id);
+                    playedOrQueuedHistoryIds.add(id);
+                }
             }
 
             for (PendingTrackInfo info : pendingTracks) {
@@ -885,13 +1190,11 @@ public class NativeQueueService extends MediaSessionService {
                 }
             }
 
-            final String seedTrackId;
-            if (batch.isEmpty() && remainingAhead < 3) {
-                MediaItem last = player.getMediaItemAt(count - 1);
-                seedTrackId = last.mediaId;
-            } else {
-                seedTrackId = null;
-            }
+            final MediaItem seedItem = player.getMediaItemAt(count - 1);
+            final String seedTrackId = seedItem.mediaId;
+            final String seedTitle = seedItem.mediaMetadata.title != null ? seedItem.mediaMetadata.title.toString() : "";
+            final String seedArtist = seedItem.mediaMetadata.artist != null ? seedItem.mediaMetadata.artist.toString() : "";
+            final String seedAlbum = seedItem.mediaMetadata.albumTitle != null ? seedItem.mediaMetadata.albumTitle.toString() : "";
 
             if (batch.isEmpty() && (seedTrackId == null || seedTrackId.isEmpty())) return;
 
@@ -899,8 +1202,10 @@ public class NativeQueueService extends MediaSessionService {
             resolveExecutor.execute(() -> {
                 List<MediaItem> resolvedItems = new ArrayList<>();
                 List<String> resolvedIds = new ArrayList<>();
+                boolean hadResolveAttempt = false;
                 try {
                     if (!batch.isEmpty()) {
+                        hadResolveAttempt = true;
                         for (PendingTrackInfo info : batch) {
                             MediaItem mi = resolveTrackDirect(info);
                             if (mi != null) {
@@ -910,25 +1215,58 @@ public class NativeQueueService extends MediaSessionService {
                                 failedResolveIds.add(info.trackId);
                             }
                         }
-                    } else if (seedTrackId != null) {
-                        List<PendingTrackInfo> suggestions = fetchSuggestionsDirect(seedTrackId, 6);
-                        for (PendingTrackInfo s : suggestions) {
-                            if (!alreadyInQueue.contains(s.trackId)) {
-                                alreadyInQueue.add(s.trackId);
-                                pendingTracks.add(s);
+                    }
+
+                    // Whenever queued tracks + resolved items still leave us shallow, replenish natively via Recommendations -> Suggestions -> Popular
+                    if (resolvedItems.size() < needed && seedTrackId != null && !seedTrackId.isEmpty()) {
+                        hadResolveAttempt = true;
+                        List<MediaItem> directRecs = fetchRecommendationsDirect(seedTrackId, seedTitle, seedArtist, seedAlbum, alreadyInQueue);
+                        for (MediaItem recItem : directRecs) {
+                            if (resolvedItems.size() >= needed + 3) break;
+                            if (!alreadyInQueue.contains(recItem.mediaId)) {
+                                alreadyInQueue.add(recItem.mediaId);
+                                resolvedItems.add(recItem);
+                                resolvedIds.add(recItem.mediaId);
                             }
                         }
-                        int countToResolve = Math.min(3, suggestions.size());
-                        for (int i = 0; i < countToResolve; i++) {
-                            PendingTrackInfo info = suggestions.get(i);
-                            MediaItem mi = resolveTrackDirect(info);
-                            if (mi != null) {
-                                resolvedItems.add(mi);
-                                resolvedIds.add(info.trackId);
+
+                        if (resolvedItems.isEmpty()) {
+                            List<PendingTrackInfo> suggestions = fetchSuggestionsDirect(seedTrackId, 12);
+                            for (PendingTrackInfo s : suggestions) {
+                                if (!alreadyInQueue.contains(s.trackId) && !playedOrQueuedHistoryIds.contains(s.trackId)) {
+                                    alreadyInQueue.add(s.trackId);
+                                    pendingTracks.add(s);
+                                }
+                            }
+                            if (pendingTracks.isEmpty()) {
+                                List<PendingTrackInfo> popular = fetchPopularFallbackDirect(15);
+                                for (PendingTrackInfo p : popular) {
+                                    if (!alreadyInQueue.contains(p.trackId) && !playedOrQueuedHistoryIds.contains(p.trackId)) {
+                                        alreadyInQueue.add(p.trackId);
+                                        pendingTracks.add(p);
+                                    }
+                                }
+                            }
+                            int resolvedFallbacks = 0;
+                            for (int i = 0; i < pendingTracks.size() && resolvedFallbacks < needed; i++) {
+                                PendingTrackInfo info = pendingTracks.get(i);
+                                if (alreadyInQueue.contains(info.trackId) || failedResolveIds.contains(info.trackId)) {
+                                    continue;
+                                }
+                                alreadyInQueue.add(info.trackId);
+                                MediaItem mi = resolveTrackDirect(info);
+                                if (mi != null) {
+                                    resolvedItems.add(mi);
+                                    resolvedIds.add(info.trackId);
+                                    resolvedFallbacks++;
+                                } else {
+                                    failedResolveIds.add(info.trackId);
+                                }
                             }
                         }
                     }
                 } finally {
+                    final boolean retryIfEmpty = hadResolveAttempt && resolvedItems.isEmpty();
                     mainHandler.post(() -> {
                         topUpInFlight = false;
                         if (player != null && !resolvedItems.isEmpty()) {
@@ -941,6 +1279,7 @@ public class NativeQueueService extends MediaSessionService {
                             for (MediaItem item : resolvedItems) {
                                 if (!curIds.contains(item.mediaId)) {
                                     curIds.add(item.mediaId);
+                                    playedOrQueuedHistoryIds.add(item.mediaId);
                                     toAdd.add(item);
                                 }
                             }
@@ -951,11 +1290,13 @@ public class NativeQueueService extends MediaSessionService {
                                     listener.onNativeQueueToppedUp(resolvedIds);
                                 }
                             }
-                            // Continue topping up until >= 10 ahead if pending items remain
+                            // Continue topping up cleanly until >= 10 ahead
                             int newRemaining = (player.getMediaItemCount() - 1) - Math.max(0, player.getCurrentMediaItemIndex());
-                            if (newRemaining < 10 && !pendingTracks.isEmpty()) {
+                            if (newRemaining < DEEP_QUEUE_MIN_AHEAD) {
                                 triggerDeepQueueTopUpIfNeeded();
                             }
+                        } else if (retryIfEmpty && player != null && !userExplicitPause) {
+                            mainHandler.postDelayed(topUpRetryRunnable, 8_000L);
                         }
                     });
                 }
@@ -994,10 +1335,91 @@ public class NativeQueueService extends MediaSessionService {
             String artwork = tr.optString("coverUrl", "");
             if (artwork.isEmpty() && info.artworkUrl != null) artwork = info.artworkUrl;
 
+            itemResolvedAtMs.put(info.trackId, System.currentTimeMillis());
             return buildEnrichedMediaItem(info.trackId, audioUrl, title, artist, album, artwork);
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    private List<MediaItem> fetchRecommendationsDirect(
+            String seedTrackId,
+            String seedTitle,
+            String seedArtist,
+            String seedAlbum,
+            Set<String> alreadyInQueue) {
+        List<MediaItem> out = new ArrayList<>();
+        try {
+            JSONObject req = new JSONObject();
+            req.put("trackId", seedTrackId);
+            req.put("title", seedTitle);
+            req.put("artist", seedArtist);
+            req.put("album", seedAlbum);
+            req.put("localHour", java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY));
+            req.put("limit", 14);
+            JSONArray recentArr = new JSONArray();
+            int count = 0;
+            for (String histId : playedOrQueuedHistoryIds) {
+                recentArr.put(histId);
+                if (++count >= 40) break;
+            }
+            req.put("recentIds", recentArr);
+
+            String endpoint = apiBaseUrl + "/api/music/recommendations";
+            String body = httpPostJson(endpoint, req.toString());
+            if (body == null || body.isEmpty()) return out;
+            JSONObject root = new JSONObject(body);
+            JSONArray tracks = root.optJSONArray("tracks");
+            if (tracks == null) return out;
+            for (int i = 0; i < tracks.length(); i++) {
+                JSONObject o = tracks.optJSONObject(i);
+                if (o == null) continue;
+                String id = o.optString("track_id", o.optString("id", ""));
+                if (id.isEmpty() || alreadyInQueue.contains(id) || failedResolveIds.contains(id)) continue;
+                String title = o.optString("title", "Travel Moods");
+                String artist = o.optString("artist", "Travel Moods");
+                String album = o.optString("album", "Travel Moods");
+                String artwork = o.optString("coverUrl", "");
+                String directUrl = o.optString("rawAudioUrl", "");
+                if (directUrl.isEmpty()) directUrl = o.optString("audioUrl", "");
+                if (directUrl.startsWith("http")) {
+                    itemResolvedAtMs.put(id, System.currentTimeMillis());
+                    out.add(buildEnrichedMediaItem(id, directUrl, title, artist, album, artwork));
+                } else {
+                    MediaItem resolved = resolveTrackDirect(new PendingTrackInfo(id, title, artist, album, artwork));
+                    if (resolved != null) out.add(resolved);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    private List<PendingTrackInfo> fetchPopularFallbackDirect(int limit) {
+        List<PendingTrackInfo> out = new ArrayList<>();
+        try {
+            String endpoint = apiBaseUrl + "/api/music/catalog?type=popular&limit=" + limit;
+            String body = httpGet(endpoint);
+            if (body == null || body.isEmpty()) return out;
+            JSONObject root = new JSONObject(body);
+            JSONArray tracks = root.optJSONArray("tracks");
+            if (tracks == null) return out;
+            for (int i = 0; i < tracks.length(); i++) {
+                JSONObject o = tracks.optJSONObject(i);
+                if (o == null) continue;
+                String id = o.optString("track_id", o.optString("id", ""));
+                if (id.isEmpty()) continue;
+                out.add(new PendingTrackInfo(
+                        id,
+                        o.optString("title", "Travel Moods"),
+                        o.optString("artist", "Travel Moods"),
+                        o.optString("album", "Travel Moods"),
+                        o.optString("coverUrl", "")
+                ));
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
     }
 
     private static MediaItem buildEnrichedMediaItem(
@@ -1086,6 +1508,40 @@ public class NativeQueueService extends MediaSessionService {
         }
     }
 
+    @Nullable
+    private String httpPostJson(String urlStr, String jsonBody) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(urlStr);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(7000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            conn.setRequestProperty("Accept", "application/json");
+            byte[] payload = jsonBody.getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(payload);
+                os.flush();
+            }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return null;
+            BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line);
+            }
+            br.close();
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     private void notifyFocusChanged(String reason, boolean playing) {
         ServiceEventListener listener = eventListener;
         if (listener != null) {
@@ -1096,10 +1552,10 @@ public class NativeQueueService extends MediaSessionService {
     private void updateLocks(boolean active) {
         if (wakeLock != null) {
             try {
-                if (active && !wakeLock.isHeld()) {
-                    wakeLock.acquire(8 * 60 * 60 * 1000L);
-                    Log.i(TAG, "wake lock acquired (PARTIAL_WAKE_LOCK, WAKE_MODE_NETWORK)");
-                } else if (!active && wakeLock.isHeld()) {
+                if (active) {
+                    // Always renew timeout window while actively playing so 4-5h+ sessions never lapse
+                    wakeLock.acquire(WAKE_LOCK_TIMEOUT_MS);
+                } else if (wakeLock.isHeld()) {
                     wakeLock.release();
                     Log.i(TAG, "wake lock released");
                 }
@@ -1111,7 +1567,7 @@ public class NativeQueueService extends MediaSessionService {
                 boolean wantWifiLock = active && isOnWifi;
                 if (wantWifiLock && !wifiLock.isHeld()) {
                     wifiLock.acquire();
-                    Log.i(TAG, "wifi lock acquired");
+                    Log.i(TAG, "wifi lock acquired (WIFI_MODE_FULL_HIGH_PERF)");
                 } else if (!wantWifiLock && wifiLock.isHeld()) {
                     wifiLock.release();
                     Log.i(TAG, "wifi lock released");
@@ -1130,8 +1586,10 @@ public class NativeQueueService extends MediaSessionService {
     @Override
     public void onTaskRemoved(@Nullable Intent rootIntent) {
         Player p = mediaSession != null ? mediaSession.getPlayer() : player;
-        // Keep playing uninterrupted if audio is actively playing; stop cleanly if paused/empty
-        if (p == null || !p.getPlayWhenReady() || p.getMediaItemCount() == 0) {
+        boolean hasActivePlayback = p != null
+                && p.getMediaItemCount() > 0
+                && (p.getPlayWhenReady() || !userExplicitPause);
+        if (!hasActivePlayback) {
             stopSelf();
         }
     }
@@ -1379,6 +1837,7 @@ public class NativeQueueService extends MediaSessionService {
     public void onDestroy() {
         instance = null;
         eventListener = null;
+        mainHandler.removeCallbacks(topUpRetryRunnable);
         mainHandler.removeCallbacks(crossfadeTickRunnable);
         mainHandler.removeCallbacks(focusRampRunnable);
         crossfadeTickerScheduled = false;

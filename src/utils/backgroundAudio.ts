@@ -76,13 +76,22 @@ export function updateMediaSessionMetadata(track: Track | undefined) {
   }
 }
 
+export function isIOSBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return (
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
 let sharedActiveAudioCtx: AudioContext | null = null;
 
 export function ensurePlaybackAudioSession() {
   if (typeof navigator === 'undefined') return;
   try {
     const nav = navigator as unknown as { audioSession?: { type: string } };
-    if (nav?.audioSession && nav.audioSession.type !== 'playback') {
+    if (nav?.audioSession) {
       nav.audioSession.type = 'playback';
     }
   } catch {
@@ -106,7 +115,11 @@ export function updateMediaSessionPlaybackState(state: 'playing' | 'paused' | 'n
   }
 }
 
-export function updateMediaSessionPosition(duration: number, position: number) {
+export function updateMediaSessionPosition(
+  duration: number,
+  position: number,
+  playbackRate = 1.0
+) {
   if (
     typeof navigator === 'undefined' ||
     !('mediaSession' in navigator) ||
@@ -116,11 +129,12 @@ export function updateMediaSessionPosition(duration: number, position: number) {
   }
   if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(position) || position < 0) return;
   const safePos = Math.max(0, Math.min(position, duration));
+  const safeRate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1.0;
 
   try {
     navigator.mediaSession.setPositionState({
       duration,
-      playbackRate: 1,
+      playbackRate: safeRate,
       position: safePos,
     });
   } catch {
@@ -141,26 +155,51 @@ export function registerMediaSessionHandlers(handlers: MediaSessionHandlers) {
   if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return () => {};
 
   const ms = navigator.mediaSession;
-  // Clear seekbackward/seekforward/seekto so Android lock-screen shows clean |<  ||  >| buttons
-  for (const unusedAction of ['seekbackward', 'seekforward', 'seekto'] as MediaSessionAction[]) {
-    try {
-      ms.setActionHandler(unusedAction, null);
-    } catch {
-      // Ignore
-    }
-  }
-  const actions: Array<[MediaSessionAction, MediaSessionActionHandler | null]> = [
+  // Separate play/pause handlers (no shared toggle), plus seekbackward/seekforward & seekto
+  const actions: Array<[MediaSessionAction, MediaSessionActionHandler]> = [
     ['play', () => handlers.onPlay()],
     ['pause', () => handlers.onPause()],
     ['previoustrack', () => handlers.onPrev()],
     ['nexttrack', () => handlers.onNext()],
+    [
+      'seekbackward',
+      (details) => {
+        const offset =
+          typeof details?.seekOffset === 'number' &&
+          Number.isFinite(details.seekOffset) &&
+          details.seekOffset > 0
+            ? details.seekOffset
+            : 10;
+        handlers.onSeekBy(-offset);
+      },
+    ],
+    [
+      'seekforward',
+      (details) => {
+        const offset =
+          typeof details?.seekOffset === 'number' &&
+          Number.isFinite(details.seekOffset) &&
+          details.seekOffset > 0
+            ? details.seekOffset
+            : 10;
+        handlers.onSeekBy(offset);
+      },
+    ],
+    [
+      'seekto',
+      (details) => {
+        if (typeof details?.seekTime === 'number' && Number.isFinite(details.seekTime)) {
+          handlers.onSeekTo(details.seekTime);
+        }
+      },
+    ],
   ];
 
   for (const [action, fn] of actions) {
     try {
       ms.setActionHandler(action, fn);
     } catch {
-      // Action not supported in this browser
+      // Action not supported in this browser (e.g., seekto on iOS Safari)
     }
   }
 
