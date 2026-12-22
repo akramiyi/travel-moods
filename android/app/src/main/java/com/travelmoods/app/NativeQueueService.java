@@ -1707,7 +1707,7 @@ public class NativeQueueService extends MediaSessionService {
     private List<PendingTrackInfo> fetchPopularFallbackDirect(int limit) {
         List<PendingTrackInfo> out = new ArrayList<>();
         try {
-            String endpoint = apiBaseUrl + "/api/music/catalog?type=popular&limit=" + limit;
+            String endpoint = apiBaseUrl + "/api/music/tracks?tag=trending&limit=" + limit;
             String body = httpGet(endpoint);
             if (body == null || body.isEmpty()) return out;
             JSONObject root = new JSONObject(body);

@@ -15,6 +15,55 @@ const supabaseAnonKey =
 export const supabase: SupabaseClient | null =
   supabaseUrl && supabaseAnonKey ? createClient(supabaseUrl, supabaseAnonKey) : null;
 
+const CACHED_USER_KEY = 'travel_moods_cached_user_v1';
+
+export function getCachedAuthUserSync(): User | null {
+  if (typeof window === 'undefined' || !supabase) return null;
+  try {
+    const projectRef = new URL(supabaseUrl).hostname.split('.')[0] || '';
+    const candidateKeys: string[] = [];
+    if (projectRef) candidateKeys.push(`sb-${projectRef}-auth-token`);
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (k && /^sb-[a-z0-9]+-auth-token$/i.test(k) && !candidateKeys.includes(k)) {
+        candidateKeys.push(k);
+      }
+    }
+    for (const k of candidateKeys) {
+      const raw = window.localStorage.getItem(k);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      const u = parsed?.user || parsed?.currentSession?.user || parsed?.session?.user;
+      if (u && typeof u.id === 'string' && u.id.length > 0) {
+        return u as User;
+      }
+    }
+    const fallbackRaw = window.localStorage.getItem(CACHED_USER_KEY);
+    if (fallbackRaw) {
+      const parsed = JSON.parse(fallbackRaw);
+      if (parsed && typeof parsed.id === 'string' && parsed.id.length > 0) {
+        return parsed as User;
+      }
+    }
+  } catch {
+    // Ignore cache parse error
+  }
+  return null;
+}
+
+export function cacheAuthUserSync(user: User | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (user && user.id) {
+      window.localStorage.setItem(CACHED_USER_KEY, JSON.stringify(user));
+    } else {
+      window.localStorage.removeItem(CACHED_USER_KEY);
+    }
+  } catch {
+    // Ignore storage error
+  }
+}
+
 // Handle OAuth deep-link callback & shared URL deep-links inside Capacitor Android APK
 if (typeof window !== 'undefined' && isNativeCapacitor() && Capacitor.isPluginAvailable('App') && supabase) {
   CapApp.addListener('appUrlOpen', async ({ url }) => {

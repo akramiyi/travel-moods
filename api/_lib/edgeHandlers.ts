@@ -256,6 +256,8 @@ export async function handleResolveRequest(req: Request, env: EdgeEnv = {}): Pro
                 id: item?.id || id,
                 title: decodeHtml(item?.name || item?.title || title || 'Unknown Track'),
                 artist: decodeHtml(item?.artists?.primary?.[0]?.name || item?.primaryArtists || artist || 'Unknown Artist'),
+                album: decodeHtml(item?.album?.name || item?.album || ''),
+                duration: formatSec(item?.duration),
                 coverUrl: imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '',
                 rawAudioUrl,
                 audioUrl: rawAudioUrl,

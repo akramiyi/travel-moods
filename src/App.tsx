@@ -5,7 +5,13 @@ import { MusicPage } from './components/MusicPage';
 import { InstallPrompt } from './components/InstallPrompt';
 import { AuthModal } from './components/AuthModal';
 import { GITHUB_REPO_URL } from './utils/capacitorAudio';
-import { supabase, User, getOrCreateUsername } from './utils/supabaseClient';
+import {
+  supabase,
+  User,
+  getOrCreateUsername,
+  getCachedAuthUserSync,
+  cacheAuthUserSync,
+} from './utils/supabaseClient';
 import { Track } from './types';
 import travelHeroImage from './assets/images/travel_jeep_mountain_1786438872225.jpg';
 import mobileBg1 from './assets/images/mobile_bg_1.jpg';
@@ -66,7 +72,7 @@ export default function App() {
   } | null>(null);
   const [isContainMode, setIsContainMode] = useState(false);
   const [isZenMode, setIsZenMode] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<User | null>(() => getCachedAuthUserSync());
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [openNowPlayingNonce, setOpenNowPlayingNonce] = useState(0);
@@ -82,7 +88,11 @@ export default function App() {
 
   useEffect(() => {
     if (!supabase) return;
-    const syncUser = (u: User | null) => {
+    let resolvedInitial = false;
+    const syncUser = (u: User | null, fromEvent?: string) => {
+      // Never clear cached user prematurely before initial getSession confirms signed out, unless explicit SIGNED_OUT
+      if (!u && !resolvedInitial && fromEvent !== 'SIGNED_OUT') return;
+      cacheAuthUserSync(u);
       setUser(u);
       if (u && syncedUsernameForIdRef.current !== u.id) {
         syncedUsernameForIdRef.current = u.id;
@@ -91,11 +101,20 @@ export default function App() {
         syncedUsernameForIdRef.current = null;
       }
     };
+    const cachedAtMount = getCachedAuthUserSync();
+    if (cachedAtMount) {
+      syncedUsernameForIdRef.current = cachedAtMount.id;
+      getOrCreateUsername(cachedAtMount);
+    }
     supabase.auth.getSession().then(({ data }) => {
+      resolvedInitial = true;
       syncUser(data.session?.user ?? null);
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      syncUser(session?.user ?? null);
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') {
+        resolvedInitial = true;
+      }
+      syncUser(session?.user ?? null, event);
     });
     return () => {
       sub.subscription.unsubscribe();

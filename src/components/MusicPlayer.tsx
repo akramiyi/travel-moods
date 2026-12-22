@@ -1895,6 +1895,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               });
               const resolvedTrack: Track = {
                 ...targetTrack,
+                duration:
+                  targetTrack.duration && targetTrack.duration !== '0:00'
+                    ? targetTrack.duration
+                    : data.track.duration || targetTrack.duration,
                 audioUrl: data.track.audioUrl,
                 rawAudioUrl: data.track.rawAudioUrl,
                 coverUrl: data.track.coverUrl || targetTrack.coverUrl,
@@ -4452,11 +4456,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         </div>
       )}
 
-      {/* Spotify-Style Mobile Mini-Player Bar (56px, above bottom nav) */}
+      {/* Spotify-Style Mobile Mini-Player Bar + Seamless Dock Backing (no gap/poster bleed underneath!) */}
       {isMusicPage && currentTrack.id !== 'placeholder' && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          onTouchStart={(e) => {
+        <>
+          <div
+            aria-hidden="true"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-[38] h-[calc(var(--tm-mini-bottom)+14px)] bg-gradient-to-t from-[#080808] via-[#0a0a0a]/95 to-transparent pointer-events-none"
+          />
+          <div
+            onClick={(e) => e.stopPropagation()}
+            onTouchStart={(e) => {
             const touch = e.touches[0];
             if (!touch) return;
             miniSwipeRef.current = {
@@ -4566,11 +4575,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             )}
           </button>
 
-          {/* Thin 2px bottom progress bar neatly inset inside rounded card */}
-          <div className="absolute bottom-0 left-2 right-2 h-[2px] rounded-full overflow-hidden bg-white/20 pointer-events-none">
+          {/* Thin 2px bottom progress bar flush inside rounded card edge */}
+          <div className="absolute bottom-0 inset-x-0 h-[2.5px] bg-white/20 pointer-events-none">
             <div className="h-full bg-white transition-all duration-150" style={{ width: `${progress}%` }} />
           </div>
-        </div>
+          </div>
+        </>
       )}
 
       {/* Synced Lyrics Modal */}

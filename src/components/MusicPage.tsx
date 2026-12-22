@@ -65,6 +65,7 @@ import {
   GITHUB_REPO_URL,
   isNativeCapacitor,
   isNativeQueueAvailable,
+  resolveApiUrl,
   startNativeVoiceSearch,
   readCachedOfflineTracks,
   getOfflineTracksNative,
@@ -1130,15 +1131,110 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   };
 
   const formatPlaylistStats = (tracks: Track[]): string => {
-    const totalSec = tracks.reduce((sum, t) => sum + parseDurationToSeconds(t.duration), 0);
+    let totalSec = 0;
+    let knownCount = 0;
+    for (const t of tracks) {
+      const sec = parseDurationToSeconds(t.duration);
+      if (sec > 0) {
+        totalSec += sec;
+        knownCount += 1;
+      }
+    }
     const countLabel = `${tracks.length} ${tracks.length === 1 ? 'song' : 'songs'}`;
-    if (totalSec <= 0) return countLabel;
+    if (knownCount === 0 || totalSec <= 0) return countLabel;
     const hrs = Math.floor(totalSec / 3600);
     const mins = Math.floor((totalSec % 3600) / 60);
     const secs = totalSec % 60;
-    if (hrs > 0) return `${countLabel}, ${hrs} hr ${mins} min`;
-    return `${countLabel}, ${mins} min ${secs} sec`;
+    const durStr = hrs > 0 ? `${hrs} hr ${mins} min` : `${mins} min ${secs} sec`;
+    if (knownCount < tracks.length) return `${countLabel}, ${durStr}+`;
+    return `${countLabel}, ${durStr}`;
   };
+
+  // Automatically hydrate any legacy saved playlist/liked tracks whose stored duration is null or 0:00
+  const hydratedDurationIdsRef = React.useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const targets: Track[] = [];
+    if (activeCustomPlaylist) targets.push(...activeCustomPlaylist.tracks);
+    if (showLikedView) targets.push(...likedSongs);
+    const missing = targets.filter((t) => {
+      const tid = t.track_id || t.id;
+      return Boolean(tid) && (!t.duration || t.duration === '0:00') && !hydratedDurationIdsRef.current.has(tid);
+    });
+    if (missing.length === 0) return;
+
+    let cancelled = false;
+    const uniqueMissing = Array.from(new Map(missing.map((t) => [t.track_id || t.id, t])).values()).slice(0, 12);
+    for (const t of uniqueMissing) hydratedDurationIdsRef.current.add(t.track_id || t.id);
+
+    Promise.all(
+      uniqueMissing.map(async (t) => {
+        const tid = t.track_id || t.id;
+        try {
+          const res = await fetch(resolveApiUrl(`/api/music/resolve?id=${encodeURIComponent(tid)}`));
+          if (!res.ok) return null;
+          const data = await res.json();
+          const dur = String(data?.track?.duration || '').trim();
+          return dur && dur !== '0:00' ? { tid, dur } : null;
+        } catch {
+          return null;
+        }
+      })
+    ).then((results) => {
+      if (cancelled) return;
+      const durMap = new Map<string, string>();
+      for (const r of results) {
+        if (r) durMap.set(r.tid, r.dur);
+      }
+      if (durMap.size === 0) return;
+      setCustomPlaylists((prev) => {
+        let changed = false;
+        const next = prev.map((pl) => ({
+          ...pl,
+          tracks: pl.tracks.map((tr) => {
+            const k = tr.track_id || tr.id;
+            const d = durMap.get(k);
+            if (d && (!tr.duration || tr.duration === '0:00')) {
+              changed = true;
+              return { ...tr, duration: d };
+            }
+            return tr;
+          }),
+        }));
+        if (changed) {
+          try {
+            localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(next));
+          } catch {
+            // Ignore
+          }
+        }
+        return changed ? next : prev;
+      });
+      setLikedSongs((prev) => {
+        let changed = false;
+        const next = prev.map((tr) => {
+          const k = tr.track_id || tr.id;
+          const d = durMap.get(k);
+          if (d && (!tr.duration || tr.duration === '0:00')) {
+            changed = true;
+            return { ...tr, duration: d };
+          }
+          return tr;
+        });
+        if (changed) {
+          try {
+            localStorage.setItem('travel_moods_liked_songs', JSON.stringify(next));
+          } catch {
+            // Ignore
+          }
+        }
+        return changed ? next : prev;
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCustomPlaylist?.id, showLikedView]);
 
   const formatRelativeDateAdded = (rawDate?: string): string => {
     if (!rawDate) return 'Today';
@@ -2785,7 +2881,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                                 {isLiked ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : <Plus className="w-3.5 h-3.5" />}
                               </button>
                               <span className="text-xs text-[#b3b3b3] tabular-nums w-10 text-right shrink-0">
-                                {t.duration || '3:30'}
+                                {t.duration && t.duration !== '0:00' ? t.duration : '--:--'}
                               </span>
                               <button
                                 type="button"
@@ -2886,7 +2982,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                               {isLiked ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : <Plus className="w-3.5 h-3.5" />}
                             </button>
                             <span className="text-xs text-[#b3b3b3] tabular-nums w-10 text-right shrink-0">
-                              {t.duration || '3:30'}
+                              {t.duration && t.duration !== '0:00' ? t.duration : '--:--'}
                             </span>
                             <button
                               type="button"
@@ -4016,7 +4112,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     <h3 className="text-2xl sm:text-3xl font-black text-white truncate">
                       {selectedCollection.name}
                     </h3>
-                    <p className="text-xs text-[#b3b3b3]">{selectedCollection.tracks.length} tracks</p>
+                    <p className="text-xs text-[#b3b3b3]">{formatPlaylistStats(selectedCollection.tracks)}</p>
                     {selectedCollection.tracks.length > 0 && (
                       <button
                         type="button"
@@ -5044,8 +5140,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   Liked Songs
                 </h2>
                 <p className="text-xs sm:text-sm text-[#b3b3b3]">
-                  {user?.user_metadata?.full_name || 'Your Library'} • {likedSongs.length}{' '}
-                  {likedSongs.length === 1 ? 'song' : 'songs'}
+                  {user?.user_metadata?.full_name || 'Your Library'} • {formatPlaylistStats(likedSongs)}
                 </p>
               </div>
             </div>
@@ -5479,7 +5574,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 </h2>
                 <p className="text-xs text-[#b3b3b3]">
                   Shared by <span className="text-white font-mono">@{sharedPlaylistView.by}</span> •{' '}
-                  {sharedPlaylistView.tracks.length} songs
+                  {formatPlaylistStats(sharedPlaylistView.tracks)}
                 </p>
                 <div className="flex items-center gap-2 pt-1 flex-wrap">
                   {sharedPlaylistView.tracks.length > 0 && (
@@ -5819,7 +5914,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           {isLiked ? <Check className="w-3 h-3 stroke-[3]" /> : <Plus className="w-3 h-3" />}
                         </button>
                         <span className="text-xs font-mono text-[#b3b3b3] w-9 text-right tabular-nums">
-                          {t.duration && t.duration !== '0:00' ? t.duration : '3:30'}
+                          {t.duration && t.duration !== '0:00' ? t.duration : '--:--'}
                         </span>
                         <button
                           type="button"
