@@ -305,7 +305,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     const handleGlobalShortcut = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
         e.preventDefault();
-        const el = document.getElementById('spotify-search-input') as HTMLInputElement | null;
+        const el = document.getElementById('tm-search-input') as HTMLInputElement | null;
         if (el) {
           el.focus();
           el.select();
@@ -2040,7 +2040,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           <form ref={searchContainerRef} onSubmit={handleSearch} className="relative flex-1 max-w-[474px]">
             <Search className="w-5 h-5 text-[#b3b3b3] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
-              id="spotify-search-input"
+              id="tm-search-input"
               name="search"
               type="text"
               autoComplete="off"
@@ -2129,7 +2129,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             {/* Spotify-Style Solid Opaque Search Dropdown */}
             {showSearchDropdown && (
               <div
-                data-testid="spotify-search-dropdown"
+                data-testid="tm-search-dropdown"
                 className="absolute left-0 right-0 top-[calc(100%+8px)] bg-[#242424] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.88)] border border-white/10 z-50 overflow-hidden"
               >
                 {!searchInput.trim() ? (

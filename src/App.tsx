@@ -11,6 +11,7 @@ import {
   getOrCreateUsername,
   getCachedAuthUserSync,
   cacheAuthUserSync,
+  consumeOAuthCallbackError,
 } from './utils/supabaseClient';
 import { Track } from './types';
 import travelHeroImage from './assets/images/travel_jeep_mountain_1786438872225.jpg';
@@ -107,9 +108,14 @@ export default function App() {
       syncedUsernameForIdRef.current = cachedAtMount.id;
       getOrCreateUsername(cachedAtMount);
     }
+    const oauthErrMsg = consumeOAuthCallbackError();
     supabase.auth.getSession().then(({ data }) => {
       resolvedInitial = true;
-      syncUser(data.session?.user ?? null);
+      const sessionUser = data.session?.user ?? null;
+      syncUser(sessionUser);
+      if (oauthErrMsg && !sessionUser) {
+        openAuthWithNotice(oauthErrMsg);
+      }
     });
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_OUT') {

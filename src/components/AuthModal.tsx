@@ -505,8 +505,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
               </button>
             </form>
 
-            <p className="text-[11px] text-slate-400 text-center pt-1">
-              Travel Moods — Personal Music Player &bull;{' '}
+            <p className="text-[11px] text-slate-400 text-center pt-1 leading-relaxed">
+              Travel Moods — Personal Music Player. Google &amp; email sign-in via Supabase Auth syncs your playlists &amp; likes.{' '}
               <a
                 href={GITHUB_REPO_URL}
                 target="_blank"

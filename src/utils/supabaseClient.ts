@@ -1,4 +1,8 @@
-import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
+import {
+  createClient,
+  SupabaseClient,
+  User,
+} from '@supabase/supabase-js';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
@@ -13,7 +17,47 @@ const supabaseAnonKey =
   'sb_publishable_lTT_rRSZtabZJpQ-2grUAg_Kn_zOyfh';
 
 export const supabase: SupabaseClient | null =
-  supabaseUrl && supabaseAnonKey ? createClient(supabaseUrl, supabaseAnonKey) : null;
+  supabaseUrl && supabaseAnonKey
+    ? createClient(supabaseUrl, supabaseAnonKey, {
+        auth: {
+          flowType: 'pkce',
+          detectSessionInUrl: true,
+          persistSession: true,
+          autoRefreshToken: true,
+          storage: typeof window !== 'undefined' ? window.localStorage : undefined,
+        },
+      })
+    : null;
+
+const OAUTH_LOCK_KEY = 'travel_moods_oauth_inflight_ts';
+
+export function consumeOAuthCallbackError(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const url = new URL(window.location.href);
+    const hashRaw = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash;
+    const hashParams = new URLSearchParams(hashRaw);
+    const errCode = url.searchParams.get('error_code') || hashParams.get('error_code');
+    const err = url.searchParams.get('error') || hashParams.get('error');
+    const errDesc = url.searchParams.get('error_description') || hashParams.get('error_description');
+    if (!errCode && !err) return null;
+
+    ['error', 'error_code', 'error_description'].forEach((k) => {
+      url.searchParams.delete(k);
+      hashParams.delete(k);
+    });
+    const nextHash = hashParams.toString() ? `#${hashParams.toString()}` : '';
+    const nextSearch = url.searchParams.toString() ? `?${url.searchParams.toString()}` : '';
+    window.history.replaceState(window.history.state, '', `${url.pathname}${nextSearch}${nextHash}`);
+
+    if (errCode === 'bad_oauth_state') {
+      return 'Google sign-in session expired or was interrupted in another tab. Please tap Continue with Google again.';
+    }
+    return errDesc || err || 'Authentication failed. Please try signing in again.';
+  } catch {
+    return null;
+  }
+}
 
 const CACHED_USER_KEY = 'travel_moods_cached_user_v1';
 
@@ -151,6 +195,17 @@ export interface CustomPlaylist {
 
 export async function signInWithGoogle() {
   if (!supabase) throw new Error('Supabase is not configured');
+  if (typeof window !== 'undefined') {
+    try {
+      const prevTs = Number(window.localStorage.getItem(OAUTH_LOCK_KEY) || 0);
+      if (prevTs > 0 && Date.now() - prevTs < 2500) {
+        return;
+      }
+      window.localStorage.setItem(OAUTH_LOCK_KEY, String(Date.now()));
+    } catch {
+      // Ignore storage error
+    }
+  }
   if (isNativeCapacitor() && Capacitor.isPluginAvailable('App')) {
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
@@ -169,14 +224,16 @@ export async function signInWithGoogle() {
           // Fall through to system browser open
         }
       }
-      window.open(data.url, '_blank');
+      window.open(data.url, '_blank', 'noopener,noreferrer');
     }
     return;
   }
+  const webRedirect =
+    typeof window !== 'undefined' ? `${window.location.origin}/` : undefined;
   const { error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
-      redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+      redirectTo: webRedirect,
     },
   });
   if (error) throw error;

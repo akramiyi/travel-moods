@@ -988,7 +988,7 @@ export async function triggerTrackDownload(opts: {
     try {
       await Browser.open({ url: resolved });
     } catch {
-      window.open(resolved, '_blank');
+      window.open(resolved, '_blank', 'noopener,noreferrer');
     }
     return {
       action: 'opened_external',

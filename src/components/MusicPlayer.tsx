@@ -143,6 +143,72 @@ const AuroraBackground = React.memo(() => (
   </div>
 ));
 
+const MiniMarqueeText: React.FC<{
+  text: string;
+  trackKey: string;
+  className?: string;
+}> = React.memo(({ text, trackKey, className = '' }) => {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const measureRef = useRef<HTMLSpanElement | null>(null);
+  const [overflowPx, setOverflowPx] = useState(0);
+  const [textWidthPx, setTextWidthPx] = useState(0);
+
+  useEffect(() => {
+    const check = () => {
+      const wrap = wrapRef.current;
+      const measure = measureRef.current;
+      if (!wrap || !measure) return;
+      const w = measure.offsetWidth;
+      const c = wrap.clientWidth;
+      setTextWidthPx(w);
+      setOverflowPx(c > 0 && w > c + 2 ? w - c : 0);
+    };
+    check();
+    const rafId = window.requestAnimationFrame(check);
+    const ro =
+      typeof ResizeObserver !== 'undefined' && wrapRef.current
+        ? new ResizeObserver(check)
+        : null;
+    if (ro && wrapRef.current) ro.observe(wrapRef.current);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+    };
+  }, [text]);
+
+  const shouldScroll = overflowPx > 0;
+  const durationSec = Math.max(7, Math.min(20, Number(((textWidthPx + 44) / 28).toFixed(1))));
+
+  return (
+    <div
+      ref={wrapRef}
+      className={`spotify-mini-marquee-wrap ${shouldScroll ? 'is-scrolling' : ''} ${className}`}
+    >
+      <span
+        ref={measureRef}
+        aria-hidden="true"
+        className="invisible absolute whitespace-nowrap pointer-events-none"
+      >
+        {text}
+      </span>
+      {shouldScroll ? (
+        <span
+          key={`${trackKey}-${text}`}
+          className="spotify-mini-marquee-track"
+          style={{ '--marquee-duration': `${durationSec}s` } as React.CSSProperties}
+        >
+          <span className="pr-10">{text}</span>
+          <span className="pr-10" aria-hidden="true">
+            {text}
+          </span>
+        </span>
+      ) : (
+        <span className="block truncate">{text}</span>
+      )}
+    </div>
+  );
+});
+
 const MagicDust = React.memo(({ isPlaying }: { isPlaying: boolean }) => {
   if (!isPlaying) return null;
   const particles = Array.from({ length: 12 });
@@ -4531,12 +4597,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   transition: miniSwipeOffset ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out',
                 }}
               >
-                <p className="text-[13px] font-bold text-white truncate leading-tight">
-                  {currentTrack.title}
-                </p>
-                <p className="text-[11px] text-[#c7c7c7] truncate leading-tight mt-0.5">
-                  {currentTrack.artist}
-                </p>
+                <MiniMarqueeText
+                  text={currentTrack.title}
+                  trackKey={`${currentTrack.id}-title`}
+                  className="text-[13px] font-bold text-white leading-tight"
+                />
+                <MiniMarqueeText
+                  text={currentTrack.artist}
+                  trackKey={`${currentTrack.id}-artist`}
+                  className="text-[11px] text-[#c7c7c7] leading-tight mt-0.5"
+                />
               </div>
             </div>
           </button>
