@@ -1431,7 +1431,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         }
         if (reason === 'audioFocusLoss' || reason === 'becomingNoisy' || audioFocusLossReason === 'permanent') {
           audioFocusLossReasonRef.current = reason === 'becomingNoisy' ? 'none' : 'permanent';
-          if (reason === 'audioFocusLoss') userPausedRef.current = true;
+          if (reason === 'audioFocusLoss' || reason === 'becomingNoisy') userPausedRef.current = true;
           isPlayingRef.current = false;
           setIsPlaying(false);
           return;

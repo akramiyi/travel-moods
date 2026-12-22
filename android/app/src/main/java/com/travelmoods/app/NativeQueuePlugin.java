@@ -173,15 +173,22 @@ public class NativeQueuePlugin extends Plugin {
             @Override
             public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
                 String focusReason = NativeQueueService.getAudioFocusLossReason();
+                boolean callPending = NativeQueueService.isCallResumePending();
                 if (!playWhenReady) {
-                    if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
+                    if (callPending || "transient".equals(focusReason)) {
+                        lastPauseReason = "audioFocusLossTransient";
+                    } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
                         lastPauseReason = "becomingNoisy";
+                        NativeQueueService.setUserExplicitPause(true);
                     } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE) {
                         lastPauseReason = "remotePause";
                         NativeQueueService.setUserExplicitPause(true);
                     } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
-                        lastPauseReason = "user";
-                        NativeQueueService.setUserExplicitPause(true);
+                        if (!"none".equals(focusReason)) {
+                            lastPauseReason = mapFocusReasonForJs(focusReason);
+                        } else if (NativeQueueService.isUserPaused()) {
+                            lastPauseReason = "user";
+                        }
                     } else if (!"none".equals(focusReason)) {
                         lastPauseReason = mapFocusReasonForJs(focusReason);
                     }

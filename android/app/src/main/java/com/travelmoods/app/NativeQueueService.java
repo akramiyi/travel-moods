@@ -1,11 +1,15 @@
 package com.travelmoods.app;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
@@ -24,10 +28,14 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.telephony.PhoneStateListener;
+import android.telephony.TelephonyCallback;
+import android.telephony.TelephonyManager;
 import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
+import androidx.core.content.ContextCompat;
 import androidx.media3.common.C;
 import androidx.media3.common.ForwardingPlayer;
 import androidx.media3.common.MediaItem;
@@ -135,6 +143,10 @@ public class NativeQueueService extends MediaSessionService {
     private AudioManager audioManager;
     private AudioFocusRequest audioFocusRequest;
     private AudioDeviceCallback audioDeviceCallback;
+    private BroadcastReceiver becomingNoisyReceiver;
+    private TelephonyManager telephonyManager;
+    private Object telephonyCallbackObj;
+    private Object audioModeChangedListenerObj;
 
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -147,6 +159,11 @@ public class NativeQueueService extends MediaSessionService {
     private volatile String audioFocusLossReason = "none";
     private volatile boolean hasAudioFocus = false;
     private volatile boolean wasPlayingBeforeTransientLoss = false;
+    private volatile boolean shouldResumeAfterCall = false;
+    private volatile boolean wasInPhoneCall = false;
+    private volatile boolean lastPermanentLossWasPlaying = false;
+    private volatile long lastPermanentLossAtMs = 0L;
+    private volatile boolean internalFocusPauseInProgress = false;
     private volatile boolean pausedDueToNoisy = false;
     private volatile long pausedDueToNoisyAtMs = 0L;
     private volatile float userVolume = 1.0f;
@@ -171,6 +188,8 @@ public class NativeQueueService extends MediaSessionService {
     private volatile String apiBaseUrl = "https://travel-moods.pages.dev";
     private volatile boolean topUpInFlight = false;
     private final Runnable topUpRetryRunnable = this::triggerDeepQueueTopUpIfNeeded;
+    private final Runnable resumeAfterGainRunnable = () -> executeDelayedCallResume("AUDIOFOCUS_GAIN (500ms)");
+    private final Runnable resumeAfterCallIdleRunnable = () -> executeDelayedCallResume("CALL_STATE_IDLE (800ms)");
 
     public static void setEventListener(@Nullable ServiceEventListener listener) {
         eventListener = listener;
@@ -184,6 +203,11 @@ public class NativeQueueService extends MediaSessionService {
     public static boolean isUserPaused() {
         NativeQueueService svc = instance;
         return svc == null || svc.userExplicitPause;
+    }
+
+    public static boolean isCallResumePending() {
+        NativeQueueService svc = instance;
+        return svc != null && svc.shouldResumeAfterCall;
     }
 
     public static void setUserVolumeLevel(float volume) {
@@ -264,7 +288,11 @@ public class NativeQueueService extends MediaSessionService {
         svc.userExplicitPause = paused;
         if (paused) {
             svc.wasPlayingBeforeTransientLoss = false;
+            svc.shouldResumeAfterCall = false;
+            svc.lastPermanentLossWasPlaying = false;
             svc.pausedDueToNoisy = false;
+            svc.mainHandler.removeCallbacks(svc.resumeAfterGainRunnable);
+            svc.mainHandler.removeCallbacks(svc.resumeAfterCallIdleRunnable);
         }
     }
 
@@ -272,12 +300,24 @@ public class NativeQueueService extends MediaSessionService {
         NativeQueueService svc = instance;
         if (svc == null) return;
         svc.userExplicitPause = false;
+        svc.shouldResumeAfterCall = false;
+        svc.wasPlayingBeforeTransientLoss = false;
+        svc.lastPermanentLossWasPlaying = false;
         svc.pausedDueToNoisy = false;
         svc.audioFocusLossReason = "none";
         svc.mainHandler.post(() -> {
-            svc.requestAudioFocus();
+            svc.mainHandler.removeCallbacks(svc.resumeAfterGainRunnable);
+            svc.mainHandler.removeCallbacks(svc.resumeAfterCallIdleRunnable);
+            svc.registerTelephonyAndModeObservers();
+            svc.forceRequestAudioFocus();
             svc.applyEffectiveVolume();
         });
+    }
+
+    public static void refreshCallObservers() {
+        NativeQueueService svc = instance;
+        if (svc == null) return;
+        svc.mainHandler.post(svc::registerTelephonyAndModeObservers);
     }
 
     public static void updatePendingQueue(
@@ -427,7 +467,8 @@ public class NativeQueueService extends MediaSessionService {
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .setSeekBackIncrementMs(SEEK_STEP_MS)
                 .setSeekForwardIncrementMs(SEEK_STEP_MS)
-                .setHandleAudioBecomingNoisy(true)
+                // Handle headphone / Bluetooth disconnect manually (pause cleanly, no auto-resume)
+                .setHandleAudioBecomingNoisy(false)
                 .build();
         TrackSelectionParameters audioOnlySelection = player.getTrackSelectionParameters()
                 .buildUpon()
@@ -671,57 +712,91 @@ public class NativeQueueService extends MediaSessionService {
 
     private void setupAudioFocusAndDevices() {
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        telephonyManager = (TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
         if (audioManager == null) return;
 
         AudioManager.OnAudioFocusChangeListener focusListener = focusChange -> mainHandler.post(() -> {
             if (player == null) return;
             switch (focusChange) {
-                case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+                case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT: {
                     hasAudioFocus = false;
-                    wasPlayingBeforeTransientLoss = player.getPlayWhenReady();
+                    boolean wasPlaying = player.getPlayWhenReady() || (shouldResumeAfterCall && !userExplicitPause);
+                    wasPlayingBeforeTransientLoss = wasPlaying;
+                    shouldResumeAfterCall = wasPlaying;
+                    userExplicitPause = false;
                     audioFocusLossReason = "transient";
-                    Log.i(TAG, "audio focus changed: AUDIOFOCUS_LOSS_TRANSIENT -> pausing (wasPlaying="
-                            + wasPlayingBeforeTransientLoss + ")");
+                    mainHandler.removeCallbacks(resumeAfterGainRunnable);
+                    mainHandler.removeCallbacks(resumeAfterCallIdleRunnable);
+                    Log.i(TAG, "AUDIOFOCUS_LOSS_TRANSIENT received, pausing, shouldResume=" + shouldResumeAfterCall);
                     if (player.getPlayWhenReady()) {
-                        player.pause();
+                        pauseInternalForFocusOrCall();
                     }
                     notifyFocusChanged("transient", false);
                     break;
+                }
 
                 case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
-                    // Duck smoothly to 30% without pausing ExoPlayer (prevents lock-sound / chime cut)
+                    // Duck smoothly to 30% without pausing ExoPlayer (prevents lock-sound / notification cut)
                     audioFocusLossReason = "duck";
-                    Log.i(TAG, "audio focus changed: AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> ducking to 30% (no pause)");
+                    Log.i(TAG, "AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> ducking to 30% (no pause)");
                     animateFocusVolumeTo(0.3f);
                     notifyFocusChanged("duck", player.getPlayWhenReady());
                     break;
 
-                case AudioManager.AUDIOFOCUS_LOSS:
+                case AudioManager.AUDIOFOCUS_LOSS: {
                     hasAudioFocus = false;
-                    wasPlayingBeforeTransientLoss = false;
-                    userExplicitPause = true;
-                    audioFocusLossReason = "permanent";
-                    Log.i(TAG, "audio focus changed: AUDIOFOCUS_LOSS -> permanent pause");
-                    player.pause();
-                    abandonAudioFocus();
-                    notifyFocusChanged("permanent", false);
+                    mainHandler.removeCallbacks(resumeAfterGainRunnable);
+                    mainHandler.removeCallbacks(resumeAfterCallIdleRunnable);
+                    boolean wasPlayingNow = player.getPlayWhenReady()
+                            || wasPlayingBeforeTransientLoss
+                            || shouldResumeAfterCall;
+                    lastPermanentLossWasPlaying = wasPlayingNow && !userExplicitPause;
+                    lastPermanentLossAtMs = System.currentTimeMillis();
+
+                    if (isCallActive() || wasInPhoneCall) {
+                        wasInPhoneCall = true;
+                        shouldResumeAfterCall = wasPlayingNow && !userExplicitPause;
+                        wasPlayingBeforeTransientLoss = shouldResumeAfterCall;
+                        userExplicitPause = false;
+                        audioFocusLossReason = "transient";
+                        Log.i(TAG, "AUDIOFOCUS_LOSS (call active), pausing, shouldResume=" + shouldResumeAfterCall);
+                        if (player.getPlayWhenReady()) {
+                            pauseInternalForFocusOrCall();
+                        }
+                        notifyFocusChanged("transient", false);
+                    } else {
+                        shouldResumeAfterCall = false;
+                        wasPlayingBeforeTransientLoss = false;
+                        userExplicitPause = true;
+                        audioFocusLossReason = "permanent";
+                        Log.i(TAG, "AUDIOFOCUS_LOSS (not call), no auto-resume");
+                        player.pause();
+                        abandonAudioFocus();
+                        notifyFocusChanged("permanent", false);
+                    }
                     break;
+                }
 
                 case AudioManager.AUDIOFOCUS_GAIN:
                     hasAudioFocus = true;
-                    String prevReason = audioFocusLossReason;
-                    audioFocusLossReason = "none";
-                    Log.i(TAG, "audio focus changed: AUDIOFOCUS_GAIN (prev=" + prevReason
-                            + ") -> smoothly restoring 100% volume");
                     animateFocusVolumeTo(1.0f);
-                    if ("transient".equals(prevReason) && wasPlayingBeforeTransientLoss && !userExplicitPause) {
-                        wasPlayingBeforeTransientLoss = false;
-                        if (player.getPlaybackState() == Player.STATE_IDLE && player.getMediaItemCount() > 0) {
-                            player.prepare();
+                    if (shouldResumeAfterCall && !userExplicitPause) {
+                        if (isCallActive()) {
+                            Log.i(TAG, "AUDIOFOCUS_GAIN received while call still active -> waiting for CALL_STATE_IDLE");
+                            return;
                         }
-                        player.play();
+                        Log.i(TAG, "Call idle detected / AUDIOFOCUS_GAIN, re-requesting focus, resuming playback");
+                        mainHandler.removeCallbacks(resumeAfterGainRunnable);
+                        mainHandler.removeCallbacks(resumeAfterCallIdleRunnable);
+                        forceRequestAudioFocus();
+                        mainHandler.postDelayed(resumeAfterGainRunnable, 500L);
+                    } else {
+                        if ("duck".equals(audioFocusLossReason)) {
+                            audioFocusLossReason = "none";
+                        }
+                        Log.i(TAG, "AUDIOFOCUS_GAIN received (shouldResumeAfterCall=" + shouldResumeAfterCall + ")");
+                        notifyFocusChanged("permanent".equals(audioFocusLossReason) ? "permanent" : "none", player.getPlayWhenReady());
                     }
-                    notifyFocusChanged("none", player.getPlayWhenReady());
                     break;
             }
         });
@@ -737,17 +812,32 @@ public class NativeQueueService extends MediaSessionService {
                 .setOnAudioFocusChangeListener(focusListener, mainHandler)
                 .build();
 
-        // Auto-resume cleanly when Bluetooth earbuds / wired headset reconnects after noisy disconnect
-        audioDeviceCallback = new AudioDeviceCallback() {
+        // Manual headphone / Bluetooth disconnect handler: pause cleanly, NEVER auto-resume on reconnect
+        becomingNoisyReceiver = new BroadcastReceiver() {
             @Override
-            public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
-                if (player == null || !pausedDueToNoisy || userExplicitPause) return;
-                if (!"none".equals(audioFocusLossReason)) return;
-                if (System.currentTimeMillis() - pausedDueToNoisyAtMs > 5 * 60 * 1000L) {
-                    pausedDueToNoisy = false;
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null || !AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
                     return;
                 }
-                for (AudioDeviceInfo dev : addedDevices) {
+                mainHandler.post(() -> handleAudioBecomingNoisyPause("ACTION_AUDIO_BECOMING_NOISY"));
+            }
+        };
+        try {
+            ContextCompat.registerReceiver(
+                    this,
+                    becomingNoisyReceiver,
+                    new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                    ContextCompat.RECEIVER_EXPORTED
+            );
+        } catch (Throwable ignored) {
+        }
+
+        // Secondary BT/wired disconnect safety net (strictly no auto-resume on onAudioDevicesAdded)
+        audioDeviceCallback = new AudioDeviceCallback() {
+            @Override
+            public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+                if (player == null || !player.getPlayWhenReady()) return;
+                for (AudioDeviceInfo dev : removedDevices) {
                     int type = dev.getType();
                     if (dev.isSink() && (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
                             || type == AudioDeviceInfo.TYPE_BLE_HEADSET
@@ -755,31 +845,237 @@ public class NativeQueueService extends MediaSessionService {
                             || type == AudioDeviceInfo.TYPE_WIRED_HEADSET
                             || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
                             || type == AudioDeviceInfo.TYPE_USB_HEADSET)) {
-                        pausedDueToNoisy = false;
-                        requestAudioFocus();
-                        if (player.getPlaybackState() == Player.STATE_IDLE && player.getMediaItemCount() > 0) {
-                            player.prepare();
+                        if (!hasExternalAudioOutputConnected()) {
+                            handleAudioBecomingNoisyPause("AudioDeviceRemoved(" + type + ")");
                         }
-                        player.play();
                         break;
                     }
                 }
             }
         };
         audioManager.registerAudioDeviceCallback(audioDeviceCallback, mainHandler);
+
+        registerTelephonyAndModeObservers();
     }
 
-    private void requestAudioFocus() {
-        if (audioManager == null || hasAudioFocus) return;
+    private void handleAudioBecomingNoisyPause(String source) {
+        if (player == null) return;
+        mainHandler.removeCallbacks(resumeAfterGainRunnable);
+        mainHandler.removeCallbacks(resumeAfterCallIdleRunnable);
+        shouldResumeAfterCall = false;
+        wasPlayingBeforeTransientLoss = false;
+        lastPermanentLossWasPlaying = false;
+        pausedDueToNoisy = true;
+        pausedDueToNoisyAtMs = System.currentTimeMillis();
+        userExplicitPause = true;
+        if (player.getPlayWhenReady()) {
+            Log.i(TAG, source + " -> pausing playback (manual resume required)");
+            player.pause();
+            notifyFocusChanged("becomingNoisy", false);
+        }
+    }
+
+    private boolean hasExternalAudioOutputConnected() {
+        if (audioManager == null) return false;
         try {
-            if (audioFocusRequest != null) {
-                int res = audioManager.requestAudioFocus(audioFocusRequest);
-                if (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-                    hasAudioFocus = true;
+            AudioDeviceInfo[] outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+            for (AudioDeviceInfo dev : outputs) {
+                int type = dev.getType();
+                if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                        || type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                        || type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+                        || type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                        || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                        || type == AudioDeviceInfo.TYPE_USB_HEADSET) {
+                    return true;
                 }
             }
         } catch (Throwable ignored) {
         }
+        return false;
+    }
+
+    private void pauseInternalForFocusOrCall() {
+        if (player == null) return;
+        internalFocusPauseInProgress = true;
+        try {
+            player.pause();
+        } finally {
+            internalFocusPauseInProgress = false;
+        }
+    }
+
+    private boolean isCallActive() {
+        if (telephonyManager != null) {
+            try {
+                boolean hasPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE)
+                        == PackageManager.PERMISSION_GRANTED;
+                if (hasPerm) {
+                    @SuppressWarnings("deprecation")
+                    int callState = telephonyManager.getCallState();
+                    if (callState == TelephonyManager.CALL_STATE_RINGING
+                            || callState == TelephonyManager.CALL_STATE_OFFHOOK) {
+                        return true;
+                    }
+                }
+            } catch (SecurityException ignored) {
+            } catch (Throwable ignored) {
+            }
+        }
+        if (audioManager != null) {
+            try {
+                int mode = audioManager.getMode();
+                if (mode == AudioManager.MODE_RINGTONE
+                        || mode == AudioManager.MODE_IN_CALL
+                        || mode == AudioManager.MODE_IN_COMMUNICATION) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
+    private void registerTelephonyAndModeObservers() {
+        if (audioManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && audioModeChangedListenerObj == null) {
+            try {
+                AudioManager.OnModeChangedListener modeListener = mode -> mainHandler.post(() -> {
+                    boolean active = (mode == AudioManager.MODE_RINGTONE
+                            || mode == AudioManager.MODE_IN_CALL
+                            || mode == AudioManager.MODE_IN_COMMUNICATION);
+                    handleCallStateTransition(active, "AudioMode(" + mode + ")");
+                });
+                audioModeChangedListenerObj = modeListener;
+                audioManager.addOnModeChangedListener(ContextCompat.getMainExecutor(this), modeListener);
+            } catch (Throwable ignored) {
+                audioModeChangedListenerObj = null;
+            }
+        }
+
+        if (telephonyManager == null || telephonyCallbackObj != null) return;
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE)
+                != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                class ServiceCallStateCallback extends TelephonyCallback implements TelephonyCallback.CallStateListener {
+                    @Override
+                    public void onCallStateChanged(int state) {
+                        mainHandler.post(() -> handleCallStateTransition(
+                                state == TelephonyManager.CALL_STATE_RINGING
+                                        || state == TelephonyManager.CALL_STATE_OFFHOOK,
+                                "TelephonyCallback(" + state + ")"
+                        ));
+                    }
+                }
+                ServiceCallStateCallback cb = new ServiceCallStateCallback();
+                telephonyManager.registerTelephonyCallback(ContextCompat.getMainExecutor(this), cb);
+                telephonyCallbackObj = cb;
+            } catch (SecurityException ignored) {
+                telephonyCallbackObj = null;
+            } catch (Throwable ignored) {
+                telephonyCallbackObj = null;
+            }
+        } else {
+            try {
+                @SuppressWarnings("deprecation")
+                PhoneStateListener listener = new PhoneStateListener() {
+                    @Override
+                    public void onCallStateChanged(int state, String phoneNumber) {
+                        mainHandler.post(() -> handleCallStateTransition(
+                                state == TelephonyManager.CALL_STATE_RINGING
+                                        || state == TelephonyManager.CALL_STATE_OFFHOOK,
+                                "PhoneStateListener(" + state + ")"
+                        ));
+                    }
+                };
+                @SuppressWarnings("deprecation")
+                int listenFlag = PhoneStateListener.LISTEN_CALL_STATE;
+                telephonyManager.listen(listener, listenFlag);
+                telephonyCallbackObj = listener;
+            } catch (SecurityException ignored) {
+                telephonyCallbackObj = null;
+            } catch (Throwable ignored) {
+                telephonyCallbackObj = null;
+            }
+        }
+    }
+
+    private void handleCallStateTransition(boolean callActiveNow, String source) {
+        if (player == null) return;
+        if (callActiveNow) {
+            wasInPhoneCall = true;
+            mainHandler.removeCallbacks(resumeAfterGainRunnable);
+            mainHandler.removeCallbacks(resumeAfterCallIdleRunnable);
+
+            if (player.getPlayWhenReady()) {
+                shouldResumeAfterCall = true;
+                wasPlayingBeforeTransientLoss = true;
+                userExplicitPause = false;
+                audioFocusLossReason = "transient";
+                Log.i(TAG, "AUDIOFOCUS_LOSS_TRANSIENT / " + source + " received, pausing, shouldResume=true");
+                pauseInternalForFocusOrCall();
+                notifyFocusChanged("transient", false);
+            } else if (!shouldResumeAfterCall
+                    && lastPermanentLossWasPlaying
+                    && (System.currentTimeMillis() - lastPermanentLossAtMs) < 3500L) {
+                // OEM (e.g. ColorOS) fired AUDIOFOCUS_LOSS slightly before dialer entered RINGING/IN_CALL
+                shouldResumeAfterCall = true;
+                wasPlayingBeforeTransientLoss = true;
+                userExplicitPause = false;
+                audioFocusLossReason = "transient";
+                Log.i(TAG, source + " confirmed active call after AUDIOFOCUS_LOSS -> shouldResume=true");
+                notifyFocusChanged("transient", false);
+            }
+        } else {
+            // Confirm both telephony and VoIP/AudioMode are idle before scheduling resume
+            if (isCallActive()) return;
+            if (wasInPhoneCall) {
+                wasInPhoneCall = false;
+                if (shouldResumeAfterCall && !userExplicitPause) {
+                    Log.i(TAG, "Call idle detected (" + source + "), scheduling focus re-request & resume in 800ms");
+                    mainHandler.removeCallbacks(resumeAfterCallIdleRunnable);
+                    mainHandler.postDelayed(resumeAfterCallIdleRunnable, 800L);
+                }
+            }
+        }
+    }
+
+    private void executeDelayedCallResume(String trigger) {
+        if (player == null || !shouldResumeAfterCall || userExplicitPause || isCallActive()) {
+            return;
+        }
+        Log.i(TAG, "Call idle detected / AUDIOFOCUS_GAIN, re-requesting focus, resuming playback [" + trigger + "]");
+        shouldResumeAfterCall = false;
+        wasPlayingBeforeTransientLoss = false;
+        lastPermanentLossWasPlaying = false;
+        audioFocusLossReason = "none";
+        animateFocusVolumeTo(1.0f);
+        forceRequestAudioFocus();
+        if (player.getPlaybackState() == Player.STATE_IDLE && player.getMediaItemCount() > 0) {
+            player.prepare();
+        }
+        player.setPlayWhenReady(true);
+        player.play();
+        notifyFocusChanged("none", true);
+    }
+
+    private int forceRequestAudioFocus() {
+        if (audioManager == null || audioFocusRequest == null) return AudioManager.AUDIOFOCUS_REQUEST_FAILED;
+        try {
+            int res = audioManager.requestAudioFocus(audioFocusRequest);
+            hasAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+            return res;
+        } catch (Throwable ignored) {
+            return AudioManager.AUDIOFOCUS_REQUEST_FAILED;
+        }
+    }
+
+    private void requestAudioFocus() {
+        if (audioManager == null || hasAudioFocus) return;
+        forceRequestAudioFocus();
     }
 
     private void abandonAudioFocus() {
@@ -938,8 +1234,12 @@ public class NativeQueueService extends MediaSessionService {
     private void onSessionPause() {
         if (player == null) return;
         userExplicitPause = true;
+        shouldResumeAfterCall = false;
         wasPlayingBeforeTransientLoss = false;
+        lastPermanentLossWasPlaying = false;
         pausedDueToNoisy = false;
+        mainHandler.removeCallbacks(resumeAfterGainRunnable);
+        mainHandler.removeCallbacks(resumeAfterCallIdleRunnable);
         player.pause();
         updateLocks(false);
         updateWidgetState();
@@ -994,11 +1294,20 @@ public class NativeQueueService extends MediaSessionService {
                 if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
                     pausedDueToNoisy = true;
                     pausedDueToNoisyAtMs = System.currentTimeMillis();
-                } else if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
                     userExplicitPause = true;
+                    shouldResumeAfterCall = false;
+                } else if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                    if (!internalFocusPauseInProgress && !"transient".equals(audioFocusLossReason) && !shouldResumeAfterCall) {
+                        userExplicitPause = true;
+                        shouldResumeAfterCall = false;
+                    }
                 } else if (playWhenReady) {
                     pausedDueToNoisy = false;
                     userExplicitPause = false;
+                    shouldResumeAfterCall = false;
+                    lastPermanentLossWasPlaying = false;
+                    mainHandler.removeCallbacks(resumeAfterGainRunnable);
+                    mainHandler.removeCallbacks(resumeAfterCallIdleRunnable);
                     requestAudioFocus();
                 }
                 updateLocks(playWhenReady);
@@ -1840,16 +2149,47 @@ public class NativeQueueService extends MediaSessionService {
         mainHandler.removeCallbacks(topUpRetryRunnable);
         mainHandler.removeCallbacks(crossfadeTickRunnable);
         mainHandler.removeCallbacks(focusRampRunnable);
+        mainHandler.removeCallbacks(resumeAfterGainRunnable);
+        mainHandler.removeCallbacks(resumeAfterCallIdleRunnable);
         crossfadeTickerScheduled = false;
         focusRampScheduled = false;
         releaseAudioEffects();
         updateLocks(false);
         abandonAudioFocus();
+        if (becomingNoisyReceiver != null) {
+            try {
+                unregisterReceiver(becomingNoisyReceiver);
+            } catch (Throwable ignored) {
+            }
+            becomingNoisyReceiver = null;
+        }
         if (audioManager != null && audioDeviceCallback != null) {
             try {
                 audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);
             } catch (Throwable ignored) {
             }
+        }
+        if (audioManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && audioModeChangedListenerObj != null) {
+            try {
+                audioManager.removeOnModeChangedListener((AudioManager.OnModeChangedListener) audioModeChangedListenerObj);
+            } catch (Throwable ignored) {
+            }
+            audioModeChangedListenerObj = null;
+        }
+        if (telephonyManager != null && telephonyCallbackObj != null) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    telephonyManager.unregisterTelephonyCallback((TelephonyCallback) telephonyCallbackObj);
+                } else {
+                    @SuppressWarnings("deprecation")
+                    PhoneStateListener legacy = (PhoneStateListener) telephonyCallbackObj;
+                    @SuppressWarnings("deprecation")
+                    int none = PhoneStateListener.LISTEN_NONE;
+                    telephonyManager.listen(legacy, none);
+                }
+            } catch (Throwable ignored) {
+            }
+            telephonyCallbackObj = null;
         }
         if (connectivityManager != null && networkCallback != null) {
             try {
