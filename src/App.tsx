@@ -77,6 +77,7 @@ export default function App() {
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [openNowPlayingNonce, setOpenNowPlayingNonce] = useState(0);
   const [isNowPlayingOpen, setIsNowPlayingOpen] = useState(false);
+  const [hideMusicMobileHeader, setHideMusicMobileHeader] = useState(false);
   const [menuAction, setMenuAction] = useState<{ type: 'profile' | 'recents' | 'liked' | 'admin'; nonce: number } | null>(null);
 
   const openAuthWithNotice = (msg?: string) => {
@@ -169,6 +170,7 @@ export default function App() {
 
   const handleTabChange = useCallback((tab: 'moods' | 'music') => {
     setActiveTab(tab);
+    if (tab !== 'music') setHideMusicMobileHeader(false);
     const targetPath = tab === 'music' ? '/music' : '/moods';
     if (typeof window !== 'undefined' && window.location.pathname !== targetPath) {
       window.history.pushState({ tmGuard: true }, '', targetPath);
@@ -306,7 +308,7 @@ export default function App() {
 
       {/* Top Header Navbar with Moods | Music Toggle */}
       <Navbar
-        isHidden={activeTab === 'moods' && isZenMode}
+        isHidden={(activeTab === 'moods' && isZenMode) || (activeTab === 'music' && hideMusicMobileHeader)}
         activeTab={activeTab}
         onTabChange={handleTabChange}
         user={user}
@@ -338,6 +340,7 @@ export default function App() {
           user={user}
           menuAction={menuAction}
           onTabChange={setActiveTab}
+          onMobileHeaderHiddenChange={setHideMusicMobileHeader}
           onOpenAuth={() => openAuthWithNotice()}
           onOpenNowPlaying={() => setOpenNowPlayingNonce((n) => n + 1)}
           onRequireAuth={openAuthWithNotice}

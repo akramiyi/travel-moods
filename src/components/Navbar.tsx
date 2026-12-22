@@ -43,10 +43,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   return (
     <header
       aria-hidden={isHidden}
-      className={`fixed top-0 left-0 right-0 z-40 pl-[max(0.625rem,var(--tm-safe-left))] pr-[max(0.625rem,var(--tm-safe-right))] sm:pl-[max(1.5rem,var(--tm-safe-left))] sm:pr-[max(1.5rem,var(--tm-safe-right))] pt-[max(0.65rem,var(--tm-safe-top))] [@media(max-height:500px)]:pt-[max(0.35rem,var(--tm-safe-top))] pb-2.5 [@media(max-height:500px)]:pb-1.5 flex items-center justify-between gap-1.5 sm:gap-3 text-white font-sans transition-opacity duration-500 ${
+      className={`fixed top-0 left-0 right-0 z-40 pl-[max(0.625rem,var(--tm-safe-left))] pr-[max(0.625rem,var(--tm-safe-right))] sm:pl-[max(1.5rem,var(--tm-safe-left))] sm:pr-[max(1.5rem,var(--tm-safe-right))] pt-[max(0.65rem,var(--tm-safe-top))] [@media(max-height:500px)]:pt-[max(0.35rem,var(--tm-safe-top))] pb-2.5 [@media(max-height:500px)]:pb-1.5 flex items-center justify-between gap-1.5 sm:gap-3 text-white font-sans ${
         activeTab === 'music'
-          ? 'lg:hidden bg-[#0c0e0e]/88 backdrop-blur-xl pointer-events-none '
-          : 'bg-gradient-to-b from-slate-950/65 via-slate-950/25 to-transparent backdrop-blur-sm '
+          ? 'lg:hidden bg-[#0c0e0e]/88 backdrop-blur-xl pointer-events-none transition-opacity duration-100 '
+          : 'bg-gradient-to-b from-slate-950/65 via-slate-950/25 to-transparent backdrop-blur-sm transition-opacity duration-500 '
       }${
         isHidden ? 'opacity-0 pointer-events-none invisible' : activeTab === 'music' ? 'opacity-100 visible' : 'opacity-100 pointer-events-auto visible'
       }`}
