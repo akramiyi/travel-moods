@@ -69,6 +69,8 @@ import {
   List,
   History,
   SlidersHorizontal,
+  Cookie,
+  Shield,
 } from 'lucide-react';
 import {
   GITHUB_RELEASES_URL,
@@ -584,13 +586,55 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     return () => mq.removeEventListener?.('change', onChange);
   }, []);
 
+  const [cookieNoticeDismissed, setCookieNoticeDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('tm_cookie_notice_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [legalModalTab, setLegalModalTab] = useState<'partners' | 'cookies' | null>(null);
+  const [analyticsStorageEnabled, setAnalyticsStorageEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('tm_pref_analytics_storage') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [personalizationStorageEnabled, setPersonalizationStorageEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('tm_pref_personalization_storage') !== '0';
+    } catch {
+      return true;
+    }
+  });
+
+  const dismissCookieBanner = useCallback(() => {
+    setCookieNoticeDismissed(true);
+    try {
+      localStorage.setItem('tm_cookie_notice_dismissed', '1');
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
   const hasActiveTrack = Boolean(activeTrack && activeTrack.id !== 'placeholder');
-  const showLoggedOutPreview = !user && !hasActiveTrack;
+  const showCookieBanner = !isNativeCapacitor() && !cookieNoticeDismissed;
+  const showLoggedOutPreview = !user && !hasActiveTrack && !showCookieBanner;
+  const hasBottomBanner = showCookieBanner || showLoggedOutPreview;
   const desktopOverlayPosClass = `${
     rightSidebarCollapsed
       ? 'lg:right-2 xl:right-[var(--tm-right,44px)]'
       : 'lg:right-2 xl:right-[var(--tm-right,296px)]'
-  } ${hasActiveTrack ? 'lg:bottom-[72px]' : showLoggedOutPreview ? 'lg:bottom-[76px]' : 'lg:bottom-2'}`;
+  } ${
+    hasActiveTrack && showCookieBanner
+      ? 'lg:bottom-[142px]'
+      : hasActiveTrack
+      ? 'lg:bottom-[72px]'
+      : hasBottomBanner
+      ? 'lg:bottom-[76px]'
+      : 'lg:bottom-2'
+  }`;
 
   useEffect(() => {
     const leftPx = (sidebarCollapsed ? 72 : leftSidebarWidth) + 16;
@@ -2861,7 +2905,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           } as React.CSSProperties
         }
         className={`lg:fixed lg:inset-x-0 lg:top-16 lg:bottom-0 lg:bg-black lg:px-2 lg:flex lg:gap-2 ${
-          hasActiveTrack || showLoggedOutPreview ? 'lg:pb-[76px]' : 'lg:pb-2'
+          hasActiveTrack || hasBottomBanner ? 'lg:pb-[76px]' : 'lg:pb-2'
         }`}
       >
         {/* Left "Your Library" Sidebar (Resizable 180-420px or 72px collapsed, #121212) */}
@@ -3140,6 +3184,20 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 <div className="flex flex-wrap gap-x-4 gap-y-1.5 leading-relaxed">
                   <button
                     type="button"
+                    onClick={() => setLegalModalTab('partners')}
+                    className="hover:text-white cursor-pointer"
+                  >
+                    Our Partners
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLegalModalTab('cookies')}
+                    className="hover:text-white cursor-pointer"
+                  >
+                    Cookies
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => {
                       closeAllSubViews();
                       setShowToolsView(true);
@@ -3212,7 +3270,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         >
           <div
             className={`max-w-[1600px] mx-auto px-3.5 sm:px-5 pt-3.5 sm:pt-5 ${
-              showLoggedOutPreview ? 'pb-[calc(var(--tm-content-pb)+58px)]' : 'pb-[var(--tm-content-pb)]'
+              hasBottomBanner ? 'pb-[calc(var(--tm-content-pb)+68px)]' : 'pb-[var(--tm-content-pb)]'
             } lg:pb-10 space-y-6 ${
               showLikedView ||
               showDownloadedView ||
@@ -3686,7 +3744,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
           return (
           <>
-        {user && quickPicksSection}
+        {quickPicksSection}
 
         {/* Personalized Shelves (Logged-in / Followed Artists / Onboarding) */}
         {followedArtistsTracks.length > 0 && (
@@ -3901,7 +3959,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         </section>
 
         {user && popularArtistsSection}
-        {!user && quickPicksSection}
 
         {/* 6. Radio & Charts Horizontal Shelf */}
         <section className="space-y-3">
@@ -4008,7 +4065,21 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               Personal web &amp; Android audio streaming player project.
             </p>
           </div>
-          <div className="flex items-center gap-4 shrink-0">
+          <div className="flex flex-wrap items-center gap-4 shrink-0">
+            <button
+              type="button"
+              onClick={() => setLegalModalTab('partners')}
+              className="text-white/80 hover:text-white underline underline-offset-4 cursor-pointer transition-colors"
+            >
+              Our Partners
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalModalTab('cookies')}
+              className="text-white/80 hover:text-white underline underline-offset-4 cursor-pointer transition-colors"
+            >
+              Cookie Policy
+            </button>
             <a
               href={GITHUB_REPO_URL}
               target="_blank"
@@ -8126,7 +8197,286 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         />
       )}
 
-      {/* Spotify-Style Sticky Preview Banner (Logged-Out Users Only, When No Track Active) */}
+      {/* Spotify-Style White Bottom Cookie Notice Bar (First Visit, Before Preview Banner) */}
+      {showCookieBanner && (
+        <div
+          role="region"
+          aria-label="Cookie notice"
+          className={`fixed inset-x-0 z-50 bg-white text-[#121212] border-t border-black/10 shadow-[0_-8px_30px_rgba(0,0,0,0.45)] px-4 sm:px-6 py-3 sm:py-3.5 ${
+            hasActiveTrack
+              ? 'bottom-[calc(var(--tm-nav-h)+var(--tm-safe-bottom)+64px)] lg:bottom-[76px]'
+              : 'bottom-[calc(var(--tm-nav-h)+var(--tm-safe-bottom))] lg:bottom-0'
+          }`}
+        >
+          <div className="max-w-[1600px] mx-auto flex items-start sm:items-center justify-between gap-4">
+            <p className="text-[12px] sm:text-[13px] leading-snug text-[#1f1f1f]">
+              We and{' '}
+              <button
+                type="button"
+                onClick={() => setLegalModalTab('partners')}
+                className="font-bold text-black underline underline-offset-2 hover:text-[#1aa34a] cursor-pointer"
+              >
+                our partners
+              </button>{' '}
+              use cookies and browser storage to personalize your experience, keep your library and playback queue working, and improve app reliability. By using our website and services, you agree to our use of cookies as described in our{' '}
+              <button
+                type="button"
+                onClick={() => setLegalModalTab('cookies')}
+                className="font-bold text-black underline underline-offset-2 hover:text-[#1aa34a] cursor-pointer"
+              >
+                Cookie Policy.
+              </button>
+            </p>
+            <button
+              type="button"
+              aria-label="Close cookie banner"
+              onClick={dismissCookieBanner}
+              className="w-8 h-8 -mr-1 rounded-full flex items-center justify-center text-[#3f3f3f] hover:text-black hover:bg-black/10 shrink-0 cursor-pointer transition-colors"
+              title="Close cookie notice"
+            >
+              <X className="w-4 h-4 stroke-[2.2]" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Working "Our Partners" & "Cookie Policy" Modal */}
+      {legalModalTab && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={legalModalTab === 'partners' ? 'Service Partners' : 'Cookie Policy'}
+          onClick={() => setLegalModalTab(null)}
+          className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-2xl bg-[#181818] border border-white/10 text-white shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+          >
+            <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-full bg-[#1ed760]/15 text-[#1ed760] flex items-center justify-center shrink-0">
+                  {legalModalTab === 'partners' ? (
+                    <Shield className="w-4 h-4" />
+                  ) : (
+                    <Cookie className="w-4 h-4" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-white leading-tight">
+                    {legalModalTab === 'partners'
+                      ? 'Service & Streaming Partners'
+                      : 'Cookie & Storage Policy'}
+                  </h3>
+                  <p className="text-xs text-[#b3b3b3]">Travel Moods — Personal Music Player</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close modal"
+                onClick={() => setLegalModalTab(null)}
+                className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/15 flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-5 pt-3 flex items-center gap-2 border-b border-white/10 pb-3">
+              <button
+                type="button"
+                onClick={() => setLegalModalTab('cookies')}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
+                  legalModalTab === 'cookies'
+                    ? 'bg-[#1ed760] text-black'
+                    : 'bg-[#242424] text-[#b3b3b3] hover:text-white'
+                }`}
+              >
+                Cookie Policy
+              </button>
+              <button
+                type="button"
+                onClick={() => setLegalModalTab('partners')}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
+                  legalModalTab === 'partners'
+                    ? 'bg-[#1ed760] text-black'
+                    : 'bg-[#242424] text-[#b3b3b3] hover:text-white'
+                }`}
+              >
+                Our Partners
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 overflow-y-auto text-sm text-[#d4d4d4]">
+              {legalModalTab === 'cookies' ? (
+                <>
+                  <p className="text-xs text-[#b3b3b3] leading-relaxed">
+                    Travel Moods uses browser cookies and local storage strictly to power audio playback, account sessions, offline caching, and your taste preferences. No third-party ad networks are used.
+                  </p>
+                  <div className="rounded-xl bg-[#222222] p-3.5 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-white text-xs sm:text-sm">
+                        Strictly Necessary Storage
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-[#1ed760]/15 text-[#1ed760] text-[10px] font-bold">
+                        Always Active
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#a7a7a7] leading-relaxed">
+                      Maintains optional Supabase authentication sessions, active playback queue, volume/repeat mode, and cookie notice state.
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl bg-[#222222] p-3.5 flex items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <p className="font-bold text-white text-xs sm:text-sm">
+                        Personalization &amp; Listening Taste
+                      </p>
+                      <p className="text-xs text-[#a7a7a7] leading-relaxed">
+                        Saves preferred languages, moods, followed artists, and recently played tracks locally for better recommendations.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={personalizationStorageEnabled}
+                      aria-label="Toggle personalization storage"
+                      onClick={() => {
+                        const next = !personalizationStorageEnabled;
+                        setPersonalizationStorageEnabled(next);
+                        try {
+                          localStorage.setItem('tm_pref_personalization_storage', next ? '1' : '0');
+                        } catch {
+                          // Ignore
+                        }
+                      }}
+                      className={`w-10 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer ${
+                        personalizationStorageEnabled ? 'bg-[#1ed760]' : 'bg-white/20'
+                      }`}
+                    >
+                      <span
+                        className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                          personalizationStorageEnabled ? 'translate-x-4' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="rounded-xl bg-[#222222] p-3.5 flex items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <p className="font-bold text-white text-xs sm:text-sm">
+                        Performance &amp; Catalog Caching
+                      </p>
+                      <p className="text-xs text-[#a7a7a7] leading-relaxed">
+                        Temporarily caches recommendations, canvas video URLs, and lyrics so transitions stay fast and reliable.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={analyticsStorageEnabled}
+                      aria-label="Toggle performance caching"
+                      onClick={() => {
+                        const next = !analyticsStorageEnabled;
+                        setAnalyticsStorageEnabled(next);
+                        try {
+                          localStorage.setItem('tm_pref_analytics_storage', next ? '1' : '0');
+                        } catch {
+                          // Ignore
+                        }
+                      }}
+                      className={`w-10 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer ${
+                        analyticsStorageEnabled ? 'bg-[#1ed760]' : 'bg-white/20'
+                      }`}
+                    >
+                      <span
+                        className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                          analyticsStorageEnabled ? 'translate-x-4' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs text-[#b3b3b3] leading-relaxed">
+                    Travel Moods connects only to the services required for audio streaming, lyrics, optional cloud sync, and hosting:
+                  </p>
+                  {[
+                    {
+                      name: 'JioSaavn Audio & Cover CDN',
+                      domain: 'aac.saavncdn.com / c.saavncdn.com',
+                      desc: 'Delivers 320kbps audio streams, HD artwork, search catalog, and artist metadata.',
+                    },
+                    {
+                      name: 'Supabase Authentication & Database',
+                      domain: 'supabase.co',
+                      desc: 'Handles optional user login/OAuth sessions, saved playlists, public profiles, and artist follows.',
+                    },
+                    {
+                      name: 'LRCLIB Synced Lyrics',
+                      domain: 'lrclib.net',
+                      desc: 'Provides time-synced LRC and plain song lyrics for Now Playing view.',
+                    },
+                    {
+                      name: 'iTunes Visual Metadata Lookup',
+                      domain: 'itunes.apple.com',
+                      desc: 'Optional fallback lookup for looping track preview visuals when available.',
+                    },
+                    {
+                      name: 'Cloudflare Pages & GitHub',
+                      domain: 'github.com/akramiyi/travel-moods',
+                      desc: 'Hosts web application assets, serverless /api/music routes, and Android APK releases.',
+                    },
+                  ].map((partner) => (
+                    <div
+                      key={partner.name}
+                      className="rounded-xl bg-[#222222] p-3.5 space-y-1 border border-white/5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-bold text-white text-xs sm:text-sm">{partner.name}</p>
+                        <span className="text-[11px] font-mono text-[#1ed760] truncate">
+                          {partner.domain}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#a7a7a7] leading-relaxed">{partner.desc}</p>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-white/10 bg-[#141414] flex flex-wrap items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setLegalModalTab(null)}
+                className="px-4 py-2 rounded-full border border-white/20 hover:border-white text-xs font-bold text-white cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPersonalizationStorageEnabled(true);
+                  setAnalyticsStorageEnabled(true);
+                  try {
+                    localStorage.setItem('tm_pref_personalization_storage', '1');
+                    localStorage.setItem('tm_pref_analytics_storage', '1');
+                  } catch {
+                    // Ignore
+                  }
+                  dismissCookieBanner();
+                  setLegalModalTab(null);
+                }}
+                className="px-5 py-2 rounded-full bg-[#1ed760] hover:brightness-110 text-black text-xs font-bold cursor-pointer"
+              >
+                Accept &amp; Continue
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Spotify-Style Sticky Preview Banner (Logged-Out Users Only, When No Track Active & Cookie Notice Closed) */}
       {showLoggedOutPreview && (
         <>
           <div
