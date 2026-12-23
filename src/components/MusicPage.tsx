@@ -570,7 +570,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [addRecLimit, setAddRecLimit] = useState(8);
   const [extraRecSongs, setExtraRecSongs] = useState<Track[]>([]);
   const [loadingMoreRecs, setLoadingMoreRecs] = useState(false);
-  const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false);
+  const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(true);
   const [isXlViewport, setIsXlViewport] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 1280px)').matches : true
   );
@@ -588,7 +588,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const showLoggedOutPreview = !user && !hasActiveTrack;
   const desktopOverlayPosClass = `${
     rightSidebarCollapsed
-      ? 'lg:right-2 xl:right-[var(--tm-right,48px)]'
+      ? 'lg:right-2 xl:right-[var(--tm-right,44px)]'
       : 'lg:right-2 xl:right-[var(--tm-right,296px)]'
   } ${hasActiveTrack ? 'lg:bottom-[72px]' : showLoggedOutPreview ? 'lg:bottom-[76px]' : 'lg:bottom-2'}`;
 
@@ -598,7 +598,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       ? 296
       : !rightSidebarCollapsed && (hasActiveTrack || isXlViewport)
       ? rightSidebarWidth + 16
-      : 48;
+      : 44;
     document.documentElement.style.setProperty('--tm-left', `${leftPx}px`);
     document.documentElement.style.setProperty('--tm-right', `${rightPx}px`);
   }, [sidebarCollapsed, leftSidebarWidth, rightSidebarCollapsed, rightSidebarWidth, showAddToPlaylist, hasActiveTrack, isXlViewport]);
@@ -2788,7 +2788,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               <span>Install App</span>
             </a>
           )}
-          {rightSidebarCollapsed && (hasActiveTrack || isXlViewport) && (
+          {user && rightSidebarCollapsed && hasActiveTrack && (
             <button
               type="button"
               aria-label="Open Now Playing panel"
@@ -2851,7 +2851,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             '--tm-right':
               !rightSidebarCollapsed && (hasActiveTrack || isXlViewport)
                 ? `${rightSidebarWidth + 16}px`
-                : '48px',
+                : '44px',
           } as React.CSSProperties
         }
         className={`lg:fixed lg:inset-x-0 lg:top-16 lg:bottom-0 lg:bg-black lg:px-2 lg:flex lg:gap-2 ${
@@ -3205,7 +3205,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           className="fixed inset-x-0 top-0 pt-[var(--tm-mobile-header-h)] bottom-0 [@media(max-height:500px)]:top-0 [@media(max-height:500px)]:pt-[var(--tm-mobile-header-h)] z-20 lg:static lg:pt-0 lg:flex-1 lg:min-w-0 lg:rounded-lg bg-gradient-to-b from-[#10494c]/35 via-[#121212] to-[#121212] overflow-y-auto"
         >
           <div
-            className={`max-w-6xl mx-auto px-3.5 sm:px-5 pt-3.5 sm:pt-5 ${
+            className={`max-w-[1600px] mx-auto px-3.5 sm:px-5 pt-3.5 sm:pt-5 ${
               showLoggedOutPreview ? 'pb-[calc(var(--tm-content-pb)+58px)]' : 'pb-[var(--tm-content-pb)]'
             } lg:pb-10 space-y-6 ${
               showLikedView ||
@@ -4029,15 +4029,23 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         {/* Right Sidebar (Now Playing View OR Logged-Out/Empty "Find something to play" Card) */}
         {(hasActiveTrack || isXlViewport) && (
           rightSidebarCollapsed ? (
-            <button
-              type="button"
-              aria-label="Open Now Playing View"
-              onClick={() => setRightSidebarCollapsed(false)}
-              className="hidden xl:flex w-8 shrink-0 bg-[#121212] hover:bg-[#1f1f1f] rounded-lg items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
-              title="Show Now Playing view"
-            >
-              <ChevronLeft className="w-5 h-5" />
-            </button>
+            <div className="hidden xl:flex relative z-30 group shrink-0 items-center justify-center">
+              <button
+                type="button"
+                aria-label="Show Now Playing view"
+                onClick={() => setRightSidebarCollapsed(false)}
+                className="w-7 h-full rounded-lg bg-[#121212]/90 hover:bg-[#1f1f1f] flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
+                title="Show Now Playing view"
+              >
+                <ChevronLeft className="w-5 h-5" />
+              </button>
+              <span
+                role="tooltip"
+                className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute right-9 top-1/2 -translate-y-1/2 z-40 px-3 py-1.5 rounded-md bg-[#282828] text-white text-xs font-bold whitespace-nowrap shadow-[0_8px_24px_rgba(0,0,0,0.65)] border border-white/10"
+              >
+                Show Now Playing view
+              </span>
+            </div>
           ) : !hasActiveTrack ? (
             <>
               <div
