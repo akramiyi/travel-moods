@@ -228,8 +228,11 @@ export async function signInWithGoogle() {
     }
     return;
   }
-  const webRedirect =
-    typeof window !== 'undefined' ? `${window.location.origin}/` : undefined;
+  const webOrigin =
+    typeof window !== 'undefined' && window.location.protocol.startsWith('http')
+      ? window.location.origin
+      : DEFAULT_APP_ORIGIN.replace(/\/+$/, '');
+  const webRedirect = `${webOrigin}/music`;
   const { error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
@@ -248,7 +251,17 @@ export async function signInWithEmail(email: string, password: string) {
 
 export async function signUpWithEmail(email: string, password: string) {
   if (!supabase) throw new Error('Supabase is not configured');
-  const { data, error } = await supabase.auth.signUp({ email, password });
+  const webOrigin =
+    !isNativeCapacitor() && typeof window !== 'undefined' && window.location.protocol.startsWith('http')
+      ? window.location.origin
+      : DEFAULT_APP_ORIGIN.replace(/\/+$/, '');
+  const { data, error } = await supabase.auth.signUp({
+    email,
+    password,
+    options: {
+      emailRedirectTo: `${webOrigin}/music`,
+    },
+  });
   if (error) throw error;
   return data.user;
 }

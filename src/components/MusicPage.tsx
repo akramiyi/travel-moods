@@ -615,7 +615,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   // Sync browser URL bar with current Spotify-style view (/playlist/:id, /collection/tracks, /album/:id, /artist/:id, /recents, /search/:q, /music)
   useEffect(() => {
     if (typeof window === 'undefined' || !routeReadyRef.current) return;
-    if (window.location.search.includes('song=') || window.location.search.includes('playlist=')) {
+    if (
+      window.location.search.includes('song=') ||
+      window.location.search.includes('playlist=') ||
+      window.location.search.includes('code=') ||
+      window.location.search.includes('error=') ||
+      window.location.search.includes('error_code=') ||
+      window.location.hash.includes('access_token=')
+    ) {
       return;
     }
     if (window.location.pathname.toLowerCase().startsWith('/moods')) {
