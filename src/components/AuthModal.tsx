@@ -1,5 +1,18 @@
-import React, { useState, useEffect } from 'react';
-import { X, Mail, Lock, LogOut, Loader2, User as UserIcon, RefreshCw, Check, Users, Sparkles, SlidersHorizontal } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  X,
+  Mail,
+  Lock,
+  LogOut,
+  Loader2,
+  RefreshCw,
+  Check,
+  Users,
+  Sparkles,
+  SlidersHorizontal,
+  AudioWaveform,
+  Smartphone,
+} from 'lucide-react';
 import {
   User,
   signInWithGoogle,
@@ -19,14 +32,25 @@ interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   user: User | null;
+  initialMode?: 'signin' | 'signup';
   notice?: string | null;
   onNavigateMenu?: (type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools' | 'taste') => void;
 }
 
-export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, notice, onNavigateMenu }) => {
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+export const AuthModal: React.FC<AuthModalProps> = ({
+  isOpen,
+  onClose,
+  user,
+  initialMode = 'signin',
+  notice,
+  onNavigateMenu,
+}) => {
+  const [mode, setMode] = useState<'signin' | 'signup'>(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordStep, setPasswordStep] = useState(false);
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
@@ -82,6 +106,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
     };
   }, []);
 
+  useEffect(() => {
+    if (isOpen) {
+      setMode(initialMode);
+      setPasswordStep(false);
+      setErrorMsg(null);
+      setInfoMsg(null);
+    }
+  }, [isOpen, initialMode]);
+
   const wasSignedOutWhileOpenRef = React.useRef(false);
   useEffect(() => {
     if (isOpen && !user) {
@@ -131,18 +164,30 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
-    if (!email.trim() || password.length < 6) {
-      setErrorMsg('Valid email aur kam se kam 6-character password daalein.');
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setErrorMsg('Please enter a valid email address.');
+      emailInputRef.current?.focus();
+      return;
+    }
+    if (!passwordStep) {
+      setPasswordStep(true);
+      window.requestAnimationFrame(() => passwordInputRef.current?.focus());
+      return;
+    }
+    if (password.length < 6) {
+      setErrorMsg('Please enter a password with at least 6 characters.');
+      passwordInputRef.current?.focus();
       return;
     }
     setLoading(true);
     try {
       if (mode === 'signin') {
-        await signInWithEmail(email.trim(), password);
+        await signInWithEmail(trimmedEmail, password);
         onClose();
       } else {
-        await signUpWithEmail(email.trim(), password);
-        setInfoMsg('Account created! Agar email confirmation ON hai toh apna inbox check karein.');
+        await signUpWithEmail(trimmedEmail, password);
+        setInfoMsg('Account created! If email confirmation is enabled, please check your inbox.');
       }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Authentication failed');
@@ -436,100 +481,87 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[110] bg-black/75 flex items-center justify-center p-4"
+      className="fixed inset-0 z-[110] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={mode === 'signin' ? 'Welcome back' : 'Sign up free'}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-2xl bg-[#121212] border border-white/15 p-6 text-white shadow-2xl space-y-5"
+        className="relative w-full max-w-[420px] rounded-2xl bg-[#121212] border border-white/10 px-6 py-7 sm:px-8 sm:py-8 text-white shadow-[0_24px_72px_rgba(0,0,0,0.85)] space-y-5 my-auto"
       >
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <UserIcon className="w-5 h-5 text-[#1ed760]" />
-            <h2 className="text-lg font-bold">
-              {mode === 'signin' ? 'Sign In to Travel Moods' : 'Create Account'}
-            </h2>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close auth modal"
+          className="absolute top-4 right-4 p-2 rounded-full text-[#a7a7a7] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+        >
+          <X className="w-4 h-4" />
+        </button>
+
+        {/* Centered Brand Emblem & Spotify Accounts-style Headline */}
+        <div className="flex flex-col items-center text-center space-y-3 pt-1">
+          <div className="w-11 h-11 rounded-full bg-white text-black flex items-center justify-center shadow-lg">
+            <AudioWaveform className="w-5 h-5" strokeWidth={2.5} />
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close auth modal"
-            className="p-1.5 rounded-full text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <h2 className="text-2xl sm:text-[32px] font-black tracking-tight leading-tight font-['Poppins',sans-serif]">
+            {mode === 'signin' ? 'Welcome back' : 'Sign up free'}
+          </h2>
         </div>
 
         {notice && (
-          <div className="px-3.5 py-2.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-xs font-medium text-amber-200">
+          <div className="px-3.5 py-2.5 rounded-lg bg-amber-500/15 border border-amber-400/35 text-xs font-medium text-amber-200">
             {notice}
           </div>
         )}
 
-        {(
-          <div className="space-y-4">
-            <button
-              type="button"
-              onClick={handleGoogle}
-              disabled={loading}
-              className="w-full py-2.5 px-4 rounded-xl bg-white text-black hover:bg-slate-200 font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <span>Continue with Google</span>
-            </button>
+        <form onSubmit={handleEmailSubmit} autoComplete="on" className="space-y-3">
+          <div className="space-y-1.5 text-left">
+            <label htmlFor="auth-username" className="block text-xs font-bold text-white">
+              Email
+            </label>
+            <input
+              ref={emailInputRef}
+              id="auth-username"
+              name="username"
+              type="email"
+              inputMode="email"
+              autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              required
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (errorMsg) setErrorMsg(null);
+              }}
+              placeholder="name@domain.com"
+              className="w-full px-3.5 py-3 rounded-md bg-[#121212] border border-[#727272] hover:border-white focus:border-white text-sm text-white placeholder:text-[#7c7c7c] focus:outline-none transition-colors"
+            />
+          </div>
 
-            <div className="flex items-center gap-2 text-[11px] font-mono text-slate-500">
-              <span className="flex-1 h-px bg-white/10" />
-              <span>OR EMAIL</span>
-              <span className="flex-1 h-px bg-white/10" />
-            </div>
-
-            <div className="flex rounded-xl bg-white/5 p-1 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('signin');
-                  setErrorMsg(null);
-                }}
-                className={`flex-1 py-1.5 rounded-lg cursor-pointer ${
-                  mode === 'signin' ? 'bg-white/15 text-white' : 'text-slate-400'
-                }`}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('signup');
-                  setErrorMsg(null);
-                }}
-                className={`flex-1 py-1.5 rounded-lg cursor-pointer ${
-                  mode === 'signup' ? 'bg-white/15 text-white' : 'text-slate-400'
-                }`}
-              >
-                Sign Up
-              </button>
-            </div>
-
-            <form onSubmit={handleEmailSubmit} autoComplete="on" className="space-y-3">
-              <div className="relative">
-                <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  id="auth-username"
-                  name="username"
-                  type="email"
-                  inputMode="email"
-                  autoComplete="username"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Email address"
-                  className="w-full pl-10 pr-3 py-2.5 rounded-xl bg-white/5 border border-white/15 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
-                />
+          {passwordStep && (
+            <div className="space-y-1.5 text-left">
+              <div className="flex items-center justify-between">
+                <label htmlFor="auth-password" className="block text-xs font-bold text-white">
+                  Password
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPasswordStep(false);
+                    setPassword('');
+                    setErrorMsg(null);
+                  }}
+                  className="text-[11px] font-semibold text-[#a7a7a7] hover:text-white underline cursor-pointer"
+                >
+                  Change
+                </button>
               </div>
               <div className="relative">
-                <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Lock className="w-4 h-4 text-[#7c7c7c] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
+                  ref={passwordInputRef}
                   id="auth-password"
                   name="password"
                   type="password"
@@ -537,25 +569,123 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
                   required
                   minLength={6}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
                   placeholder="Password (min 6 chars)"
-                  className="w-full pl-10 pr-3 py-2.5 rounded-xl bg-white/5 border border-white/15 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
+                  className="w-full pl-10 pr-3.5 py-3 rounded-md bg-[#121212] border border-[#727272] hover:border-white focus:border-white text-sm text-white placeholder:text-[#7c7c7c] focus:outline-none transition-colors"
                 />
               </div>
+            </div>
+          )}
 
-              {errorMsg && <p className="text-xs text-red-400">{errorMsg}</p>}
-              {infoMsg && <p className="text-xs text-emerald-400">{infoMsg}</p>}
+          {errorMsg && <p className="text-xs text-red-400 font-medium">{errorMsg}</p>}
+          {infoMsg && <p className="text-xs text-[#1ed760] font-medium">{infoMsg}</p>}
 
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>{mode === 'signin' ? 'Sign In' : 'Create Account'}</span>
-              </button>
-            </form>
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full py-3 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] active:scale-[0.98] text-black font-extrabold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
+          >
+            {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+            <span>
+              {!passwordStep
+                ? 'Continue'
+                : mode === 'signin'
+                ? 'Log in'
+                : 'Create account'}
+            </span>
+          </button>
+        </form>
 
+        <div className="flex items-center gap-3 text-xs font-bold text-[#a7a7a7]">
+          <span className="flex-1 h-px bg-white/15" />
+          <span>or</span>
+          <span className="flex-1 h-px bg-white/15" />
+        </div>
+
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            onClick={handleGoogle}
+            disabled={loading}
+            className="relative w-full py-2.5 px-5 rounded-full border border-[#727272] hover:border-white bg-transparent text-white font-bold text-sm flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              className="w-4 h-4 absolute left-4"
+            >
+              <path
+                fill="#EA4335"
+                d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.6-2.5C16.8 3.5 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.8 9.1-9.2 0-.6-.1-1.1-.2-1.6H12z"
+              />
+              <path
+                fill="#34A853"
+                d="M3.6 7.4l3.2 2.3C7.7 7.8 9.7 6.5 12 6.5c1.9 0 3.1.8 3.9 1.5l2.6-2.5C16.8 3.5 14.6 2.5 12 2.5c-3.7 0-6.9 2.1-8.4 4.9z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M12 21.5c2.5 0 4.7-.8 6.2-2.3l-2.9-2.4c-.8.6-1.9 1-3.3 1-2.5 0-4.7-1.7-5.5-4l-3.2 2.5c1.6 3.1 4.9 5.2 8.7 5.2z"
+              />
+              <path
+                fill="#4285F4"
+                d="M21.1 12.3c0-.6-.1-1.1-.2-1.6H12v3.9h5.5c-.3 1.4-1.1 2.5-2.2 3.2l2.9 2.4c1.7-1.6 2.9-4 2.9-7.9z"
+              />
+            </svg>
+            <span>Continue with Google</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setPasswordStep(true);
+              setErrorMsg(null);
+              window.requestAnimationFrame(() => {
+                if (!email.trim()) {
+                  emailInputRef.current?.focus();
+                } else {
+                  passwordInputRef.current?.focus();
+                }
+              });
+            }}
+            disabled={loading}
+            className="relative w-full py-2.5 px-5 rounded-full border border-[#727272] hover:border-white bg-transparent text-white font-bold text-sm flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
+          >
+            {email ? (
+              <Mail className="w-4 h-4 absolute left-4 text-white/90" />
+            ) : (
+              <Smartphone className="w-4 h-4 absolute left-4 text-white/90" />
+            )}
+            <span>Continue with Email / Phone</span>
+          </button>
+        </div>
+
+        <div className="pt-2 border-t border-white/10 text-center space-y-2.5">
+          <p className="text-xs text-[#a7a7a7]">
+            {mode === 'signin' ? "Don't have an account? " : 'Already have an account? '}
+            <button
+              type="button"
+              onClick={() => {
+                setMode((prev) => (prev === 'signin' ? 'signup' : 'signin'));
+                setErrorMsg(null);
+                setInfoMsg(null);
+              }}
+              className="text-white font-bold underline underline-offset-4 hover:text-[#1ed760] cursor-pointer"
+            >
+              {mode === 'signin' ? 'Sign up free' : 'Log in'}
+            </button>
+          </p>
+
+          <div className="flex items-center justify-center gap-4 text-xs">
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-[#a7a7a7] hover:text-white font-semibold underline underline-offset-4 cursor-pointer"
+            >
+              Continue as Guest
+            </button>
             {onNavigateMenu && (
               <button
                 type="button"
@@ -563,28 +693,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, user, not
                   onNavigateMenu('tools');
                   onClose();
                 }}
-                className="w-full py-2 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-white flex items-center justify-between cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1 text-[#1ed760] hover:underline font-semibold cursor-pointer"
               >
-                <span className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-[#1ed760]" />
-                  <span>Travel Moods Unlimited • Features &amp; Tools</span>
-                </span>
-                <span className="text-[10px] font-mono text-[#1ed760]">Open</span>
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Tools &amp; EQ</span>
               </button>
             )}
-            <p className="text-[11px] text-slate-400 text-center pt-1 leading-relaxed">
-              Travel Moods — Personal Music Player. Google &amp; email sign-in via Supabase Auth syncs your playlists &amp; likes.{' '}
-              <a
-                href={GITHUB_REPO_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-white/80 hover:text-white underline underline-offset-2"
-              >
-                GitHub
-              </a>
-            </p>
           </div>
-        )}
+
+          <p className="text-[11px] text-[#7c7c7c] leading-relaxed">
+            Travel Moods — Personal Music Player •{' '}
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[#a7a7a7] hover:text-white underline underline-offset-2"
+            >
+              GitHub
+            </a>
+          </p>
+        </div>
       </div>
     </div>
   );

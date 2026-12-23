@@ -54,6 +54,8 @@ import {
   PanelRightOpen,
   MoreHorizontal,
   ExternalLink,
+  ArrowDownCircle,
+  AudioWaveform,
   Mic,
   Download,
   Upload,
@@ -174,9 +176,9 @@ interface MusicPageProps {
   menuAction?: { type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools' | 'taste'; nonce: number } | null;
   onTabChange?: (tab: 'moods' | 'music') => void;
   onMobileHeaderHiddenChange?: (hidden: boolean) => void;
-  onOpenAuth?: () => void;
+  onOpenAuth?: (mode?: 'signin' | 'signup') => void;
   onOpenNowPlaying?: () => void;
-  onRequireAuth?: (msg?: string) => void;
+  onRequireAuth?: (msg?: string, mode?: 'signin' | 'signup') => void;
   onPlayQueue: (tracks: Track[], index: number, label: string) => void;
 }
 
@@ -582,18 +584,24 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     return () => mq.removeEventListener?.('change', onChange);
   }, []);
 
+  const hasActiveTrack = Boolean(activeTrack && activeTrack.id !== 'placeholder');
+  const showLoggedOutPreview = !user && !hasActiveTrack;
+  const desktopOverlayPosClass = `${
+    rightSidebarCollapsed
+      ? 'lg:right-2 xl:right-[var(--tm-right,48px)]'
+      : 'lg:right-2 xl:right-[var(--tm-right,296px)]'
+  } ${hasActiveTrack ? 'lg:bottom-[72px]' : showLoggedOutPreview ? 'lg:bottom-[76px]' : 'lg:bottom-2'}`;
+
   useEffect(() => {
     const leftPx = (sidebarCollapsed ? 72 : leftSidebarWidth) + 16;
     const rightPx = showAddToPlaylist
       ? 296
-      : !rightSidebarCollapsed && activeTrack && activeTrack.id !== 'placeholder'
+      : !rightSidebarCollapsed && (hasActiveTrack || isXlViewport)
       ? rightSidebarWidth + 16
-      : rightSidebarCollapsed && activeTrack && activeTrack.id !== 'placeholder'
-      ? 48
-      : 8;
+      : 48;
     document.documentElement.style.setProperty('--tm-left', `${leftPx}px`);
     document.documentElement.style.setProperty('--tm-right', `${rightPx}px`);
-  }, [sidebarCollapsed, leftSidebarWidth, rightSidebarCollapsed, rightSidebarWidth, showAddToPlaylist, activeTrack?.id]);
+  }, [sidebarCollapsed, leftSidebarWidth, rightSidebarCollapsed, rightSidebarWidth, showAddToPlaylist, hasActiveTrack, isXlViewport]);
   const [savingPlaylistDetails, setSavingPlaylistDetails] = useState(false);
   const [openTrackMenuId, setOpenTrackMenuId] = useState<string | null>(null);
   const [rightLyricsLines, setRightLyricsLines] = useState<string[]>([]);
@@ -608,6 +616,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   } | null>(null);
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const desktopSearchInputRef = React.useRef<HTMLInputElement | null>(null);
   const searchSeqRef = React.useRef(0);
   const skipNextUrlPushRef = React.useRef(false);
   const routeReadyRef = React.useRef(false);
@@ -1172,9 +1181,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   }, [bottomNav, hasMobileSubView, onMobileHeaderHiddenChange]);
 
   const requireAuth = useCallback(
-    (msg = 'Please sign up or sign in first.') => {
+    (msg = 'Please sign up or sign in first.', mode: 'signin' | 'signup' = 'signin') => {
       if (user) return true;
-      onRequireAuth?.(msg);
+      onRequireAuth?.(msg, mode);
       return false;
     },
     [user, onRequireAuth]
@@ -2329,8 +2338,17 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     <>
       {/* Spotify-Style Desktop Global Top Nav Bar (64px, #000000) */}
       <header className="hidden lg:flex fixed top-0 inset-x-0 z-30 h-16 bg-black px-3 items-center justify-between gap-4 text-white">
-        {/* Left: Moods | Music Switcher */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Left: Brand Emblem + Moods | Music Switcher */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleGoHome}
+            className="w-9 h-9 rounded-full bg-[#1ed760] text-black flex items-center justify-center shrink-0 cursor-pointer hover:scale-105 transition-transform"
+            title="Travel Moods"
+            aria-label="Travel Moods Home"
+          >
+            <AudioWaveform className="w-5 h-5" strokeWidth={2.5} />
+          </button>
           <div className="flex items-center bg-[#1f1f1f] p-1 rounded-full border border-white/10">
             <button
               type="button"
@@ -2347,13 +2365,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               Music
             </button>
           </div>
-          <span className="hidden xl:inline text-xs font-semibold text-[#b3b3b3] pl-1 whitespace-nowrap">
+          <span className="hidden 2xl:inline text-xs font-semibold text-[#b3b3b3] pl-0.5 whitespace-nowrap">
             Travel Moods — Personal Music Player
           </span>
         </div>
 
         {/* Center: 48px Home Button + 474px Search Pill */}
-        <div className="flex items-center gap-2 flex-1 max-w-[540px] justify-center">
+        <div className="flex items-center gap-2 flex-1 max-w-[560px] justify-center">
           <button
             type="button"
             aria-label="Home"
@@ -2367,6 +2385,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           <form ref={searchContainerRef} onSubmit={handleSearch} className="relative flex-1 max-w-[474px]">
             <Search className="w-5 h-5 text-[#b3b3b3] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
+              ref={desktopSearchInputRef}
               id="tm-search-input"
               name="search"
               type="text"
@@ -2393,7 +2412,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   setDropdownActiveIdx((prev) => (prev > 0 ? prev - 1 : maxIdx));
                 }
               }}
-              placeholder="What do you want to play? (or @username)"
+              placeholder="What do you want to play?"
               className="w-full h-12 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] focus:bg-[#242424] border border-transparent focus:border-white/40 pl-12 pr-36 text-sm text-white placeholder:text-[#b3b3b3] focus:outline-none transition-colors"
             />
             {!searchInput ? (
@@ -2755,21 +2774,21 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           </form>
         </div>
 
-        {/* Right: Now Playing Toggle + Android App + User Avatar / Sign In */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Right: Install App + Sign up / Log in or User Account */}
+        <div className="flex items-center gap-3 shrink-0">
           {!isNativeCapacitor() && (
             <a
               href={GITHUB_RELEASES_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] border border-white/15 text-xs font-bold text-white transition-colors"
-              title="Get Android App (GitHub)"
+              className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-bold text-[#b3b3b3] hover:text-white hover:scale-105 transition-all"
+              title="Install Android App via GitHub Releases"
             >
-              <ExternalLink className="w-3.5 h-3.5 text-[#1ed760]" />
-              <span>Get Android App (GitHub)</span>
+              <ArrowDownCircle className="w-4 h-4" />
+              <span>Install App</span>
             </a>
           )}
-          {rightSidebarCollapsed && activeTrack && activeTrack.id !== 'placeholder' && (
+          {rightSidebarCollapsed && (hasActiveTrack || isXlViewport) && (
             <button
               type="button"
               aria-label="Open Now Playing panel"
@@ -2783,7 +2802,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           {user ? (
             <button
               type="button"
-              onClick={() => onOpenAuth?.()}
+              onClick={() => onOpenAuth?.('signin')}
               className="flex items-center gap-2 p-1 pr-3 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] cursor-pointer transition-colors"
               title={user.email || 'Account'}
             >
@@ -2804,13 +2823,22 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               </span>
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={() => onOpenAuth?.()}
-              className="px-4 py-2 rounded-full bg-white hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
-            >
-              Sign In
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => onOpenAuth?.('signup')}
+                className="px-2 py-1.5 text-sm font-bold text-[#b3b3b3] hover:text-white hover:scale-105 cursor-pointer transition-all"
+              >
+                Sign up
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenAuth?.('signin')}
+                className="px-7 py-2.5 rounded-full bg-white hover:bg-neutral-100 hover:scale-105 text-black text-sm font-bold cursor-pointer transition-transform"
+              >
+                Log in
+              </button>
+            </div>
           )}
         </div>
       </header>
@@ -2821,15 +2849,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           {
             '--tm-left': `${(sidebarCollapsed ? 72 : leftSidebarWidth) + 16}px`,
             '--tm-right':
-              !rightSidebarCollapsed && activeTrack && activeTrack.id !== 'placeholder'
+              !rightSidebarCollapsed && (hasActiveTrack || isXlViewport)
                 ? `${rightSidebarWidth + 16}px`
-                : rightSidebarCollapsed && activeTrack && activeTrack.id !== 'placeholder'
-                ? '48px'
-                : '8px',
+                : '48px',
           } as React.CSSProperties
         }
         className={`lg:fixed lg:inset-x-0 lg:top-16 lg:bottom-0 lg:bg-black lg:px-2 lg:flex lg:gap-2 ${
-          currentTrackId && currentTrackId !== 'placeholder' ? 'lg:pb-[76px]' : 'lg:pb-2'
+          hasActiveTrack || showLoggedOutPreview ? 'lg:pb-[76px]' : 'lg:pb-2'
         }`}
       >
         {/* Left "Your Library" Sidebar (Resizable 180-420px or 72px collapsed, #121212) */}
@@ -2856,34 +2882,37 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               )}
             </button>
             {!sidebarCollapsed && (
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  aria-label="Import playlist"
-                  onClick={() => {
-                    if (!requireAuth('Please sign up or sign in to import playlists.')) return;
-                    setImportPlaylistName('');
-                    setImportRawText('');
-                    setImportStatusMsg(null);
-                    setShowImportModal(true);
-                  }}
-                  className="w-8 h-8 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
-                  title="Import Playlist (JSON / Song List)"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                </button>
+              <div className="flex items-center gap-1.5">
+                {user && (
+                  <button
+                    type="button"
+                    aria-label="Import playlist"
+                    onClick={() => {
+                      if (!requireAuth('Please sign up or sign in to import playlists.')) return;
+                      setImportPlaylistName('');
+                      setImportRawText('');
+                      setImportStatusMsg(null);
+                      setShowImportModal(true);
+                    }}
+                    className="w-8 h-8 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
+                    title="Import Playlist (JSON / Song List)"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-label="Create playlist"
                   onClick={() => {
-                    if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
+                    if (!requireAuth('Please sign up or sign in to create a playlist.', 'signup')) return;
                     setNewPlaylistName(`My playlist #${customPlaylists.length + 1}`);
                     setShowNamePrompt(true);
                   }}
-                  className="w-8 h-8 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
+                  className="px-3 h-8 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] flex items-center gap-1.5 text-xs font-bold text-white cursor-pointer transition-colors"
                   title="Create playlist"
                 >
                   <Plus className="w-4 h-4" />
+                  <span>Create</span>
                 </button>
                 <button
                   type="button"
@@ -2898,7 +2927,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             )}
           </div>
 
-          {!sidebarCollapsed && (
+          {!sidebarCollapsed && (user || offlineTracks.length > 0) && (
             <div className="px-4 pb-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               {(['all', 'playlists', 'liked', 'downloaded'] as const).map((f) => (
                 <button
@@ -2923,7 +2952,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             </div>
           )}
 
-          <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-1">
+          <div className={`flex-1 overflow-y-auto px-2 pb-3 ${!user ? 'flex flex-col justify-between gap-4' : 'space-y-1'}`}>
+            <div className="space-y-1">
             {(libraryFilter === 'downloaded' || (libraryFilter === 'all' && offlineTracks.length > 0)) && (
               <button
                 type="button"
@@ -2960,18 +2990,38 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             {libraryFilter !== 'downloaded' && (
               !user ? (
               !sidebarCollapsed && (
-                <div className="m-2 p-4 rounded-lg bg-[#1f1f1f] space-y-2.5">
-                  <p className="text-sm font-bold text-white">Create your first playlist</p>
-                  <p className="text-xs text-[#b3b3b3]">
-                    Sign up or sign in to save Liked Songs &amp; build custom playlists.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => onRequireAuth?.('Please sign up or sign in to create playlists.')}
-                    className="px-4 py-1.5 rounded-full bg-white hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
-                  >
-                    Sign In
-                  </button>
+                <div className="space-y-3 pt-1">
+                  <div className="mx-1 p-4 rounded-lg bg-[#1f1f1f] space-y-2.5">
+                    <p className="text-sm font-bold text-white">Create your first playlist</p>
+                    <p className="text-xs text-[#b3b3b3]">
+                      It&apos;s easy, we&apos;ll help you
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => onRequireAuth?.('Please sign up or sign in to create playlists.', 'signup')}
+                      className="px-4 py-1.5 rounded-full bg-white hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
+                    >
+                      Create playlist
+                    </button>
+                  </div>
+
+                  <div className="mx-1 p-4 rounded-lg bg-[#1f1f1f] space-y-2.5">
+                    <p className="text-sm font-bold text-white">Let&apos;s find some playlists to follow</p>
+                    <p className="text-xs text-[#b3b3b3]">
+                      We&apos;ll keep you updated on new releases
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearSearch();
+                        closeAllSubViews();
+                        setExpandedShelf('albums');
+                      }}
+                      className="px-4 py-1.5 rounded-full bg-white hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
+                    >
+                      Browse playlists
+                    </button>
+                  </div>
                 </div>
               )
             ) : (
@@ -3077,6 +3127,55 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   ))}
               </>
             ))}
+            </div>
+
+            {!user && !sidebarCollapsed && (
+              <div className="px-3 pt-2 pb-1 space-y-3.5 text-[11px] text-[#b3b3b3]">
+                <div className="flex flex-wrap gap-x-4 gap-y-1.5 leading-relaxed">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeAllSubViews();
+                      setShowToolsView(true);
+                    }}
+                    className="hover:text-white cursor-pointer"
+                  >
+                    Tools &amp; EQ
+                  </button>
+                  <a
+                    href={GITHUB_REPO_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:text-white"
+                  >
+                    GitHub
+                  </a>
+                  {!isNativeCapacitor() && (
+                    <a
+                      href={GITHUB_RELEASES_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="hover:text-white"
+                    >
+                      Android APK
+                    </a>
+                  )}
+                  <span className="text-[#8f8f8f]">Travel Moods Player</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextLang = selectedVibe === 'all' ? 'retro' : 'all';
+                    setSelectedVibe(nextLang);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#727272] hover:border-white hover:scale-105 text-xs font-bold text-white cursor-pointer transition-all"
+                  title="Language"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>English</span>
+                </button>
+              </div>
+            )}
           </div>
         </aside>
 
@@ -3106,7 +3205,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           className="fixed inset-x-0 top-0 pt-[var(--tm-mobile-header-h)] bottom-0 [@media(max-height:500px)]:top-0 [@media(max-height:500px)]:pt-[var(--tm-mobile-header-h)] z-20 lg:static lg:pt-0 lg:flex-1 lg:min-w-0 lg:rounded-lg bg-gradient-to-b from-[#10494c]/35 via-[#121212] to-[#121212] overflow-y-auto"
         >
           <div
-            className={`max-w-6xl mx-auto px-3.5 sm:px-5 pt-3.5 sm:pt-5 pb-[var(--tm-content-pb)] lg:pb-10 space-y-6 ${
+            className={`max-w-6xl mx-auto px-3.5 sm:px-5 pt-3.5 sm:pt-5 ${
+              showLoggedOutPreview ? 'pb-[calc(var(--tm-content-pb)+58px)]' : 'pb-[var(--tm-content-pb)]'
+            } lg:pb-10 space-y-6 ${
               showLikedView ||
               showDownloadedView ||
               Boolean(publicProfile) ||
@@ -3425,42 +3526,161 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           </section>
         )}
 
-        {!activeQuery && (
-          <>
-        {/* 1. Spotify-Style 2-Column Quick-Pick Grid */}
-        <section className="space-y-2.5">
-          <div className="grid grid-cols-2 gap-2">
-            {featuredPlaylists.map((pl) => (
-              <button
-                key={pl.id}
-                type="button"
-                onClick={async () => {
-                  try {
-                    const res = await searchMusicTracks(pl.title, 12);
-                    if (res.tracks.length > 0) {
-                      onPlayQueue(res.tracks, 0, pl.label);
-                    }
-                  } catch {
-                    // Do not fall back to freetouse/local tracks
-                  }
-                }}
-                className="h-12 sm:h-14 rounded overflow-hidden bg-white/10 hover:bg-white/20 flex items-center gap-2.5 sm:gap-3 text-left transition-colors group cursor-pointer pr-2"
-              >
-                <div
-                  className={`w-12 h-12 sm:w-14 sm:h-14 shrink-0 bg-gradient-to-br ${pl.gradient} flex items-center justify-center`}
-                >
-                  <Music className="w-5 h-5 text-white/90" />
+        {!activeQuery && (() => {
+          const quickPicksSection = (
+            <section key="sec-quick" className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                {featuredPlaylists.map((pl) => (
+                  <button
+                    key={pl.id}
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const res = await searchMusicTracks(pl.title, 12);
+                        if (res.tracks.length > 0) {
+                          onPlayQueue(res.tracks, 0, pl.label);
+                        }
+                      } catch {
+                        // Do not fall back to freetouse/local tracks
+                      }
+                    }}
+                    className="h-12 sm:h-14 rounded overflow-hidden bg-white/10 hover:bg-white/20 flex items-center gap-2.5 sm:gap-3 text-left transition-colors group cursor-pointer pr-2"
+                  >
+                    <div
+                      className={`w-12 h-12 sm:w-14 sm:h-14 shrink-0 bg-gradient-to-br ${pl.gradient} flex items-center justify-center`}
+                    >
+                      <Music className="w-5 h-5 text-white/90" />
+                    </div>
+                    <span className="font-bold text-xs sm:text-sm text-white line-clamp-2 leading-tight flex-1">
+                      {pl.title}
+                    </span>
+                    <span className="hidden sm:flex w-8 h-8 rounded-full bg-[#1ed760] text-black items-center justify-center shadow-lg opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                      <Play className="w-4 h-4 fill-current ml-0.5" />
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          );
+
+          const trendingSongsSection = (
+            <section key="sec-trending" className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Trending songs</h2>
+                {popularSongs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedShelf('popular')}
+                    className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
+                  >
+                    Show all
+                  </button>
+                )}
+              </div>
+
+              {isLoading ? (
+                renderSkeletonGrid(8)
+              ) : (
+                <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
+                  {popularSongs.slice(0, popularLimit).map((t, idx) => {
+                    const isActive = currentTrackId === t.id;
+                    return (
+                      <div
+                        key={t.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() =>
+                          onPlayQueue(popularSongs, idx, apiTracks.length > 0 ? 'bgradio' : 'default')
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onPlayQueue(popularSongs, idx, apiTracks.length > 0 ? 'bgradio' : 'default');
+                          }
+                        }}
+                        className={`w-[152px] sm:w-[172px] shrink-0 p-2.5 sm:p-3 rounded-lg transition-colors group cursor-pointer ${
+                          isActive ? 'bg-[#1c251e] ring-1 ring-[#1ed760]/45' : 'hover:bg-[#1f1f1f]'
+                        }`}
+                      >
+                        <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
+                          <img
+                            src={t.coverUrl}
+                            alt={t.title}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
+                            <Play className="w-4 h-4 fill-current ml-0.5" />
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {isActive && (
+                            <Volume2 className="w-3.5 h-3.5 text-[#1ed760] shrink-0" aria-label="Playing" />
+                          )}
+                          <h3 className="font-semibold text-sm text-white truncate flex-1">
+                            {t.title}
+                          </h3>
+                        </div>
+                        <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
+                      </div>
+                    );
+                  })}
                 </div>
-                <span className="font-bold text-xs sm:text-sm text-white line-clamp-2 leading-tight flex-1">
-                  {pl.title}
-                </span>
-                <span className="hidden sm:flex w-8 h-8 rounded-full bg-[#1ed760] text-black items-center justify-center shadow-lg opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                  <Play className="w-4 h-4 fill-current ml-0.5" />
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
+              )}
+            </section>
+          );
+
+          const popularArtistsSection = topArtists.length > 0 ? (
+            <section key="sec-artists" className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Popular artists</h2>
+                <button
+                  type="button"
+                  onClick={() => setExpandedShelf('artists')}
+                  className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
+                >
+                  Show all
+                </button>
+              </div>
+              <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
+                {topArtists.map((art) => (
+                  <button
+                    key={art.id}
+                    type="button"
+                    onClick={() => openArtistProfile(art.id)}
+                    className="w-[144px] sm:w-[164px] shrink-0 p-2.5 sm:p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                  >
+                    <div className="relative w-full aspect-square mb-2.5">
+                      <div className="w-full h-full rounded-full overflow-hidden bg-[#282828] shadow-lg">
+                        <img
+                          src={
+                            art.coverUrl && !art.coverUrl.includes('artist-default-')
+                              ? art.coverUrl
+                              : `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`
+                          }
+                          alt={art.name}
+                          onError={(e) => {
+                            e.currentTarget.onerror = null;
+                            e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`;
+                          }}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                      <span className="absolute bottom-1 right-1 z-10 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
+                        <Play className="w-4 h-4 fill-current ml-0.5" />
+                      </span>
+                    </div>
+                    <p className="text-sm font-semibold text-white truncate">{art.name}</p>
+                    <p className="text-xs text-[#b3b3b3] truncate mt-0.5">Artist</p>
+                  </button>
+                ))}
+              </div>
+            </section>
+          ) : null;
+
+          return (
+          <>
+        {user && quickPicksSection}
 
         {/* Personalized Shelves (Logged-in / Followed Artists / Onboarding) */}
         {followedArtistsTracks.length > 0 && (
@@ -3593,71 +3813,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           </section>
         )}
 
-        {/* 2. Popular Songs Horizontal Shelf */}
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Popular Songs</h2>
-            {popularSongs.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setExpandedShelf('popular')}
-                className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
-              >
-                Show all
-              </button>
-            )}
-          </div>
-
-          {isLoading ? (
-            renderSkeletonGrid(8)
-          ) : (
-            <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
-              {popularSongs.slice(0, popularLimit).map((t, idx) => {
-                const isActive = currentTrackId === t.id;
-                return (
-                  <div
-                    key={t.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() =>
-                      onPlayQueue(popularSongs, idx, apiTracks.length > 0 ? 'bgradio' : 'default')
-                    }
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onPlayQueue(popularSongs, idx, apiTracks.length > 0 ? 'bgradio' : 'default');
-                      }
-                    }}
-                    className={`w-[152px] sm:w-[172px] shrink-0 p-2.5 sm:p-3 rounded-lg transition-colors group cursor-pointer ${
-                      isActive ? 'bg-[#1c251e] ring-1 ring-[#1ed760]/45' : 'hover:bg-[#1f1f1f]'
-                    }`}
-                  >
-                    <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
-                      <img
-                        src={t.coverUrl}
-                        alt={t.title}
-                        loading="lazy"
-                        className="w-full h-full object-cover"
-                      />
-                      <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
-                        <Play className="w-4 h-4 fill-current ml-0.5" />
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      {isActive && (
-                        <Volume2 className="w-3.5 h-3.5 text-[#1ed760] shrink-0" aria-label="Playing" />
-                      )}
-                      <h3 className="font-semibold text-sm text-white truncate flex-1">
-                        {t.title}
-                      </h3>
-                    </div>
-                    <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
+        {/* 2. Trending songs Horizontal Shelf */}
+        {trendingSongsSection}
+        {!user && popularArtistsSection}
 
         {/* 3. Albums & Collections Horizontal Shelf */}
         <section className="space-y-3">
@@ -3736,54 +3894,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           )}
         </section>
 
-        {/* 5. Top Artists Horizontal Circular Shelf */}
-        {topArtists.length > 0 && (
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Top Artists</h2>
-              <button
-                type="button"
-                onClick={() => setExpandedShelf('artists')}
-                className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
-              >
-                Show all
-              </button>
-            </div>
-            <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
-              {topArtists.map((art) => (
-                <button
-                  key={art.id}
-                  type="button"
-                  onClick={() => openArtistProfile(art.id)}
-                  className="w-[144px] sm:w-[164px] shrink-0 p-2.5 sm:p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
-                >
-                  <div className="relative w-full aspect-square mb-2.5">
-                    <div className="w-full h-full rounded-full overflow-hidden bg-[#282828] shadow-lg">
-                      <img
-                        src={
-                          art.coverUrl && !art.coverUrl.includes('artist-default-')
-                            ? art.coverUrl
-                            : `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`
-                        }
-                        alt={art.name}
-                        onError={(e) => {
-                          e.currentTarget.onerror = null;
-                          e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=random&size=256`;
-                        }}
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                    <span className="absolute bottom-1 right-1 z-10 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
-                      <Play className="w-4 h-4 fill-current ml-0.5" />
-                    </span>
-                  </div>
-                  <p className="text-sm font-semibold text-white truncate">{art.name}</p>
-                  <p className="text-xs text-[#b3b3b3] truncate mt-0.5">Artist</p>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
+        {user && popularArtistsSection}
+        {!user && quickPicksSection}
 
         {/* 6. Radio & Charts Horizontal Shelf */}
         <section className="space-y-3">
@@ -3880,7 +3992,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           )}
         </section>
           </>
-        )}
+          );
+        })()}
 
         <footer className="mt-8 pt-5 border-t border-white/10 pb-2 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 text-xs text-[#b3b3b3]">
           <div className="space-y-0.5">
@@ -3913,18 +4026,77 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       </div>
     </div>
 
-        {/* Right "Now Playing View" Sidebar (Resizable 240-420px OR 32px collapsed edge rail with <) */}
-        {activeTrack && activeTrack.id !== 'placeholder' && (
+        {/* Right Sidebar (Now Playing View OR Logged-Out/Empty "Find something to play" Card) */}
+        {(hasActiveTrack || isXlViewport) && (
           rightSidebarCollapsed ? (
             <button
               type="button"
               aria-label="Open Now Playing View"
               onClick={() => setRightSidebarCollapsed(false)}
               className="hidden xl:flex w-8 shrink-0 bg-[#121212] hover:bg-[#1f1f1f] rounded-lg items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
-              title="Open Now Playing View"
+              title="Show Now Playing view"
             >
               <ChevronLeft className="w-5 h-5" />
             </button>
+          ) : !hasActiveTrack ? (
+            <>
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize side panel"
+                onMouseDown={(e) => startPanelResize('right', e)}
+                onDoubleClick={() => setRightSidebarWidth(280)}
+                className="hidden xl:flex w-2 -mx-1 z-20 cursor-col-resize items-center justify-center group select-none shrink-0"
+                title="Drag to resize (double-click to reset)"
+              >
+                <div
+                  className={`w-[1px] h-full rounded-full transition-colors ${
+                    resizingSide === 'right' ? 'bg-white' : 'bg-transparent group-hover:bg-white/45'
+                  }`}
+                />
+              </div>
+              <aside
+                style={{ width: rightSidebarWidth }}
+                className={`hidden xl:flex shrink-0 bg-[#121212] rounded-lg flex-col justify-between p-4 text-white relative ${
+                  resizingSide === 'right' ? '' : 'transition-[width] duration-150'
+                }`}
+              >
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    aria-label="Collapse side panel"
+                    onClick={() => setRightSidebarCollapsed(true)}
+                    className="p-1.5 rounded-full hover:bg-white/10 text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
+                    title="Hide side panel"
+                  >
+                    <PanelRightClose className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="flex flex-col items-center justify-center text-center px-3 py-8 space-y-4 my-auto">
+                  <p className="text-lg font-extrabold text-white tracking-tight">
+                    Find something to play
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+                        desktopSearchInputRef.current?.focus();
+                        setShowSearchDropdown(true);
+                      } else {
+                        closeAllSubViews();
+                        setBottomNav('search');
+                      }
+                    }}
+                    className="px-6 py-2.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-105 active:scale-95 text-black text-sm font-bold cursor-pointer transition-all shadow-lg"
+                  >
+                    Search
+                  </button>
+                </div>
+
+                <div />
+              </aside>
+            </>
           ) : (
           <>
           {/* Spotify-Style Right Resizable Divider */}
@@ -5073,11 +5245,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
         return (
           <div
-            className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
-              activeTrack && activeTrack.id !== 'placeholder'
-                ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
-                : 'lg:right-2 lg:bottom-2'
-            } bg-[#121212] bg-gradient-to-b from-[#2a1f45] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+            className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#2a1f45] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
           >
             <div className="max-w-3xl mx-auto space-y-5">
               <div className="flex items-center justify-between gap-3">
@@ -5359,11 +5527,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Inline Artist Profile / Album Details View inside Center Panel */}
       {(detailLoading || selectedArtist || selectedCollection) && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
-            activeTrack && activeTrack.id !== 'placeholder'
-              ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
-              : 'lg:right-2 lg:bottom-2'
-          } bg-[#121212] bg-gradient-to-b from-[#1a3338] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1a3338] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           <div className="max-w-3xl mx-auto space-y-5">
             <button
@@ -5555,11 +5719,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Admin-Only Status of All Users Dashboard (Visible ONLY to meakramiyi@gmail.com) */}
       {showAdminUsersView && user && isAdminEmail(user.email) && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
-            activeTrack && activeTrack.id !== 'placeholder'
-              ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
-              : 'lg:right-2 lg:bottom-2'
-          } bg-[#121212] bg-gradient-to-b from-[#133828] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#133828] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           <div className="max-w-4xl mx-auto space-y-5">
             <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -5867,11 +6027,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Spotify-Style User Profile Inline View */}
       {showProfileView && user && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
-            activeTrack && activeTrack.id !== 'placeholder'
-              ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
-              : 'lg:right-2 lg:bottom-2'
-          } bg-[#121212] bg-gradient-to-b from-[#2b3a42] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#2b3a42] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           <div className="max-w-4xl mx-auto space-y-6">
             <button
@@ -6122,11 +6278,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Public Profile View (/@username) & Follow / Public Playlists */}
       {(publicProfileLoading || publicProfile || publicProfileError) && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
-            activeTrack && activeTrack.id !== 'placeholder'
-              ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
-              : 'lg:right-2 lg:bottom-2'
-          } bg-[#121212] bg-gradient-to-b from-[#1f3b3d] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1f3b3d] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           <div className="max-w-4xl mx-auto space-y-6">
             <button
@@ -6295,11 +6447,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Offline Downloaded Songs View */}
       {showDownloadedView && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
-            activeTrack && activeTrack.id !== 'placeholder'
-              ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
-              : 'lg:right-2 lg:bottom-2'
-          } bg-[#121212] bg-gradient-to-b from-emerald-950 via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-emerald-950 via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           <div className="max-w-4xl mx-auto space-y-6">
             <button
@@ -6435,11 +6583,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Spotify-Style Liked Songs Inline Center View */}
       {showLikedView && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
-            activeTrack && activeTrack.id !== 'placeholder'
-              ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
-              : 'lg:right-2 lg:bottom-2'
-          } bg-[#121212] bg-gradient-to-b from-[#3b208c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#3b208c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           <div className="max-w-4xl mx-auto space-y-6">
             <button
@@ -6530,11 +6674,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Spotify-Style "Show all" Expanded Grid View */}
       {expandedShelf && !activeCustomPlaylist && !showLikedView && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
-            activeTrack && activeTrack.id !== 'placeholder'
-              ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
-              : 'lg:right-2 lg:bottom-2'
-          } bg-[#121212] bg-gradient-to-b from-[#1a2a2c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1a2a2c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           <div className="max-w-5xl mx-auto space-y-5">
             <div className="flex items-center gap-3">
@@ -6548,11 +6688,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               </button>
               <h2 className="text-xl sm:text-2xl font-black text-white">
                 {expandedShelf === 'popular'
-                  ? 'Popular Songs'
+                  ? 'Trending songs'
                   : expandedShelf === 'albums'
                   ? 'Albums & Collections'
                   : expandedShelf === 'artists'
-                  ? 'Top Artists'
+                  ? 'Popular artists'
                   : 'Recents'}
               </h2>
             </div>
@@ -6875,11 +7015,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Shared Playlist Deep-Link View */}
       {sharedPlaylistView && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${
-            activeTrack && activeTrack.id !== 'placeholder'
-              ? 'xl:right-[var(--tm-right,296px)] lg:bottom-[72px]'
-              : 'lg:right-2 lg:bottom-2'
-          } bg-[#121212] bg-gradient-to-b from-[#1e3a4a] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1e3a4a] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           <div className="max-w-3xl mx-auto space-y-5">
             <button
@@ -6983,11 +7119,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Pic-1 Spotify Playlist Detail View (Full-width Center Panel Proportions) */}
       {activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg xl:right-[var(--tm-right,8px)] ${
-            activeTrack && activeTrack.id !== 'placeholder'
-              ? 'lg:bottom-[72px]'
-              : 'lg:bottom-2'
-          } bg-[#121212] bg-gradient-to-b from-[#175c67] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-6 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#175c67] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-6 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           <div className="w-full space-y-5">
             <div className="flex items-end gap-4 sm:gap-6 pt-1">
@@ -7430,7 +7562,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {activeCustomPlaylist && showAddToPlaylist && (
         <aside
           className={`fixed z-40 bg-[#121212] border border-white/10 text-white flex flex-col overflow-hidden shadow-2xl inset-x-3 top-20 bottom-20 rounded-xl xl:inset-x-auto xl:right-2 xl:top-16 xl:w-[280px] xl:rounded-lg ${
-            activeTrack && activeTrack.id !== 'placeholder' ? 'xl:bottom-[72px]' : 'xl:bottom-2'
+            hasActiveTrack ? 'xl:bottom-[72px]' : showLoggedOutPreview ? 'xl:bottom-[76px]' : 'xl:bottom-2'
           }`}
         >
           <div className="p-4 pb-3 flex items-center justify-between border-b border-white/10">
@@ -7978,6 +8110,53 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             window.setTimeout(() => setPlaylistToast(null), 2400);
           }}
         />
+      )}
+
+      {/* Spotify-Style Sticky Preview Banner (Logged-Out Users Only, When No Track Active) */}
+      {showLoggedOutPreview && (
+        <>
+          <div
+            role="region"
+            aria-label="Preview of Travel Moods"
+            className="hidden lg:flex fixed bottom-2 inset-x-2 z-40 h-[66px] rounded-md px-6 items-center justify-between gap-4 bg-gradient-to-r from-[#af2896] via-[#6c5ce7] to-[#509bf5] shadow-[0_10px_32px_rgba(0,0,0,0.65)] text-white"
+          >
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold leading-tight">Preview of Travel Moods</p>
+              <p className="text-xs sm:text-sm font-medium text-white/95 truncate">
+                Sign up to get unlimited ad-free 320kbps songs, offline downloads &amp; synced lyrics. No credit card needed.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenAuth?.('signup')}
+              className="px-7 py-2.5 rounded-full bg-white hover:scale-105 active:scale-95 text-black text-sm font-bold shrink-0 cursor-pointer transition-transform shadow-md"
+            >
+              Sign up for free
+            </button>
+          </div>
+
+          <div
+            role="region"
+            aria-label="Preview of Travel Moods"
+            className="lg:hidden fixed inset-x-2 bottom-[calc(var(--tm-nav-h)+var(--tm-safe-bottom)+6px)] z-40 rounded-lg px-3.5 py-2 flex items-center justify-between gap-3 bg-gradient-to-r from-[#af2896] via-[#6c5ce7] to-[#509bf5] shadow-2xl text-white"
+          >
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-extrabold leading-tight truncate">
+                Preview of Travel Moods
+              </p>
+              <p className="text-[11px] text-white/90 line-clamp-1">
+                Sign up to get unlimited ad-free 320kbps songs, offline downloads &amp; synced lyrics.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenAuth?.('signup')}
+              className="px-3.5 py-1.5 rounded-full bg-white active:scale-95 text-black text-xs font-bold shrink-0 cursor-pointer transition-transform"
+            >
+              Sign up for free
+            </button>
+          </div>
+        </>
       )}
 
       {/* Spotify-Style Fixed 5-Tab Bottom Navigation Bar (Mobile Only) */}

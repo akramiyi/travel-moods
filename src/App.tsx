@@ -75,13 +75,15 @@ export default function App() {
   const [isZenMode, setIsZenMode] = useState(false);
   const [user, setUser] = useState<User | null>(() => getCachedAuthUserSync());
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<'signin' | 'signup'>('signin');
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [openNowPlayingNonce, setOpenNowPlayingNonce] = useState(0);
   const [isNowPlayingOpen, setIsNowPlayingOpen] = useState(false);
   const [hideMusicMobileHeader, setHideMusicMobileHeader] = useState(false);
   const [menuAction, setMenuAction] = useState<{ type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools' | 'taste'; nonce: number } | null>(null);
 
-  const openAuthWithNotice = (msg?: string) => {
+  const openAuthWithNotice = (msg?: string, mode: 'signin' | 'signup' = 'signin') => {
+    setAuthModalMode(mode);
     setAuthNotice(msg || null);
     setShowAuthModal(true);
   };
@@ -328,6 +330,7 @@ export default function App() {
           setAuthNotice(null);
         }}
         user={user}
+        initialMode={authModalMode}
         notice={authNotice}
         onNavigateMenu={(type) => {
           setActiveTab('music');
@@ -347,9 +350,9 @@ export default function App() {
           menuAction={menuAction}
           onTabChange={setActiveTab}
           onMobileHeaderHiddenChange={setHideMusicMobileHeader}
-          onOpenAuth={() => openAuthWithNotice()}
+          onOpenAuth={(mode) => openAuthWithNotice(undefined, mode || 'signin')}
           onOpenNowPlaying={() => setOpenNowPlayingNonce((n) => n + 1)}
-          onRequireAuth={openAuthWithNotice}
+          onRequireAuth={(msg, mode) => openAuthWithNotice(msg, mode || 'signin')}
           isAuthModalOpen={showAuthModal}
           onPlayQueue={(tracks, index, label) => {
             setExternalPlayRequest({ tracks, index, label, nonce: Date.now() });
