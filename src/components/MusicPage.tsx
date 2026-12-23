@@ -1901,6 +1901,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     [user?.id, isTrackAllowedByLanguages]
   );
 
+  const preferredLanguagesKey = (userPreferences.preferredLanguages || []).join('|');
+
   const loadInitialMusic = useCallback(
     async (tag: string, overrideLangs?: string[]) => {
       setIsLoading(true);
@@ -1909,7 +1911,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         const langs =
           overrideLangs && overrideLangs.length > 0
             ? overrideLangs
-            : userPreferences.preferredLanguages;
+            : preferredLanguagesKey
+              ? preferredLanguagesKey.split('|').filter(Boolean)
+              : ['hindi', 'english'];
         const primaryLang = langs[0] || 'hindi';
         const tagTerm = tag === 'lofi' ? 'chill acoustic' : tag;
         const q = tag === 'all' ? `${primaryLang} hits` : `${primaryLang} ${tagTerm}`;
@@ -1923,15 +1927,17 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           seen.add(key);
           return true;
         });
-        setApiTracks(unique);
-        setProvider(res.provider);
+        if (unique.length > 0) {
+          setApiTracks(unique);
+          setProvider(res.provider);
+        }
       } catch {
         setErrorMsg('Could not load live catalog tracks. Showing curated local collection.');
       } finally {
         setIsLoading(false);
       }
     },
-    [userPreferences.preferredLanguages, isTrackAllowedByLanguages]
+    [preferredLanguagesKey, isTrackAllowedByLanguages]
   );
 
   useEffect(() => {
