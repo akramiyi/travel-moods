@@ -78,6 +78,9 @@ interface NativeQueuePluginInterface {
     items: NativeQueueTrackItem[];
     pendingTracks?: PendingQueueTrackItem[];
     apiBaseUrl?: string;
+    preferredLanguages?: string[];
+    preferredMoods?: string[];
+    followedArtists?: string[];
     startIndex?: number;
     resumeAtSec?: number;
     autoplay?: boolean;
@@ -86,13 +89,24 @@ interface NativeQueuePluginInterface {
   updatePendingQueue(opts: {
     pendingTracks: PendingQueueTrackItem[];
     apiBaseUrl?: string;
+    preferredLanguages?: string[];
+    preferredMoods?: string[];
+    followedArtists?: string[];
     clear?: boolean;
+  }): Promise<void>;
+  setTasteProfile(opts: {
+    preferredLanguages?: string[];
+    preferredMoods?: string[];
+    followedArtists?: string[];
   }): Promise<void>;
   addQueueItems(opts: { items: NativeQueueTrackItem[] }): Promise<void>;
   replaceUpcomingItems(opts: {
     items: NativeQueueTrackItem[];
     pendingTracks?: PendingQueueTrackItem[];
     apiBaseUrl?: string;
+    preferredLanguages?: string[];
+    preferredMoods?: string[];
+    followedArtists?: string[];
   }): Promise<void>;
   play(): Promise<void>;
   pause(): Promise<void>;
@@ -357,9 +371,16 @@ export async function ensureNativeQueueListeners(callbacks: NativeQueueCallbacks
   });
 }
 
+export interface NativeTasteProfile {
+  preferredLanguages?: string[];
+  preferredMoods?: string[];
+  followedArtists?: string[];
+}
+
 export async function startNativeQueue(params: {
   items: NativeQueueTrackItem[];
   pendingTracks?: PendingQueueTrackItem[];
+  tasteProfile?: NativeTasteProfile;
   startIndex?: number;
   resumeAtSec?: number;
   autoplay?: boolean;
@@ -380,6 +401,9 @@ export async function startNativeQueue(params: {
     items: normalized,
     pendingTracks: params.pendingTracks,
     apiBaseUrl: baseOrigin,
+    preferredLanguages: params.tasteProfile?.preferredLanguages,
+    preferredMoods: params.tasteProfile?.preferredMoods,
+    followedArtists: params.tasteProfile?.followedArtists,
     startIndex: params.startIndex ?? 0,
     resumeAtSec: params.resumeAtSec ?? 0,
     autoplay: params.autoplay ?? true,
@@ -390,12 +414,20 @@ export async function startNativeQueue(params: {
 
 export async function updateNativePendingQueue(
   pendingTracks: PendingQueueTrackItem[],
-  clear = false
+  clear = false,
+  tasteProfile?: NativeTasteProfile
 ): Promise<void> {
   if (!isNativeQueueAvailable()) return;
   const baseOrigin = (API_BASE_URL.trim() || DEFAULT_APP_ORIGIN).replace(/\/+$/, '');
   try {
-    await NativeQueue.updatePendingQueue({ pendingTracks, apiBaseUrl: baseOrigin, clear });
+    await NativeQueue.updatePendingQueue({
+      pendingTracks,
+      apiBaseUrl: baseOrigin,
+      preferredLanguages: tasteProfile?.preferredLanguages,
+      preferredMoods: tasteProfile?.preferredMoods,
+      followedArtists: tasteProfile?.followedArtists,
+      clear,
+    });
   } catch {
     // Ignore
   }
@@ -414,7 +446,8 @@ export async function appendNativeQueueItems(items: NativeQueueTrackItem[]): Pro
 
 export async function replaceUpcomingNativeQueue(
   items: NativeQueueTrackItem[],
-  pendingTracks?: PendingQueueTrackItem[]
+  pendingTracks?: PendingQueueTrackItem[],
+  tasteProfile?: NativeTasteProfile
 ): Promise<void> {
   if (!isNativeQueueAvailable()) return;
   const baseOrigin = (API_BASE_URL.trim() || DEFAULT_APP_ORIGIN).replace(/\/+$/, '');
@@ -423,6 +456,22 @@ export async function replaceUpcomingNativeQueue(
       items: items.map((item) => ({ ...item, trackId: item.trackId || item.id, url: resolveApiUrl(item.url) })),
       pendingTracks,
       apiBaseUrl: baseOrigin,
+      preferredLanguages: tasteProfile?.preferredLanguages,
+      preferredMoods: tasteProfile?.preferredMoods,
+      followedArtists: tasteProfile?.followedArtists,
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+export async function nativeQueueSetTasteProfile(tasteProfile: NativeTasteProfile): Promise<void> {
+  if (!isNativeQueueAvailable()) return;
+  try {
+    await NativeQueue.setTasteProfile({
+      preferredLanguages: tasteProfile.preferredLanguages || [],
+      preferredMoods: tasteProfile.preferredMoods || [],
+      followedArtists: tasteProfile.followedArtists || [],
     });
   } catch {
     // Ignore

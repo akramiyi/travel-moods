@@ -129,6 +129,7 @@ import {
   fetchFollowedArtistsFromDb,
   followArtistInDb,
   unfollowArtistInDb,
+  isArtistFollowedInDb,
 } from '../utils/supabaseClient';
 import { ONBOARDING_LANGUAGES, ONBOARDING_MOODS } from '../data/curatedArtists';
 import { clearRecommendationCache } from '../utils/recommendationFeedback';
@@ -1741,7 +1742,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setDetailLoading(true);
     setArtistVisibleCount(10);
     setArtistHasMore(true);
-    const data = await fetchArtistDetails(artistId);
+    const [data] = await Promise.all([
+      fetchArtistDetails(artistId),
+      user?.id ? isArtistFollowedInDb(user.id, artistId) : Promise.resolve(false),
+    ]);
+    if (user?.id) {
+      setLikedArtists(readLocalFollowedArtists());
+    }
     setSelectedArtist(data);
     setDetailLoading(false);
   };

@@ -418,6 +418,14 @@ export async function generateRecommendations(
   );
 
   const allowedLangSet = new Set<string>(preferredLanguages);
+  if (allowedLangSet.size === 0) {
+    if (seed.language && seed.language !== 'unknown') {
+      allowedLangSet.add(seed.language);
+    } else {
+      allowedLangSet.add('hindi');
+      allowedLangSet.add('english');
+    }
+  }
   if (allowedLangSet.has('hindi')) allowedLangSet.add('urdu');
 
   const isTrackLanguageAllowed = (trackLangRaw: string | undefined, candArtists: string[]): boolean => {

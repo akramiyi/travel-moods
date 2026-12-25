@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Loader2, Search, Sparkles, X } from 'lucide-react';
+import { Check, Loader2, Plus, Search, Sparkles, X } from 'lucide-react';
 import {
   CURATED_ONBOARDING_ARTISTS,
   ONBOARDING_LANGUAGES,
@@ -43,6 +43,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const [selectedMoods, setSelectedMoods] = useState<string[]>([]);
   const [artistQuery, setArtistQuery] = useState('');
   const [searchedArtists, setSearchedArtists] = useState<FollowedArtistItem[]>([]);
+  const [catalogArtists, setCatalogArtists] = useState<FollowedArtistItem[]>([]);
   const [searchingArtists, setSearchingArtists] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -67,6 +68,32 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
       Array.isArray(initialFollowedArtists) ? [...initialFollowedArtists] : []
     );
   }, [isOpen, initialPreferences, initialFollowedArtists]);
+
+  useEffect(() => {
+    if (!isOpen || step !== 2) return;
+    let cancelled = false;
+    const primaryLang = selectedLanguages[0] || 'hindi';
+    fetchCatalogArtists(`${primaryLang} popular`, 12)
+      .then((res) => {
+        if (cancelled || !Array.isArray(res)) return;
+        setCatalogArtists(
+          res
+            .filter((a) => a?.id && a?.name && !String(a.coverUrl || '').includes('artist-default-'))
+            .map((a) => ({
+              id: String(a.id),
+              name: String(a.name),
+              coverUrl: String(a.coverUrl || ''),
+              role: 'Artist',
+            }))
+        );
+      })
+      .catch(() => {
+        // Ignore network errors and keep curated grid
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, step, selectedLanguages]);
 
   useEffect(() => {
     if (!isOpen || step !== 2) return;
@@ -120,24 +147,34 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
     const rest = CURATED_ONBOARDING_ARTISTS.filter(
       (a) => !a.languages.some((l) => langSet.has(l))
     );
-    const selectedExtras = selectedArtists.filter(
-      (sa) => !CURATED_ONBOARDING_ARTISTS.some((ca) => ca.id === sa.id)
-    );
-    return [
-      ...selectedExtras.map((a) => ({ ...a, languages: [] as string[] })),
+    const baseList = [
+      ...selectedArtists.filter((sa) => !CURATED_ONBOARDING_ARTISTS.some((ca) => ca.id === sa.id)),
       ...matches,
       ...rest,
+      ...catalogArtists,
     ];
-  }, [selectedLanguages, selectedArtists]);
+    const seenIds = new Set<string>();
+    const seenNames = new Set<string>();
+    const merged: FollowedArtistItem[] = [];
+    for (const a of baseList) {
+      const id = String(a?.id || '');
+      const nameKey = String(a?.name || '').trim().toLowerCase();
+      if (!id || !nameKey || seenIds.has(id) || seenNames.has(nameKey)) continue;
+      seenIds.add(id);
+      seenNames.add(nameKey);
+      merged.push({
+        id,
+        name: String(a.name),
+        coverUrl: String(a.coverUrl || ''),
+        role: 'Artist',
+      });
+    }
+    return merged;
+  }, [selectedLanguages, selectedArtists, catalogArtists]);
 
   const displayedArtists: FollowedArtistItem[] = artistQuery.trim()
     ? searchedArtists
-    : orderedCuratedArtists.map((a) => ({
-        id: a.id,
-        name: a.name,
-        coverUrl: a.coverUrl,
-        role: 'Artist',
-      }));
+    : orderedCuratedArtists;
 
   const selectedArtistIds = useMemo(
     () => new Set(selectedArtists.map((a) => a.id)),
@@ -215,6 +252,36 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
     }
   };
 
+  const handleSkipForNow = async () => {
+    if (isEdit) {
+      onClose?.();
+      return;
+    }
+    if (saving) return;
+    setSaving(true);
+    setErrorMsg(null);
+    const defaultPrefs: UserPreferences = {
+      preferredLanguages:
+        selectedLanguages.length > 0 ? selectedLanguages : ['hindi', 'english'],
+      preferredMoods: selectedMoods,
+      onboardingCompleted: true,
+      updatedAt: new Date().toISOString(),
+    };
+    try {
+      await upsertUserPreferencesInDb(userId, defaultPrefs);
+      if (selectedArtists.length > 0) {
+        await syncFollowedArtistsInDb(userId, selectedArtists);
+      }
+      clearRecommendationCache();
+      onComplete({
+        preferences: defaultPrefs,
+        followedArtists: selectedArtists.length > 0 ? selectedArtists : initialFollowedArtists || [],
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-[125] bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 pt-[max(0.75rem,var(--tm-safe-top))] pb-[max(0.75rem,var(--tm-safe-bottom))]">
       <div
@@ -245,14 +312,26 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 {step === 3 && 'Optional — helps tune your Made For You & morning/night recommendations.'}
               </p>
             </div>
-            {onClose && (
+            {isEdit ? (
+              onClose && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close edit taste"
+                  className="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white/85 flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )
+            ) : (
               <button
                 type="button"
-                onClick={onClose}
-                aria-label={isEdit ? 'Close edit taste' : 'Skip onboarding for now'}
-                className="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white/85 flex items-center gap-1 cursor-pointer shrink-0"
+                onClick={handleSkipForNow}
+                disabled={saving}
+                aria-label="Skip for now"
+                className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white/85 cursor-pointer shrink-0 disabled:opacity-50"
               >
-                {isEdit ? <X className="w-4 h-4" /> : <span>Skip</span>}
+                Skip for now
               </button>
             )}
           </div>
@@ -364,14 +443,28 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                             }}
                             className="w-full h-full rounded-full object-cover"
                           />
-                          {active && (
-                            <span className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-lg border-2 border-[#121212]">
-                              <Check className="w-3.5 h-3.5 stroke-[3]" />
-                            </span>
-                          )}
+                          <span
+                            className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold transition-colors ${
+                              active
+                                ? 'bg-[#1ed760] text-black'
+                                : 'bg-white/10 text-white/75 group-hover:bg-white/20'
+                            }`}
+                          >
+                            {active ? (
+                              <>
+                                <Check className="w-2.5 h-2.5 stroke-[3]" />
+                                <span>Following</span>
+                              </>
+                            ) : (
+                              <>
+                                <Plus className="w-2.5 h-2.5 stroke-[2.5]" />
+                                <span>Follow</span>
+                              </>
+                            )}
+                          </span>
                         </div>
                         <span
-                          className={`mt-2 text-xs font-semibold line-clamp-2 leading-tight ${
+                          className={`mt-1.5 text-xs font-semibold line-clamp-2 leading-tight ${
                             active ? 'text-[#1ed760]' : 'text-white'
                           }`}
                         >
@@ -418,20 +511,44 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
         {/* Footer Actions */}
         <div className="px-5 py-4 border-t border-white/10 bg-[#181818] flex items-center justify-between gap-3 shrink-0">
           {step > 1 ? (
-            <button
-              type="button"
-              onClick={() => {
-                setErrorMsg(null);
-                setStep((s) => (s === 3 ? 2 : 1));
-              }}
-              className="px-4 py-2 rounded-full border border-white/25 hover:border-white text-xs sm:text-sm font-bold text-white cursor-pointer"
-            >
-              Back
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMsg(null);
+                  setStep((s) => (s === 3 ? 2 : 1));
+                }}
+                className="px-4 py-2 rounded-full border border-white/25 hover:border-white text-xs sm:text-sm font-bold text-white cursor-pointer"
+              >
+                Back
+              </button>
+              {!isEdit && (
+                <button
+                  type="button"
+                  onClick={handleSkipForNow}
+                  disabled={saving}
+                  className="text-xs text-[#b3b3b3] hover:text-white underline underline-offset-4 cursor-pointer"
+                >
+                  Skip for now
+                </button>
+              )}
+            </div>
           ) : (
-            <span className="text-xs text-[#b3b3b3]">
-              {selectedLanguages.length} language{selectedLanguages.length === 1 ? '' : 's'} selected
-            </span>
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-[#b3b3b3]">
+                {selectedLanguages.length} language{selectedLanguages.length === 1 ? '' : 's'} selected
+              </span>
+              {!isEdit && (
+                <button
+                  type="button"
+                  onClick={handleSkipForNow}
+                  disabled={saving}
+                  className="text-xs text-[#b3b3b3] hover:text-white underline underline-offset-4 cursor-pointer"
+                >
+                  Skip for now
+                </button>
+              )}
+            </div>
           )}
 
           {step < 3 ? (

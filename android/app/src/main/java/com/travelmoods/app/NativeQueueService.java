@@ -186,6 +186,13 @@ public class NativeQueueService extends MediaSessionService {
     private boolean crossfadeTickerScheduled = false;
 
     private volatile String apiBaseUrl = "https://travel-moods.pages.dev";
+    private final List<String> preferredLanguages = new CopyOnWriteArrayList<>(java.util.Arrays.asList("hindi", "english"));
+    private final List<String> preferredMoods = new CopyOnWriteArrayList<>();
+    private final List<String> followedArtists = new CopyOnWriteArrayList<>();
+    private static final String PREFS_TASTE_NAME = "tm_native_taste";
+    private static final String KEY_TASTE_LANGS = "preferred_languages";
+    private static final String KEY_TASTE_MOODS = "preferred_moods";
+    private static final String KEY_TASTE_ARTISTS = "followed_artists";
     private volatile boolean topUpInFlight = false;
     private final Runnable topUpRetryRunnable = this::triggerDeepQueueTopUpIfNeeded;
     private final Runnable resumeAfterGainRunnable = () -> executeDelayedCallResume("AUDIOFOCUS_GAIN (500ms)");
@@ -348,6 +355,84 @@ public class NativeQueueService extends MediaSessionService {
         svc.triggerDeepQueueTopUpIfNeeded();
     }
 
+    public static void updateTasteProfile(
+            @Nullable Context ctx,
+            @Nullable List<String> languages,
+            @Nullable List<String> moods,
+            @Nullable List<String> artists) {
+        if (ctx != null) {
+            try {
+                android.content.SharedPreferences prefs = ctx.getApplicationContext()
+                        .getSharedPreferences(PREFS_TASTE_NAME, Context.MODE_PRIVATE);
+                android.content.SharedPreferences.Editor ed = prefs.edit();
+                if (languages != null) {
+                    ed.putString(KEY_TASTE_LANGS, new JSONArray(languages).toString());
+                }
+                if (moods != null) {
+                    ed.putString(KEY_TASTE_MOODS, new JSONArray(moods).toString());
+                }
+                if (artists != null) {
+                    ed.putString(KEY_TASTE_ARTISTS, new JSONArray(artists).toString());
+                }
+                ed.apply();
+            } catch (Throwable ignored) {
+            }
+        }
+        NativeQueueService svc = instance;
+        if (svc == null) return;
+        if (languages != null && !languages.isEmpty()) {
+            svc.preferredLanguages.clear();
+            svc.preferredLanguages.addAll(languages);
+        }
+        if (moods != null) {
+            svc.preferredMoods.clear();
+            svc.preferredMoods.addAll(moods);
+        }
+        if (artists != null) {
+            svc.followedArtists.clear();
+            svc.followedArtists.addAll(artists);
+        }
+    }
+
+    private void loadPersistedTasteProfile() {
+        try {
+            android.content.SharedPreferences prefs = getApplicationContext()
+                    .getSharedPreferences(PREFS_TASTE_NAME, Context.MODE_PRIVATE);
+            String langsRaw = prefs.getString(KEY_TASTE_LANGS, null);
+            if (langsRaw != null && !langsRaw.isEmpty()) {
+                JSONArray arr = new JSONArray(langsRaw);
+                List<String> loaded = new ArrayList<>();
+                for (int i = 0; i < arr.length(); i++) {
+                    String s = arr.optString(i, "").trim().toLowerCase(java.util.Locale.ROOT);
+                    if (!s.isEmpty()) loaded.add(s);
+                }
+                if (!loaded.isEmpty()) {
+                    preferredLanguages.clear();
+                    preferredLanguages.addAll(loaded);
+                }
+            }
+            String moodsRaw = prefs.getString(KEY_TASTE_MOODS, null);
+            if (moodsRaw != null && !moodsRaw.isEmpty()) {
+                JSONArray arr = new JSONArray(moodsRaw);
+                preferredMoods.clear();
+                for (int i = 0; i < arr.length(); i++) {
+                    String s = arr.optString(i, "").trim().toLowerCase(java.util.Locale.ROOT);
+                    if (!s.isEmpty()) preferredMoods.add(s);
+                }
+            }
+            String artsRaw = prefs.getString(KEY_TASTE_ARTISTS, null);
+            if (artsRaw != null && !artsRaw.isEmpty()) {
+                JSONArray arr = new JSONArray(artsRaw);
+                followedArtists.clear();
+                for (int i = 0; i < arr.length(); i++) {
+                    String s = arr.optString(i, "").trim();
+                    if (!s.isEmpty()) followedArtists.add(s);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     @OptIn(markerClass = UnstableApi.class)
     public static void setScrubbingModeEnabled(boolean enabled) {
         NativeQueueService svc = instance;
@@ -367,6 +452,7 @@ public class NativeQueueService extends MediaSessionService {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        loadPersistedTasteProfile();
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
                 .setBufferDurationsMs(30_000, 60_000, 2_500, 5_000)
@@ -1673,6 +1759,15 @@ public class NativeQueueService extends MediaSessionService {
                 if (++count >= 40) break;
             }
             req.put("recentIds", recentArr);
+            if (!preferredLanguages.isEmpty()) {
+                req.put("preferredLanguages", new JSONArray(preferredLanguages));
+            }
+            if (!preferredMoods.isEmpty()) {
+                req.put("preferredMoods", new JSONArray(preferredMoods));
+            }
+            if (!followedArtists.isEmpty()) {
+                req.put("followedArtists", new JSONArray(followedArtists));
+            }
 
             String endpoint = apiBaseUrl + "/api/music/recommendations";
             String body = httpPostJson(endpoint, req.toString());
@@ -1707,7 +1802,9 @@ public class NativeQueueService extends MediaSessionService {
     private List<PendingTrackInfo> fetchPopularFallbackDirect(int limit) {
         List<PendingTrackInfo> out = new ArrayList<>();
         try {
-            String endpoint = apiBaseUrl + "/api/music/tracks?tag=trending&limit=" + limit;
+            String primaryLang = preferredLanguages.isEmpty() ? "hindi" : preferredLanguages.get(0);
+            String endpoint = apiBaseUrl + "/api/music/tracks?tag=trending&limit=" + limit
+                    + "&language=" + URLEncoder.encode(primaryLang, "UTF-8");
             String body = httpGet(endpoint);
             if (body == null || body.isEmpty()) return out;
             JSONObject root = new JSONObject(body);

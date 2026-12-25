@@ -267,6 +267,10 @@ export async function signUpWithEmail(email: string, password: string) {
 }
 
 export async function signOutUser() {
+  prefsCache.clear();
+  prefsInFlight.clear();
+  followsCache.clear();
+  followsInFlight.clear();
   if (typeof localStorage !== 'undefined') {
     try {
       [
@@ -1442,53 +1446,76 @@ export function writeLocalFollowedArtists(artists: FollowedArtistItem[]): void {
   }
 }
 
+const prefsInFlight = new Map<string, Promise<UserPreferences & { exists: boolean }>>();
+const prefsCache = new Map<string, { ts: number; data: UserPreferences & { exists: boolean } }>();
+const followsInFlight = new Map<string, Promise<FollowedArtistItem[]>>();
+const followsCache = new Map<string, { ts: number; data: FollowedArtistItem[] }>();
+
 export async function fetchUserPreferencesFromDb(
   userId: string
 ): Promise<UserPreferences & { exists: boolean }> {
   const local = readLocalPreferences();
   if (!supabase || !userId) return { ...local, exists: false };
-  try {
-    const { data, error } = await supabase
-      .from('user_preferences')
-      .select('preferred_languages, preferred_moods, onboarding_completed, updated_at')
-      .eq('user_id', userId)
-      .maybeSingle();
 
-    if (error) {
+  const cached = prefsCache.get(userId);
+  if (cached && Date.now() - cached.ts < 5000) return cached.data;
+  const pending = prefsInFlight.get(userId);
+  if (pending) return pending;
+
+  const promise = (async (): Promise<UserPreferences & { exists: boolean }> => {
+    try {
+      const { data, error } = await supabase!
+        .from('user_preferences')
+        .select('preferred_languages, preferred_moods, onboarding_completed, updated_at')
+        .eq('user_id', userId)
+        .maybeSingle();
+
+      if (error) {
+        return { ...local, exists: false };
+      }
+      if (!data) {
+        const fresh: UserPreferences = {
+          preferredLanguages: ['hindi', 'english'],
+          preferredMoods: [],
+          onboardingCompleted: false,
+        };
+        writeLocalPreferences(fresh);
+        const res = { ...fresh, exists: false };
+        prefsCache.set(userId, { ts: Date.now(), data: res });
+        return res;
+      }
+
+      const prefs: UserPreferences = {
+        preferredLanguages:
+          Array.isArray(data.preferred_languages) && data.preferred_languages.length > 0
+            ? data.preferred_languages.map((l: string) => String(l).toLowerCase())
+            : ['hindi', 'english'],
+        preferredMoods: Array.isArray(data.preferred_moods)
+          ? data.preferred_moods.map((m: string) => String(m).toLowerCase())
+          : [],
+        onboardingCompleted: Boolean(data.onboarding_completed),
+        updatedAt: data.updated_at || undefined,
+      };
+      writeLocalPreferences(prefs);
+      const res = { ...prefs, exists: true };
+      prefsCache.set(userId, { ts: Date.now(), data: res });
+      return res;
+    } catch {
       return { ...local, exists: false };
     }
-    if (!data) {
-      const fresh: UserPreferences = {
-        preferredLanguages: ['hindi', 'english'],
-        preferredMoods: [],
-        onboardingCompleted: false,
-      };
-      writeLocalPreferences(fresh);
-      return { ...fresh, exists: false };
-    }
+  })().finally(() => {
+    prefsInFlight.delete(userId);
+  });
 
-    const prefs: UserPreferences = {
-      preferredLanguages:
-        Array.isArray(data.preferred_languages) && data.preferred_languages.length > 0
-          ? data.preferred_languages.map((l: string) => String(l).toLowerCase())
-          : ['hindi', 'english'],
-      preferredMoods: Array.isArray(data.preferred_moods)
-        ? data.preferred_moods.map((m: string) => String(m).toLowerCase())
-        : [],
-      onboardingCompleted: Boolean(data.onboarding_completed),
-      updatedAt: data.updated_at || undefined,
-    };
-    writeLocalPreferences(prefs);
-    return { ...prefs, exists: true };
-  } catch {
-    return { ...local, exists: false };
-  }
+  prefsInFlight.set(userId, promise);
+  return promise;
 }
 
 export async function upsertUserPreferencesInDb(
   userId: string,
   prefs: UserPreferences
 ): Promise<boolean> {
+  if (userId) prefsCache.delete(userId);
   const normalized: UserPreferences = {
     preferredLanguages:
       prefs.preferredLanguages.length > 0
@@ -1514,6 +1541,9 @@ export async function upsertUserPreferencesInDb(
       },
       { onConflict: 'user_id' }
     );
+    if (!error) {
+      prefsCache.set(userId, { ts: Date.now(), data: { ...normalized, exists: true } });
+    }
     return !error;
   } catch {
     return false;
@@ -1525,26 +1555,78 @@ export async function fetchFollowedArtistsFromDb(
 ): Promise<FollowedArtistItem[]> {
   const local = readLocalFollowedArtists();
   if (!supabase || !userId) return local;
+
+  const cached = followsCache.get(userId);
+  if (cached && Date.now() - cached.ts < 5000) return cached.data;
+  const pending = followsInFlight.get(userId);
+  if (pending) return pending;
+
+  const promise = (async (): Promise<FollowedArtistItem[]> => {
+    try {
+      const { data, error } = await supabase!
+        .from('user_artist_follows')
+        .select('artist_id, artist_name, artist_image, followed_at')
+        .eq('user_id', userId)
+        .order('followed_at', { ascending: false });
+
+      if (error || !Array.isArray(data)) return local;
+
+      const list: FollowedArtistItem[] = data.map((row: any) => ({
+        id: String(row.artist_id),
+        name: String(row.artist_name),
+        coverUrl: String(row.artist_image || ''),
+        role: 'Artist',
+        followedAt: row.followed_at || undefined,
+      }));
+      writeLocalFollowedArtists(list);
+      followsCache.set(userId, { ts: Date.now(), data: list });
+      return list;
+    } catch {
+      return local;
+    }
+  })().finally(() => {
+    followsInFlight.delete(userId);
+  });
+
+  followsInFlight.set(userId, promise);
+  return promise;
+}
+
+export async function isArtistFollowedInDb(
+  userId: string | undefined,
+  artistId: string
+): Promise<boolean> {
+  const local = readLocalFollowedArtists();
+  const localMatch = local.some((a) => a.id === artistId);
+  if (!supabase || !userId || !artistId) return localMatch;
   try {
     const { data, error } = await supabase
       .from('user_artist_follows')
       .select('artist_id, artist_name, artist_image, followed_at')
       .eq('user_id', userId)
-      .order('followed_at', { ascending: false });
-
-    if (error || !Array.isArray(data)) return local;
-
-    const list: FollowedArtistItem[] = data.map((row: any) => ({
-      id: String(row.artist_id),
-      name: String(row.artist_name),
-      coverUrl: String(row.artist_image || ''),
-      role: 'Artist',
-      followedAt: row.followed_at || undefined,
-    }));
-    writeLocalFollowedArtists(list);
-    return list;
+      .eq('artist_id', String(artistId))
+      .maybeSingle();
+    if (error) return localMatch;
+    if (data && data.artist_id) {
+      if (!localMatch) {
+        const merged: FollowedArtistItem[] = [
+          {
+            id: String(data.artist_id),
+            name: String(data.artist_name || 'Artist'),
+            coverUrl: String(data.artist_image || ''),
+            role: 'Artist',
+            followedAt: data.followed_at || undefined,
+          },
+          ...local.filter((a) => a.id !== String(data.artist_id)),
+        ];
+        writeLocalFollowedArtists(merged);
+        followsCache.set(userId, { ts: Date.now(), data: merged });
+      }
+      return true;
+    }
+    return false;
   } catch {
-    return local;
+    return localMatch;
   }
 }
 
@@ -1552,13 +1634,15 @@ export async function followArtistInDb(
   userId: string | undefined,
   artist: FollowedArtistItem
 ): Promise<boolean> {
+  if (userId) followsCache.delete(userId);
   const prev = readLocalFollowedArtists().filter((a) => a.id !== artist.id);
   const nextItem: FollowedArtistItem = {
     ...artist,
     role: artist.role || 'Artist',
     followedAt: new Date().toISOString(),
   };
-  writeLocalFollowedArtists([nextItem, ...prev]);
+  const updated = [nextItem, ...prev];
+  writeLocalFollowedArtists(updated);
 
   if (!supabase || !userId) return true;
   try {
@@ -1572,6 +1656,9 @@ export async function followArtistInDb(
       },
       { onConflict: 'user_id,artist_id' }
     );
+    if (!error) {
+      followsCache.set(userId, { ts: Date.now(), data: updated });
+    }
     return !error;
   } catch {
     return false;
@@ -1582,8 +1669,10 @@ export async function unfollowArtistInDb(
   userId: string | undefined,
   artistId: string
 ): Promise<boolean> {
+  if (userId) followsCache.delete(userId);
   const prev = readLocalFollowedArtists();
-  writeLocalFollowedArtists(prev.filter((a) => a.id !== artistId));
+  const updated = prev.filter((a) => a.id !== artistId);
+  writeLocalFollowedArtists(updated);
 
   if (!supabase || !userId) return true;
   try {
@@ -1592,6 +1681,9 @@ export async function unfollowArtistInDb(
       .delete()
       .eq('user_id', userId)
       .eq('artist_id', String(artistId));
+    if (!error) {
+      followsCache.set(userId, { ts: Date.now(), data: updated });
+    }
     return !error;
   } catch {
     return false;
@@ -1602,6 +1694,7 @@ export async function syncFollowedArtistsInDb(
   userId: string | undefined,
   artists: FollowedArtistItem[]
 ): Promise<boolean> {
+  if (userId) followsCache.delete(userId);
   const deduped = Array.from(
     new Map(
       artists
@@ -1654,8 +1747,12 @@ export async function syncFollowedArtistsInDb(
       const { error } = await supabase
         .from('user_artist_follows')
         .upsert(rows, { onConflict: 'user_id,artist_id' });
+      if (!error) {
+        followsCache.set(userId, { ts: Date.now(), data: deduped });
+      }
       return !error;
     }
+    followsCache.set(userId, { ts: Date.now(), data: [] });
     return true;
   } catch {
     return false;

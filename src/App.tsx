@@ -12,6 +12,8 @@ import {
   getCachedAuthUserSync,
   cacheAuthUserSync,
   consumeOAuthCallbackError,
+  fetchUserPreferencesFromDb,
+  fetchFollowedArtistsFromDb,
 } from './utils/supabaseClient';
 import { Track } from './types';
 import travelHeroImage from './assets/images/travel_jeep_mountain_1786438872225.jpg';
@@ -101,6 +103,8 @@ export default function App() {
       if (u && syncedUsernameForIdRef.current !== u.id) {
         syncedUsernameForIdRef.current = u.id;
         getOrCreateUsername(u);
+        void fetchUserPreferencesFromDb(u.id);
+        void fetchFollowedArtistsFromDb(u.id);
       } else if (!u) {
         syncedUsernameForIdRef.current = null;
       }
@@ -109,6 +113,8 @@ export default function App() {
     if (cachedAtMount) {
       syncedUsernameForIdRef.current = cachedAtMount.id;
       getOrCreateUsername(cachedAtMount);
+      void fetchUserPreferencesFromDb(cachedAtMount.id);
+      void fetchFollowedArtistsFromDb(cachedAtMount.id);
     }
     const oauthErrMsg = consumeOAuthCallbackError();
     supabase.auth.getSession().then(({ data }) => {

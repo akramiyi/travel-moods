@@ -76,6 +76,13 @@ export const CURATED_ONBOARDING_ARTISTS: CuratedArtistOption[] = [
     languages: ['punjabi', 'hindi'],
   },
   {
+    id: '3319750',
+    name: 'Sidhu Moose Wala',
+    coverUrl: 'https://c.saavncdn.com/artists/Sidhu_Moose_Wala_004_20250617183705_500x500.jpg',
+    role: 'Artist',
+    languages: ['punjabi', 'hindi'],
+  },
+  {
     id: '464932',
     name: 'Neha Kakkar',
     coverUrl: 'https://c.saavncdn.com/artists/Neha_Kakkar_007_20241212115832_500x500.jpg',

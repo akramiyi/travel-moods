@@ -408,9 +408,11 @@ export async function handleTracksRequest(req: Request, env: EdgeEnv = {}): Prom
   const limit = parseInt(url.searchParams.get('limit') || '15', 10) || 15;
   const offset = parseInt(url.searchParams.get('offset') || '0', 10) || 0;
   const tag = (url.searchParams.get('tag') || 'all').toLowerCase();
+  const languageParam = (url.searchParams.get('language') || '').trim().toLowerCase();
 
   if (tag === 'trending' || tag === 'new-releases' || tag === 'new_releases') {
-    const query = tag === 'trending' ? 'trending hindi' : 'new releases hindi';
+    const lang = languageParam || 'hindi';
+    const query = tag === 'trending' ? `trending ${lang}` : `new releases ${lang}`;
     const rawTracks = await searchSongsDirect(query, limit);
     return jsonResponse({
       tracks: rawTracks.slice(0, limit).map(({ playCount: _pc, language: _lg, ...rest }) => rest),

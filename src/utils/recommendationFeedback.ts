@@ -341,10 +341,10 @@ export function getUserTasteFromStorage(): {
     )
   ).slice(0, 20);
 
-  const langsRaw = safeReadJson<string[]>('tm_preferred_languages', []);
+  const langsRaw = safeReadJson<string[]>('tm_preferred_languages', ['hindi', 'english']);
   const preferredLanguages = Array.from(
     new Set(
-      (Array.isArray(langsRaw) ? langsRaw : [])
+      (Array.isArray(langsRaw) && langsRaw.length > 0 ? langsRaw : ['hindi', 'english'])
         .map((l) => String(l || '').trim().toLowerCase())
         .filter(Boolean)
     )

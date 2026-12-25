@@ -6,6 +6,7 @@ import {
   recordArtistSkip,
   recordRecentPlayback,
   reRankPendingTracks,
+  getUserTasteFromStorage,
 } from '../utils/recommendationFeedback';
 import {
   Play,
@@ -72,6 +73,7 @@ import {
   nativeQueueSetRepeatMode,
   nativeQueueSetEqualizerPreset,
   nativeQueueSetCrossfade,
+  nativeQueueSetTasteProfile,
   getOfflineTracksNative,
   readCachedOfflineTracks,
   addNativeDownloadProgressListener,
@@ -1348,13 +1350,30 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (validItems.length === 0) return;
 
       if (replaceTail) {
-        await replaceUpcomingNativeQueue(validItems, buildPendingNativeList(fromIndex));
+        await replaceUpcomingNativeQueue(
+          validItems,
+          buildPendingNativeList(fromIndex),
+          getUserTasteFromStorage()
+        );
       } else {
         await appendNativeQueueItems(validItems);
       }
     },
     [resolveTrackForNativeQueue, buildPendingNativeList]
   );
+
+  useEffect(() => {
+    const syncNativeTaste = () => {
+      if (isNativeQueueAvailable()) {
+        void nativeQueueSetTasteProfile(getUserTasteFromStorage());
+      }
+    };
+    syncNativeTaste();
+    window.addEventListener('tm-taste-updated', syncNativeTaste);
+    return () => {
+      window.removeEventListener('tm-taste-updated', syncNativeTaste);
+    };
+  }, []);
 
   useEffect(() => {
     if (nativeQueueActiveRef.current) {
@@ -1701,6 +1720,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       startNativeQueue({
         items: [firstItem],
         pendingTracks: buildPendingNativeList(currentTrackIndexRef.current),
+        tasteProfile: getUserTasteFromStorage(),
         startIndex: 0,
         resumeAtSec: resumeAt,
         autoplay,
