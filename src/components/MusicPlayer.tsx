@@ -616,6 +616,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const pipAutoOpenedRef = useRef<boolean>(false);
   const openMiniPlayerRef = useRef<(automatic?: boolean) => void>(() => {});
   const [pipContainer, setPipContainer] = useState<HTMLElement | null>(null);
+  const [pipHoverPct, setPipHoverPct] = useState<number | null>(null);
 
   const progressIntervalRef = useRef<number | null>(null);
   const sleepTimerIntervalRef = useRef<number | null>(null);
@@ -3519,7 +3520,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     try {
       const pipWin = await docPip.requestWindow({
         width: 320,
-        height: 336,
+        height: 396,
         disallowReturnToOpener: false,
       });
       pipWindowRef.current = pipWin;
@@ -3542,11 +3543,48 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           user-select: none;
           -webkit-font-smoothing: antialiased;
         }
-        .tm-pip-root {
+        /* Helper utilities used inside MiniMarqueeText */
+        .invisible { visibility: hidden; }
+        .absolute { position: absolute; }
+        .whitespace-nowrap { white-space: nowrap; }
+        .pointer-events-none { pointer-events: none; }
+        .block { display: block; }
+        .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        @keyframes spotify-bounce-marquee {
+          0%, 16% { transform: translateX(0px); }
+          45%, 62% { transform: translateX(var(--marquee-shift, 0px)); }
+          90%, 100% { transform: translateX(0px); }
+        }
+        .spotify-mini-marquee-wrap {
           position: relative;
+          overflow: hidden;
+          width: 100%;
+        }
+        .spotify-mini-marquee-wrap.is-scrolling {
+          mask-image: linear-gradient(90deg, transparent 0%, #000 4%, #000 94%, transparent 100%);
+          -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 4%, #000 94%, transparent 100%);
+        }
+        .spotify-mini-marquee-track {
+          display: inline-block;
+          white-space: nowrap;
+          will-change: transform;
+          animation: spotify-bounce-marquee var(--marquee-duration, 9s) ease-in-out infinite;
+        }
+
+        .tm-pip-shell {
           width: 100vw;
           height: 100vh;
+          display: flex;
+          flex-direction: column;
           background: #121212;
+          overflow: hidden;
+        }
+        .tm-pip-stage {
+          position: relative;
+          flex: 1 1 auto;
+          min-height: 0;
+          width: 100%;
+          background: #181818;
           overflow: hidden;
         }
         .tm-pip-art {
@@ -3554,179 +3592,232 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           height: 100%;
           object-fit: cover;
           display: block;
-          transition: transform 0.35s ease, filter 0.25s ease;
+          transition: filter 0.22s ease;
         }
-        .tm-pip-root:hover .tm-pip-art,
-        .tm-pip-root.is-paused .tm-pip-art {
-          filter: brightness(0.74);
+        .tm-pip-shell:hover .tm-pip-art,
+        .tm-pip-shell.is-paused .tm-pip-art {
+          filter: brightness(0.68);
         }
-        .tm-pip-scrim {
+        .tm-pip-overlay {
           position: absolute;
           inset: 0;
           background: linear-gradient(
             to top,
-            rgba(0, 0, 0, 0.94) 0%,
-            rgba(0, 0, 0, 0.65) 38%,
-            rgba(0, 0, 0, 0.14) 72%,
-            rgba(0, 0, 0, 0.22) 100%
+            rgba(18, 18, 18, 0.96) 0%,
+            rgba(0, 0, 0, 0.42) 34%,
+            rgba(0, 0, 0, 0.16) 72%,
+            rgba(0, 0, 0, 0.28) 100%
           );
           display: flex;
           flex-direction: column;
           justify-content: space-between;
-          padding: 12px 14px 14px;
+          padding: 10px 12px 6px;
         }
-        .tm-pip-top {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          opacity: 0;
-          transition: opacity 0.2s ease;
-        }
-        .tm-pip-root:hover .tm-pip-top,
-        .tm-pip-root.is-paused .tm-pip-top {
-          opacity: 1;
-        }
-        .tm-pip-badge {
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          padding: 4px 9px;
-          border-radius: 9999px;
-          background: rgba(0, 0, 0, 0.58);
-          backdrop-filter: blur(8px);
-          font-size: 11px;
-          font-weight: 700;
-          letter-spacing: 0.02em;
-          color: #ffffff;
-        }
-        .tm-pip-dot {
-          width: 7px;
-          height: 7px;
-          border-radius: 9999px;
-          background: #1ed760;
+        .tm-pip-spacer {
+          height: 18px;
         }
         .tm-pip-controls {
           display: flex;
           align-items: center;
-          justify-content: center;
-          gap: 18px;
+          justify-content: space-between;
+          gap: 4px;
+          padding: 0 2px;
           opacity: 0;
           transform: translateY(4px);
           transition: opacity 0.18s ease, transform 0.18s ease;
         }
-        .tm-pip-root:hover .tm-pip-controls,
-        .tm-pip-root:focus-within .tm-pip-controls,
-        .tm-pip-root.is-paused .tm-pip-controls {
+        .tm-pip-shell:hover .tm-pip-controls,
+        .tm-pip-shell:focus-within .tm-pip-controls,
+        .tm-pip-shell.is-paused .tm-pip-controls {
           opacity: 1;
           transform: translateY(0);
         }
         .tm-pip-btn {
+          position: relative;
           border: none;
-          background: rgba(0, 0, 0, 0.55);
-          color: #ffffff;
-          width: 38px;
-          height: 38px;
-          border-radius: 9999px;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          cursor: pointer;
-          transition: transform 0.12s ease, background 0.15s ease;
-        }
-        .tm-pip-btn:hover {
-          background: rgba(255, 255, 255, 0.22);
-          transform: scale(1.06);
-        }
-        .tm-pip-play {
-          width: 48px;
-          height: 48px;
-          background: #ffffff;
-          color: #000000;
-          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
-        }
-        .tm-pip-play:hover {
-          background: #f0f0f0;
-          transform: scale(1.07);
-        }
-        .tm-pip-bottom {
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-        }
-        .tm-pip-meta-row {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 10px;
-        }
-        .tm-pip-meta {
-          min-width: 0;
-          flex: 1;
-        }
-        .tm-pip-title {
-          font-size: 16px;
-          font-weight: 800;
-          line-height: 1.25;
-          color: #ffffff;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-        .tm-pip-artist {
-          font-size: 12.5px;
-          font-weight: 500;
-          color: rgba(255, 255, 255, 0.78);
-          margin-top: 2px;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-        .tm-pip-like {
+          background: transparent;
+          color: rgba(255, 255, 255, 0.9);
           width: 30px;
           height: 30px;
           border-radius: 9999px;
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          flex-shrink: 0;
           cursor: pointer;
-          border: 1.5px solid rgba(255, 255, 255, 0.65);
-          background: rgba(0, 0, 0, 0.45);
+          flex-shrink: 0;
+          transition: transform 0.12s ease, color 0.15s ease, background 0.15s ease;
+        }
+        .tm-pip-btn svg {
+          width: 17px;
+          height: 17px;
+        }
+        .tm-pip-btn:hover {
           color: #ffffff;
-          transition: transform 0.12s ease, border-color 0.15s ease;
+          background: rgba(255, 255, 255, 0.14);
+          transform: scale(1.08);
         }
-        .tm-pip-like:hover {
-          border-color: #ffffff;
-          transform: scale(1.06);
+        .tm-pip-btn.is-active {
+          color: #1ed760;
         }
-        .tm-pip-like.is-liked {
-          border-color: #1ed760;
+        .tm-pip-active-dot {
+          position: absolute;
+          bottom: 1px;
+          left: 50%;
+          transform: translateX(-50%);
+          width: 4px;
+          height: 4px;
+          border-radius: 9999px;
           background: #1ed760;
+        }
+        .tm-pip-play {
+          width: 44px;
+          height: 44px;
+          background: #ffffff;
           color: #000000;
+          box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+        }
+        .tm-pip-play svg {
+          width: 21px;
+          height: 21px;
+        }
+        .tm-pip-play:hover {
+          background: #f2f2f2;
+          color: #000000;
+          transform: scale(1.07);
+        }
+        .tm-pip-seek-block {
+          display: flex;
+          flex-direction: column;
+          gap: 5px;
+        }
+        .tm-pip-times {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          font-size: 11px;
+          font-weight: 600;
+          font-variant-numeric: tabular-nums;
+          color: rgba(255, 255, 255, 0.85);
+          text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+          opacity: 0;
+          transition: opacity 0.18s ease;
+        }
+        .tm-pip-shell:hover .tm-pip-times,
+        .tm-pip-shell.is-paused .tm-pip-times {
+          opacity: 1;
         }
         .tm-pip-progress-wrap {
+          position: relative;
           width: 100%;
-          height: 10px;
+          height: 14px;
           display: flex;
-          align-items: flex-end;
+          align-items: center;
           cursor: pointer;
         }
         .tm-pip-progress-track {
+          position: relative;
           width: 100%;
-          height: 3px;
+          height: 4px;
           border-radius: 9999px;
-          background: rgba(255, 255, 255, 0.25);
-          overflow: hidden;
+          background: rgba(255, 255, 255, 0.28);
           transition: height 0.15s ease;
         }
         .tm-pip-progress-wrap:hover .tm-pip-progress-track {
           height: 5px;
         }
         .tm-pip-progress-fill {
+          position: relative;
           height: 100%;
           background: #1ed760;
           border-radius: 9999px;
-          transition: width 0.2s linear;
+          transition: width 0.15s linear;
+        }
+        .tm-pip-thumb {
+          position: absolute;
+          right: -5px;
+          top: 50%;
+          transform: translateY(-50%) scale(0.8);
+          width: 11px;
+          height: 11px;
+          border-radius: 9999px;
+          background: #ffffff;
+          box-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
+          opacity: 0;
+          transition: opacity 0.15s ease, transform 0.15s ease;
+        }
+        .tm-pip-progress-wrap:hover .tm-pip-thumb,
+        .tm-pip-shell:hover .tm-pip-thumb {
+          opacity: 1;
+          transform: translateY(-50%) scale(1);
+        }
+        .tm-pip-hover-tip {
+          position: absolute;
+          bottom: 18px;
+          transform: translateX(-50%);
+          padding: 3px 7px;
+          border-radius: 5px;
+          background: #282828;
+          color: #ffffff;
+          font-size: 11px;
+          font-weight: 700;
+          font-variant-numeric: tabular-nums;
+          box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6);
+          pointer-events: none;
+          white-space: nowrap;
+        }
+        .tm-pip-footer {
+          flex-shrink: 0;
+          background: #121212;
+          padding: 10px 14px 12px;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          border-top: 1px solid rgba(255, 255, 255, 0.06);
+        }
+        .tm-pip-meta {
+          min-width: 0;
+          flex: 1;
+          overflow: hidden;
+        }
+        .tm-pip-title {
+          font-size: 15px;
+          font-weight: 800;
+          line-height: 1.25;
+          color: #ffffff;
+        }
+        .tm-pip-artist {
+          font-size: 12px;
+          font-weight: 500;
+          color: #b3b3b3;
+          margin-top: 2px;
+        }
+        .tm-pip-like {
+          width: 28px;
+          height: 28px;
+          border-radius: 9999px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          flex-shrink: 0;
+          cursor: pointer;
+          border: 1.8px solid rgba(255, 255, 255, 0.72);
+          background: transparent;
+          color: #ffffff;
+          transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+        }
+        .tm-pip-like svg {
+          width: 15px;
+          height: 15px;
+        }
+        .tm-pip-like:hover {
+          border-color: #ffffff;
+          transform: scale(1.07);
+        }
+        .tm-pip-like.is-liked {
+          border-color: #1ed760;
+          background: #1ed760;
+          color: #000000;
         }
       `;
       pipWin.document.head.appendChild(styleEl);
@@ -3755,20 +3846,30 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       };
       pipWin.document.addEventListener('keydown', handlePipKeyDown);
 
-      pipWin.addEventListener(
-        'pagehide',
-        () => {
-          pipWin.document.removeEventListener('keydown', handlePipKeyDown);
-          pipWindowRef.current = null;
-          pipAutoOpenedRef.current = false;
-          setPipContainer(null);
-        },
-        { once: true }
-      );
+      const handlePipClosed = () => {
+        pipWin.document.removeEventListener('keydown', handlePipKeyDown);
+        pipWindowRef.current = null;
+        pipAutoOpenedRef.current = false;
+        setPipContainer(null);
+      };
+      pipWin.addEventListener('pagehide', handlePipClosed, { once: true });
+      pipWin.addEventListener('unload', handlePipClosed, { once: true });
     } catch {
       pipAutoOpenedRef.current = false;
     }
   }, []);
+
+  useEffect(() => {
+    if (!pipContainer) return;
+    const id = window.setInterval(() => {
+      if (!pipWindowRef.current || pipWindowRef.current.closed) {
+        pipWindowRef.current = null;
+        pipAutoOpenedRef.current = false;
+        setPipContainer(null);
+      }
+    }, 600);
+    return () => window.clearInterval(id);
+  }, [pipContainer]);
 
   const toggleDocumentMiniPlayer = useCallback(() => {
     if (pipWindowRef.current && !pipWindowRef.current.closed) {
@@ -5364,107 +5465,186 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       {pipContainer &&
         currentTrack.id !== 'placeholder' &&
         createPortal(
-          <div className={`tm-pip-root ${isPlaying ? '' : 'is-paused'}`}>
-            <img
-              src={currentTrack.coverUrl || '/pwa-512x512.png'}
-              alt={currentTrack.title}
-              referrerPolicy="no-referrer"
-              onError={(e) => {
-                e.currentTarget.onerror = null;
-                e.currentTarget.src = '/pwa-512x512.png';
-              }}
-              className="tm-pip-art"
-            />
-            <div className="tm-pip-scrim">
-              <div className="tm-pip-top">
-                <span className="tm-pip-badge">
-                  <span className="tm-pip-dot" />
-                  <span>{isPlaying ? 'Now Playing' : 'Paused'}</span>
-                </span>
-              </div>
+          <div className={`tm-pip-shell ${isPlaying ? '' : 'is-paused'}`}>
+            <div className="tm-pip-stage">
+              <img
+                src={currentTrack.coverUrl || '/pwa-512x512.png'}
+                alt={currentTrack.title}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = '/pwa-512x512.png';
+                }}
+                className="tm-pip-art"
+              />
+              <div className="tm-pip-overlay">
+                <div className="tm-pip-spacer" />
 
-              <div className="tm-pip-controls">
-                <button
-                  type="button"
-                  aria-label="Previous song"
-                  onClick={() => void handlePrev()}
-                  className="tm-pip-btn"
-                  title="Previous"
-                >
-                  <SkipBack className="w-4 h-4 fill-current" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={isPlaying ? 'Pause' : 'Play'}
-                  onClick={() => handlePlayPause()}
-                  className="tm-pip-btn tm-pip-play"
-                  title={isPlaying ? 'Pause' : 'Play'}
-                >
-                  {isPlaying ? (
-                    <Pause className="w-5 h-5 fill-current" />
-                  ) : (
-                    <Play className="w-5 h-5 fill-current" style={{ marginLeft: '2px' }} />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  aria-label="Next song"
-                  onClick={() => void handleNext()}
-                  className="tm-pip-btn"
-                  title="Next"
-                >
-                  <SkipForward className="w-4 h-4 fill-current" />
-                </button>
-              </div>
-
-              <div className="tm-pip-bottom">
-                <div className="tm-pip-meta-row">
-                  <div className="tm-pip-meta">
-                    <div className="tm-pip-title">{currentTrack.title}</div>
-                    <div className="tm-pip-artist">{currentTrack.artist}</div>
-                  </div>
+                <div className="tm-pip-controls">
                   <button
                     type="button"
-                    aria-label={
-                      likedSongs.some((t) => t.id === currentTrack.id)
-                        ? 'Remove from Liked Songs'
-                        : 'Save to Liked Songs'
-                    }
-                    onClick={() => toggleLikeTrack(currentTrack)}
-                    className={`tm-pip-like ${
-                      likedSongs.some((t) => t.id === currentTrack.id) ? 'is-liked' : ''
-                    }`}
-                    title={
-                      likedSongs.some((t) => t.id === currentTrack.id)
-                        ? 'Saved in Liked Songs'
-                        : 'Save to Liked Songs'
-                    }
+                    aria-label={isMuted || volume === 0 ? 'Unmute' : 'Mute'}
+                    onClick={() => applyVolume(volume || 0.7, !isMuted)}
+                    className="tm-pip-btn"
+                    title={isMuted || volume === 0 ? 'Unmute' : 'Mute'}
                   >
-                    {likedSongs.some((t) => t.id === currentTrack.id) ? (
-                      <Check className="w-4 h-4 stroke-[3]" />
+                    {isMuted || volume === 0 ? <VolumeX /> : <Volume2 />}
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-label={isShuffle ? 'Disable shuffle' : 'Enable shuffle'}
+                    onClick={() => setIsShuffle((prev) => !prev)}
+                    className={`tm-pip-btn ${isShuffle ? 'is-active' : ''}`}
+                    title={isShuffle ? 'Shuffle On' : 'Shuffle Off'}
+                  >
+                    <Shuffle />
+                    {isShuffle && <span className="tm-pip-active-dot" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-label="Previous song"
+                    onClick={() => void handlePrev()}
+                    className="tm-pip-btn"
+                    title="Previous"
+                  >
+                    <SkipBack style={{ fill: 'currentColor' }} />
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-label={isPlaying ? 'Pause' : 'Play'}
+                    onClick={() => handlePlayPause()}
+                    className="tm-pip-btn tm-pip-play"
+                    title={isPlaying ? 'Pause' : 'Play'}
+                  >
+                    {isPlaying ? (
+                      <Pause style={{ fill: 'currentColor' }} />
                     ) : (
-                      <Plus className="w-4 h-4" />
+                      <Play style={{ fill: 'currentColor', marginLeft: '2px' }} />
                     )}
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-label="Next song"
+                    onClick={() => void handleNext()}
+                    className="tm-pip-btn"
+                    title="Next"
+                  >
+                    <SkipForward style={{ fill: 'currentColor' }} />
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-label={`Repeat: ${repeatMode}`}
+                    onClick={() => handleCycleRepeat()}
+                    className={`tm-pip-btn ${repeatMode !== 'off' ? 'is-active' : ''}`}
+                    title={`Repeat: ${repeatMode}`}
+                  >
+                    {repeatMode === 'one' ? <Repeat1 /> : <Repeat />}
+                    {repeatMode !== 'off' && <span className="tm-pip-active-dot" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-label="Return to full player"
+                    onClick={() => {
+                      closeDocumentMiniPlayer();
+                      try {
+                        window.focus();
+                      } catch {
+                        // Ignore focus error
+                      }
+                    }}
+                    className="tm-pip-btn"
+                    title="Back to full player"
+                  >
+                    <Maximize2 />
                   </button>
                 </div>
 
-                <div
-                  className="tm-pip-progress-wrap"
-                  onClick={(ev) => {
-                    const rect = ev.currentTarget.getBoundingClientRect();
-                    if (!rect.width || !durationRef.current || !Number.isFinite(durationRef.current)) return;
-                    const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
-                    handleSeekSeconds(ratio * durationRef.current);
-                  }}
-                >
-                  <div className="tm-pip-progress-track">
-                    <div
-                      className="tm-pip-progress-fill"
-                      style={{ width: `${Math.max(0, Math.min(100, progress || 0))}%` }}
-                    />
+                <div className="tm-pip-seek-block">
+                  <div className="tm-pip-times">
+                    <span>{formatTime(currentTime || 0)}</span>
+                    <span>{formatTime(duration || 0)}</span>
+                  </div>
+                  <div
+                    className="tm-pip-progress-wrap"
+                    onMouseMove={(ev) => {
+                      const rect = ev.currentTarget.getBoundingClientRect();
+                      if (!rect.width) return;
+                      const pct = Math.max(0, Math.min(100, ((ev.clientX - rect.left) / rect.width) * 100));
+                      setPipHoverPct(pct);
+                    }}
+                    onMouseLeave={() => setPipHoverPct(null)}
+                    onClick={(ev) => {
+                      const rect = ev.currentTarget.getBoundingClientRect();
+                      if (!rect.width || !durationRef.current || !Number.isFinite(durationRef.current)) return;
+                      const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+                      handleSeekSeconds(ratio * durationRef.current);
+                    }}
+                  >
+                    {pipHoverPct !== null && Number.isFinite(duration) && duration > 0 && (
+                      <div
+                        className="tm-pip-hover-tip"
+                        style={{ left: `${Math.max(8, Math.min(92, pipHoverPct))}%` }}
+                      >
+                        {formatTime((pipHoverPct / 100) * duration)}
+                      </div>
+                    )}
+                    <div className="tm-pip-progress-track">
+                      <div
+                        className="tm-pip-progress-fill"
+                        style={{ width: `${Math.max(0, Math.min(100, progress || 0))}%` }}
+                      >
+                        <span className="tm-pip-thumb" />
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
+            </div>
+
+            <div className="tm-pip-footer">
+              <div className="tm-pip-meta">
+                <MiniMarqueeText
+                  text={currentTrack.title}
+                  trackKey={`pip-${currentTrack.id}-title`}
+                  isPlaying={isPlaying}
+                  className="tm-pip-title"
+                />
+                <MiniMarqueeText
+                  text={currentTrack.artist}
+                  trackKey={`pip-${currentTrack.id}-artist`}
+                  isPlaying={isPlaying}
+                  className="tm-pip-artist"
+                />
+              </div>
+              <button
+                type="button"
+                aria-label={
+                  likedSongs.some((t) => t.id === currentTrack.id)
+                    ? 'Remove from Liked Songs'
+                    : 'Save to Liked Songs'
+                }
+                onClick={() => toggleLikeTrack(currentTrack)}
+                className={`tm-pip-like ${
+                  likedSongs.some((t) => t.id === currentTrack.id) ? 'is-liked' : ''
+                }`}
+                title={
+                  likedSongs.some((t) => t.id === currentTrack.id)
+                    ? 'Saved in Liked Songs'
+                    : 'Save to Liked Songs'
+                }
+              >
+                {likedSongs.some((t) => t.id === currentTrack.id) ? (
+                  <Check style={{ strokeWidth: 3 }} />
+                ) : (
+                  <Plus />
+                )}
+              </button>
             </div>
           </div>,
           pipContainer

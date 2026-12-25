@@ -581,9 +581,27 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [extraRecSongs, setExtraRecSongs] = useState<Track[]>([]);
   const [loadingMoreRecs, setLoadingMoreRecs] = useState(false);
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(true);
+  const userClosedRightSidebarRef = React.useRef(false);
+  const prevIsPlayingForRightRef = React.useRef(isPlaying);
+  const prevTrackIdForRightRef = React.useRef<string | undefined>(activeTrack?.id);
   const [isXlViewport, setIsXlViewport] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 1280px)').matches : true
   );
+
+  useEffect(() => {
+    const startedPlaying = !prevIsPlayingForRightRef.current && isPlaying;
+    const switchedTrackWhilePlaying =
+      isPlaying &&
+      Boolean(activeTrack?.id && activeTrack.id !== 'placeholder') &&
+      prevTrackIdForRightRef.current !== activeTrack?.id;
+    prevIsPlayingForRightRef.current = isPlaying;
+    prevTrackIdForRightRef.current = activeTrack?.id;
+
+    if (startedPlaying || switchedTrackWhilePlaying) {
+      userClosedRightSidebarRef.current = false;
+      setRightSidebarCollapsed(false);
+    }
+  }, [isPlaying, activeTrack?.id]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -4202,7 +4220,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               <button
                 type="button"
                 aria-label="Show Now Playing view"
-                onClick={() => setRightSidebarCollapsed(false)}
+                onClick={() => {
+                  userClosedRightSidebarRef.current = false;
+                  setRightSidebarCollapsed(false);
+                }}
                 className="w-7 h-full rounded-lg bg-[#121212]/90 hover:bg-[#1f1f1f] flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
                 title="Show Now Playing view"
               >
@@ -4242,7 +4263,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   <button
                     type="button"
                     aria-label="Collapse side panel"
-                    onClick={() => setRightSidebarCollapsed(true)}
+                    onClick={() => {
+                      userClosedRightSidebarRef.current = true;
+                      setRightSidebarCollapsed(true);
+                    }}
                     className="p-1.5 rounded-full hover:bg-white/10 text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
                     title="Hide side panel"
                   >
@@ -4314,7 +4338,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   <button
                     type="button"
                     aria-label="Hide Now Playing panel"
-                    onClick={() => setRightSidebarCollapsed(true)}
+                    onClick={() => {
+                      userClosedRightSidebarRef.current = true;
+                      setRightSidebarCollapsed(true);
+                    }}
                     className="p-1 rounded bg-black/35 hover:bg-black/60 text-white cursor-pointer shrink-0"
                     title="Hide Now Playing View"
                   >
