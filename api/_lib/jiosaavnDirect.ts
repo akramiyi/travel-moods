@@ -98,10 +98,12 @@ function mapDirectSong(item: any, resolvedUrl?: string) {
   };
 }
 
-export async function searchSongsDirect(query: string, limit = 20) {
-  const url = `${JIOSAAVN_API}?__call=search.getResults&p=1&q=${encodeURIComponent(
+export async function searchSongsDirect(query: string, limit = 20, page = 1) {
+  const safePage = Math.max(1, Math.floor(Number(page) || 1));
+  const perPage = Math.min(40, Math.max(limit * 2, 24));
+  const url = `${JIOSAAVN_API}?__call=search.getResults&p=${safePage}&q=${encodeURIComponent(
     query
-  )}&n=${Math.min(40, Math.max(limit * 2, 24))}&_format=json&_marker=0&ctx=web6dot0&api_version=4`;
+  )}&n=${perPage}&_format=json&_marker=0&ctx=web6dot0&api_version=4`;
   const res = await fetch(url, { headers: COMMON_HEADERS });
   if (!res.ok) return [];
   const data: any = await res.json();
@@ -401,6 +403,11 @@ export const ALAN_WALKER_TOP_SONGS = [
   },
 ];
 
+const ATIF_ASLAM_IMAGE =
+  'https://cdn-images.dzcdn.net/images/artist/0ea90444148fff9c11d77f06a344724e/500x500-000000-80-0-0.jpg';
+const RAHAT_FATEH_IMAGE =
+  'https://cdn-images.dzcdn.net/images/artist/8263c6e6e75baf8387ad258459021f78/500x500-000000-80-0-0.jpg';
+
 const ATIF_ASLAM_FALLBACK_SONGS = [
   {
     id: 'W4TvfxU4',
@@ -409,14 +416,184 @@ const ATIF_ASLAM_FALLBACK_SONGS = [
     title: 'KINARAY',
     artist: 'Atif Aslam',
     album: 'KINARAY',
-    year: '2024',
+    year: '2025',
     duration: '5:42',
     coverUrl: 'https://c.saavncdn.com/335/KINARAY-Urdu-2025-20260822132521-500x500.jpg',
     rawAudioUrl: '',
     stream_url: '',
     audioUrl: '',
     lyricsSnippet: '',
-    playCount: 500000,
+    playCount: 1500000,
+    language: 'hindi',
+  },
+  {
+    id: 'RvUDTgxf',
+    track_id: 'RvUDTgxf',
+    youtubeId: 'RvUDTgxf',
+    title: "O'Meri Laila - Radio Version",
+    artist: 'Atif Aslam, Joi Barua',
+    album: 'Laila Majnu',
+    year: '2018',
+    duration: '3:11',
+    coverUrl: 'https://c.saavncdn.com/334/Laila-Majnu-Hindi-2018-20190506111426-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 12000000,
+    language: 'hindi',
+  },
+  {
+    id: '0SHkdyAs',
+    track_id: '0SHkdyAs',
+    youtubeId: '0SHkdyAs',
+    title: 'Tere Sang Yaara',
+    artist: 'Atif Aslam, Arko, Manoj Muntashir',
+    album: 'Rustom',
+    year: '2016',
+    duration: '4:46',
+    coverUrl: 'https://c.saavncdn.com/232/Next-On-Repeat-Hindi-2026-20260818072141-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 45000000,
+    language: 'hindi',
+  },
+  {
+    id: 'MpNsN4UT',
+    track_id: 'MpNsN4UT',
+    youtubeId: 'MpNsN4UT',
+    title: 'Tu Jaane Na (Reprise)',
+    artist: 'Pritam, Soham (Atif Aslam Classic)',
+    album: 'Ajab Prem Ki Ghazab Kahani',
+    year: '2009',
+    duration: '5:33',
+    coverUrl: 'https://c.saavncdn.com/792/Ajab-Prem-Ki-Ghazab-Kahani-Hindi-2009-20261215223720-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 28000000,
+    language: 'hindi',
+  },
+  {
+    id: '9_-n9cPL',
+    track_id: '9_-n9cPL',
+    youtubeId: '9_-n9cPL',
+    title: 'Main Rang Sharbaton Ka (Reprise)',
+    artist: 'Arijit Singh, Pritam',
+    album: 'Phata Poster Nikhla Hero',
+    year: '2013',
+    duration: '4:37',
+    coverUrl: 'https://c.saavncdn.com/330/Phata-Poster-Nikhla-Hero-Hindi-2013-20261223163733-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 31000000,
+    language: 'hindi',
+  },
+  {
+    id: '7a2O2B4f',
+    track_id: '7a2O2B4f',
+    youtubeId: '7a2O2B4f',
+    title: 'Dil Diyan Gallan (Unplugged)',
+    artist: 'Vishal & Shekhar, Neha Bhasin, Irshad Kamil',
+    album: 'Tiger Zinda Hai',
+    year: '2017',
+    duration: '4:03',
+    coverUrl: 'https://c.saavncdn.com/351/Tiger-Zinda-Hai-Hindi-2017-20171212-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 26000000,
+    language: 'hindi',
+  },
+  {
+    id: 'injzG32Z',
+    track_id: 'injzG32Z',
+    youtubeId: 'injzG32Z',
+    title: 'Baarish',
+    artist: 'Ash King, Shashaa Tirupati',
+    album: 'Half Girlfriend',
+    year: '2017',
+    duration: '4:36',
+    coverUrl: 'https://c.saavncdn.com/441/Half-Girlfriend-Hindi-2017-20180622-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 29000000,
+    language: 'hindi',
+  },
+  {
+    id: 'UgcyvkXR',
+    track_id: 'UgcyvkXR',
+    youtubeId: 'UgcyvkXR',
+    title: 'Musafir Reprise',
+    artist: 'Palash Muchhal',
+    album: 'Sweetiee Weds NRI',
+    year: '2017',
+    duration: '5:15',
+    coverUrl: 'https://c.saavncdn.com/047/Sweetiee-Weds-NRI-Full-Hindi-2017-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 18000000,
+    language: 'hindi',
+  },
+  {
+    id: 'tabtXrhO',
+    track_id: 'tabtXrhO',
+    youtubeId: 'tabtXrhO',
+    title: 'Khair Mangda',
+    artist: 'Sachin-Jigar',
+    album: 'Dil Ki Khamoshi',
+    year: '2026',
+    duration: '4:17',
+    coverUrl: 'https://c.saavncdn.com/555/Dil-Ki-Khamoshi-Hindi-2026-20261127143022-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 9500000,
+    language: 'hindi',
+  },
+  {
+    id: '2lrs4rN1',
+    track_id: '2lrs4rN1',
+    youtubeId: '2lrs4rN1',
+    title: 'Atif Aslam Mashup 2',
+    artist: 'Atif Aslam, Alka Yagnik',
+    album: 'Atif Aslam Mashup 2',
+    year: '2026',
+    duration: '3:13',
+    coverUrl: 'https://c.saavncdn.com/716/Atif-Aslam-Mashup-2-Hindi-2026-20261029134253-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 6000000,
+    language: 'hindi',
+  },
+  {
+    id: 'QXjANDa5',
+    track_id: 'QXjANDa5',
+    youtubeId: 'QXjANDa5',
+    title: 'Atif Aslam Mashup',
+    artist: 'Atif Aslam, Jasmeet Jamrai',
+    album: 'Atif Aslam Mashup',
+    year: '2023',
+    duration: '5:11',
+    coverUrl: 'https://c.saavncdn.com/224/Atif-Aslam-Mashup-Hindi-2023-20240408232921-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 4500000,
     language: 'hindi',
   },
 ];
@@ -429,7 +606,7 @@ const RAHAT_FATEH_ALI_KHAN_FALLBACK_SONGS = [
     title: 'Mast Qalandar',
     artist: 'Sami Yusuf, Rahat Fateh Ali Khan',
     album: 'Mast Qalandar',
-    year: '2016',
+    year: '2020',
     duration: '4:21',
     coverUrl: 'https://c.saavncdn.com/491/Mast-Qalandar-Punjabi-2020-20200818145823-500x500.jpg',
     rawAudioUrl: '',
@@ -447,7 +624,7 @@ const RAHAT_FATEH_ALI_KHAN_FALLBACK_SONGS = [
     artist: 'Azaan Sami Khan, Rahat Fateh Ali Khan',
     album: 'Main Tera',
     year: '2021',
-    duration: '4:12',
+    duration: '3:45',
     coverUrl: 'https://c.saavncdn.com/189/Main-Tera-Urdu-2022-20250721082734-500x500.jpg',
     rawAudioUrl: '',
     stream_url: '',
@@ -462,8 +639,8 @@ const RAHAT_FATEH_ALI_KHAN_FALLBACK_SONGS = [
     youtubeId: 'xe58uAYu',
     title: 'Leh Gaya Haaseh',
     artist: 'Tarli Digital, Rahat Fateh Ali Khan',
-    album: 'Leh Gaya Haaseh',
-    year: '2019',
+    album: 'DigiTaal',
+    year: '2012',
     duration: '5:03',
     coverUrl: 'https://c.saavncdn.com/633/DigiTaal-Punjabi-2012-20191011092814-500x500.jpg',
     rawAudioUrl: '',
@@ -473,21 +650,162 @@ const RAHAT_FATEH_ALI_KHAN_FALLBACK_SONGS = [
     playCount: 900000,
     language: 'punjabi',
   },
+  {
+    id: 'KePsgczH',
+    track_id: 'KePsgczH',
+    youtubeId: 'KePsgczH',
+    title: 'Teri Ore (From "Singh Is Kinng")',
+    artist: 'Shreya Ghoshal, Pritam, Rahat Fateh Ali Khan',
+    album: 'Singh Is Kinng',
+    year: '2008',
+    duration: '5:38',
+    coverUrl: 'https://c.saavncdn.com/257/Shaadi-Romance-Hits-Hindi-2026-20261123171408-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 22000000,
+    language: 'hindi',
+  },
+  {
+    id: 'A95NQvij',
+    track_id: 'A95NQvij',
+    youtubeId: 'A95NQvij',
+    title: 'Dagabaaz Re (From "Dabangg 2")',
+    artist: 'Shreya Ghoshal, Sajid-Wajid, Rahat Fateh Ali Khan',
+    album: 'Dabangg 2',
+    year: '2012',
+    duration: '4:47',
+    coverUrl: 'https://c.saavncdn.com/463/Sonakshi-Sinha-Hit-Parade-Hindi-2025-20251203161453-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 19000000,
+    language: 'hindi',
+  },
+  {
+    id: 'txuUN8Iv',
+    track_id: 'txuUN8Iv',
+    youtubeId: 'txuUN8Iv',
+    title: 'Noor E Khuda',
+    artist: 'Shankar Mahadevan, Adnan Sami, Shreya Ghoshal',
+    album: 'My Name Is Khan',
+    year: '2010',
+    duration: '6:39',
+    coverUrl: 'https://c.saavncdn.com/825/My-Name-Is-Khan-Hindi-2017-20260120201421-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 15000000,
+    language: 'hindi',
+  },
+  {
+    id: 'cjIf5Peb',
+    track_id: 'cjIf5Peb',
+    youtubeId: 'cjIf5Peb',
+    title: 'Bol Na Halke Halke',
+    artist: 'Yashlok Yadav, Shrimani',
+    album: 'Bol Na Halke Halke',
+    year: '2025',
+    duration: '4:03',
+    coverUrl: 'https://c.saavncdn.com/374/Bol-Na-Halke-Halke-Hindi-2025-20251110094809-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 4000000,
+    language: 'hindi',
+  },
+  {
+    id: 'pkOwb63c',
+    track_id: 'pkOwb63c',
+    youtubeId: 'pkOwb63c',
+    title: 'Tere Mast Mast Do Nain',
+    artist: 'Crazy Rambler',
+    album: 'Tere Mast Mast Do Nain',
+    year: '2024',
+    duration: '3:21',
+    coverUrl: 'https://c.saavncdn.com/168/Tere-Mast-Mast-Do-Nain-Hindi-2024-20260427181418-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 3200000,
+    language: 'hindi',
+  },
+  {
+    id: 'mCC0tseW',
+    track_id: 'mCC0tseW',
+    youtubeId: 'mCC0tseW',
+    title: 'Afreen Afreen',
+    artist: 'Nauman Shafi',
+    album: 'Afreen Afreen',
+    year: '2022',
+    duration: '4:25',
+    coverUrl: 'https://c.saavncdn.com/728/Afreen-Afreen-Urdu-2022-20220802031813-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 2800000,
+    language: 'urdu',
+  },
+  {
+    id: 'AuUXmqkg',
+    track_id: 'AuUXmqkg',
+    youtubeId: 'AuUXmqkg',
+    title: 'Zaroori Tha',
+    artist: 'Digbijoy Acharjee',
+    album: 'Zaroori Tha',
+    year: '2025',
+    duration: '3:16',
+    coverUrl: 'https://c.saavncdn.com/174/Zaroori-Tha-Hindi-2025-20250615053342-500x500.jpg',
+    rawAudioUrl: '',
+    stream_url: '',
+    audioUrl: '',
+    lyricsSnippet: '',
+    playCount: 2100000,
+    language: 'hindi',
+  },
 ];
+
+function isGenuineArtistTrack(song: any, exactArtistName: string): boolean {
+  const artistStr = String(song?.artist || '').toLowerCase();
+  const titleStr = String(song?.title || '').toLowerCase();
+  const target = exactArtistName.toLowerCase();
+  if (/dhun|swaminarayan|calming cadence|\(irn\)|laundry|cubing|wedding crashers|autumn song|dreamy dynamics|atif siddiqi|aslams cat|atif aslam songs/i.test(`${titleStr} ${artistStr}`)) {
+    return false;
+  }
+  const tokens = artistStr
+    .split(/[,&/]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return tokens.some((tok) => tok === target || (target === 'atif aslam' && tok === 'aslam atif' && !/dhun/i.test(titleStr)));
+}
 
 export async function getArtistByIdDirect(id: string) {
   const lowerId = id.trim().toLowerCase();
-  if (lowerId === 'atif-aslam' || lowerId === 'rahat-fateh-ali-khan') {
-    const isAtif = lowerId === 'atif-aslam';
+  if (lowerId === 'atif-aslam' || lowerId === '459633' || lowerId === 'rahat-fateh-ali-khan') {
+    const isAtif = lowerId === 'atif-aslam' || lowerId === '459633';
     const artistName = isAtif ? 'Atif Aslam' : 'Rahat Fateh Ali Khan';
     const seedSongs = isAtif ? ATIF_ASLAM_FALLBACK_SONGS : RAHAT_FATEH_ALI_KHAN_FALLBACK_SONGS;
     let searchHits: any[] = [];
     try {
-      const rawHits = await searchSongsDirect(artistName, 25);
-      const token = isAtif ? 'atif' : 'rahat fateh';
-      searchHits = rawHits.filter((s: any) => (s.artist || '').toLowerCase().includes(token));
+      const [p1, p2] = await Promise.all([
+        searchSongsDirect(artistName, 30, 1),
+        searchSongsDirect(artistName, 30, 2),
+      ]);
+      searchHits = [...p1, ...p2]
+        .filter((s: any) => isGenuineArtistTrack(s, artistName))
+        .map((s: any) =>
+          isAtif && String(s.artist || '').toLowerCase() === 'aslam atif'
+            ? { ...s, artist: 'Atif Aslam' }
+            : s
+        );
     } catch {
-      // Keep seed songs
+      // Keep curated playable hits
     }
     const seenIds = new Set<string>();
     const mergedSongs = [...seedSongs, ...searchHits].filter((s) => {
@@ -501,9 +819,7 @@ export async function getArtistByIdDirect(id: string) {
       bio: 'Verified Artist',
       followerCount: isAtif ? 18500000 : 12400000,
       isVerified: true,
-      coverUrl: isAtif
-        ? 'https://ui-avatars.com/api/?name=Atif+Aslam&background=1db954&color=000000&bold=true&size=512'
-        : 'https://c.saavncdn.com/796/Sufi-Splendors-Hindi-2014-500x500.jpg',
+      coverUrl: isAtif ? ATIF_ASLAM_IMAGE : RAHAT_FATEH_IMAGE,
       topSongs: mergedSongs,
       topAlbums: [],
     };
@@ -511,7 +827,7 @@ export async function getArtistByIdDirect(id: string) {
 
   const url = `${JIOSAAVN_API}?__call=artist.getArtistPageDetails&artistId=${encodeURIComponent(
     id
-  )}&n_song=30&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
+  )}&n_song=50&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
   const res = await fetch(url, { headers: COMMON_HEADERS });
   if (!res.ok) return null;
   const data: any = await res.json();
@@ -527,15 +843,18 @@ export async function getArtistByIdDirect(id: string) {
     const seenIds = new Set(ALAN_WALKER_TOP_SONGS.map((s) => s.id));
     const extras = mergedSongs.filter((s: any) => !seenIds.has(s.id));
     mergedSongs = [...ALAN_WALKER_TOP_SONGS, ...extras];
-  } else if (mergedSongs.length < 10 && artistName && artistName !== 'Artist') {
+  } else if (mergedSongs.length < 15 && artistName && artistName !== 'Artist') {
     try {
-      const searchHits = await searchSongsDirect(artistName, 20);
+      const [p1, p2] = await Promise.all([
+        searchSongsDirect(artistName, 25, 1),
+        searchSongsDirect(artistName, 25, 2),
+      ]);
       const artistLower = artistName.toLowerCase();
       const seenIds = new Set(mergedSongs.map((s: any) => s.id));
-      const matching = searchHits
+      const matching = [...p1, ...p2]
         .filter((s: any) => !seenIds.has(s.id) && (s.artist || '').toLowerCase().includes(artistLower))
         .sort((a: any, b: any) => (b.playCount || 0) - (a.playCount || 0));
-      mergedSongs = [...mergedSongs, ...matching].slice(0, 20);
+      mergedSongs = [...mergedSongs, ...matching].slice(0, 40);
     } catch {
       // Keep original topSongs
     }

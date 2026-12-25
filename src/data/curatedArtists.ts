@@ -92,14 +92,14 @@ export const CURATED_ONBOARDING_ARTISTS: CuratedArtistOption[] = [
   {
     id: 'atif-aslam',
     name: 'Atif Aslam',
-    coverUrl: 'https://ui-avatars.com/api/?name=Atif+Aslam&background=1db954&color=000000&bold=true&size=512',
+    coverUrl: 'https://cdn-images.dzcdn.net/images/artist/0ea90444148fff9c11d77f06a344724e/500x500-000000-80-0-0.jpg',
     role: 'Artist',
     languages: ['hindi'],
   },
   {
     id: 'rahat-fateh-ali-khan',
     name: 'Rahat Fateh Ali Khan',
-    coverUrl: 'https://c.saavncdn.com/796/Sufi-Splendors-Hindi-2014-500x500.jpg',
+    coverUrl: 'https://cdn-images.dzcdn.net/images/artist/8263c6e6e75baf8387ad258459021f78/500x500-000000-80-0-0.jpg',
     role: 'Artist',
     languages: ['hindi', 'punjabi'],
   },

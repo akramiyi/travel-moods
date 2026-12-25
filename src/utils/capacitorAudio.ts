@@ -81,6 +81,7 @@ interface NativeQueuePluginInterface {
     preferredLanguages?: string[];
     preferredMoods?: string[];
     followedArtists?: string[];
+    strictArtist?: string;
     startIndex?: number;
     resumeAtSec?: number;
     autoplay?: boolean;
@@ -92,12 +93,14 @@ interface NativeQueuePluginInterface {
     preferredLanguages?: string[];
     preferredMoods?: string[];
     followedArtists?: string[];
+    strictArtist?: string;
     clear?: boolean;
   }): Promise<void>;
   setTasteProfile(opts: {
     preferredLanguages?: string[];
     preferredMoods?: string[];
     followedArtists?: string[];
+    strictArtist?: string;
   }): Promise<void>;
   addQueueItems(opts: { items: NativeQueueTrackItem[] }): Promise<void>;
   replaceUpcomingItems(opts: {
@@ -107,6 +110,7 @@ interface NativeQueuePluginInterface {
     preferredLanguages?: string[];
     preferredMoods?: string[];
     followedArtists?: string[];
+    strictArtist?: string;
   }): Promise<void>;
   play(): Promise<void>;
   pause(): Promise<void>;
@@ -375,6 +379,7 @@ export interface NativeTasteProfile {
   preferredLanguages?: string[];
   preferredMoods?: string[];
   followedArtists?: string[];
+  strictArtist?: string;
 }
 
 export async function startNativeQueue(params: {
@@ -404,6 +409,7 @@ export async function startNativeQueue(params: {
     preferredLanguages: params.tasteProfile?.preferredLanguages,
     preferredMoods: params.tasteProfile?.preferredMoods,
     followedArtists: params.tasteProfile?.followedArtists,
+    strictArtist: params.tasteProfile?.strictArtist ?? '',
     startIndex: params.startIndex ?? 0,
     resumeAtSec: params.resumeAtSec ?? 0,
     autoplay: params.autoplay ?? true,
@@ -426,6 +432,7 @@ export async function updateNativePendingQueue(
       preferredLanguages: tasteProfile?.preferredLanguages,
       preferredMoods: tasteProfile?.preferredMoods,
       followedArtists: tasteProfile?.followedArtists,
+      strictArtist: tasteProfile?.strictArtist ?? '',
       clear,
     });
   } catch {
@@ -459,6 +466,7 @@ export async function replaceUpcomingNativeQueue(
       preferredLanguages: tasteProfile?.preferredLanguages,
       preferredMoods: tasteProfile?.preferredMoods,
       followedArtists: tasteProfile?.followedArtists,
+      strictArtist: tasteProfile?.strictArtist ?? '',
     });
   } catch {
     // Ignore
@@ -472,6 +480,7 @@ export async function nativeQueueSetTasteProfile(tasteProfile: NativeTasteProfil
       preferredLanguages: tasteProfile.preferredLanguages || [],
       preferredMoods: tasteProfile.preferredMoods || [],
       followedArtists: tasteProfile.followedArtists || [],
+      strictArtist: tasteProfile.strictArtist ?? '',
     });
   } catch {
     // Ignore

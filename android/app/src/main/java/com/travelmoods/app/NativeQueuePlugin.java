@@ -355,16 +355,19 @@ public class NativeQueuePlugin extends Plugin {
         return list;
     }
 
-    private void syncTasteProfileFromCall(PluginCall call) {
+    private void syncTasteProfileFromCall(PluginCall call, boolean clearStrictIfMissing) {
         JSArray rawLangs = call.getArray("preferredLanguages");
         JSArray rawMoods = call.getArray("preferredMoods");
         JSArray rawArtists = call.getArray("followedArtists");
-        if (rawLangs == null && rawMoods == null && rawArtists == null) return;
+        boolean hasStrict = call.getData() != null && call.getData().has("strictArtist");
+        String strictArtist = hasStrict ? call.getString("strictArtist", "") : (clearStrictIfMissing ? "" : null);
+        if (rawLangs == null && rawMoods == null && rawArtists == null && strictArtist == null) return;
         NativeQueueService.updateTasteProfile(
                 getContext(),
                 rawLangs != null ? parseStringList(rawLangs) : null,
                 rawMoods != null ? parseStringList(rawMoods) : null,
-                rawArtists != null ? parseStringList(rawArtists) : null
+                rawArtists != null ? parseStringList(rawArtists) : null,
+                strictArtist
         );
     }
 
@@ -379,7 +382,7 @@ public class NativeQueuePlugin extends Plugin {
         JSArray rawPending = call.getArray("pendingTracks");
         List<NativeQueueService.PendingTrackInfo> pendingList = parsePendingItems(rawPending);
         String apiBaseUrl = call.getString("apiBaseUrl", "https://travel-moods.pages.dev");
-        syncTasteProfileFromCall(call);
+        syncTasteProfileFromCall(call, true);
 
         int requestedIndex = call.getInt("startIndex", 0);
         int safeIndex = Math.max(0, Math.min(requestedIndex, mediaItems.size() - 1));
@@ -414,18 +417,21 @@ public class NativeQueuePlugin extends Plugin {
         List<NativeQueueService.PendingTrackInfo> pendingList = parsePendingItems(rawPending);
         String apiBaseUrl = call.getString("apiBaseUrl", "https://travel-moods.pages.dev");
         boolean clear = Boolean.TRUE.equals(call.getBoolean("clear", false));
-        syncTasteProfileFromCall(call);
+        syncTasteProfileFromCall(call, false);
         NativeQueueService.updatePendingQueue(apiBaseUrl, pendingList, clear);
         call.resolve();
     }
 
     @PluginMethod
     public void setTasteProfile(PluginCall call) {
+        boolean hasStrict = call.getData() != null && call.getData().has("strictArtist");
+        String strictArtist = hasStrict ? call.getString("strictArtist", "") : null;
         NativeQueueService.updateTasteProfile(
                 getContext(),
                 parseStringList(call.getArray("preferredLanguages")),
                 parseStringList(call.getArray("preferredMoods")),
-                parseStringList(call.getArray("followedArtists"))
+                parseStringList(call.getArray("followedArtists")),
+                strictArtist
         );
         call.resolve();
     }
@@ -465,7 +471,7 @@ public class NativeQueuePlugin extends Plugin {
         JSArray rawPending = call.getArray("pendingTracks");
         List<NativeQueueService.PendingTrackInfo> pendingList = parsePendingItems(rawPending);
         String apiBaseUrl = call.getString("apiBaseUrl", "https://travel-moods.pages.dev");
-        syncTasteProfileFromCall(call);
+        syncTasteProfileFromCall(call, false);
 
         withController(mc -> {
             int curIdx = mc.getCurrentMediaItemIndex();

@@ -24,6 +24,7 @@ export interface SearchArtistItem {
 export interface MusicFetchResult {
   tracks: Track[];
   artists?: SearchArtistItem[];
+  albums?: CatalogAlbum[];
   provider: string;
   hasJamendoKey: boolean;
 }
@@ -65,22 +66,29 @@ export async function fetchMusicTracks(options?: {
   };
 }
 
-export async function searchMusicTracks(query: string, limit: number = 16): Promise<MusicFetchResult> {
+export async function searchMusicTracks(
+  query: string,
+  limit: number = 16,
+  page: number = 1
+): Promise<MusicFetchResult> {
   const trimmed = query.trim();
   const qLower = trimmed.toLowerCase();
+  const safePage = Math.max(1, Math.floor(page));
 
   try {
     const res = await fetch(
-      resolveApiUrl(`/api/music/search?q=${encodeURIComponent(trimmed)}&limit=${limit}`)
+      resolveApiUrl(`/api/music/search?q=${encodeURIComponent(trimmed)}&limit=${limit}&page=${safePage}`)
     );
     if (res.ok) {
       const data = await res.json();
       const tracks: Track[] = Array.isArray(data?.tracks) ? data.tracks : [];
       const artists: SearchArtistItem[] = Array.isArray(data?.artists) ? data.artists : [];
-      if (tracks.length > 0 || artists.length > 0) {
+      const albums: CatalogAlbum[] = Array.isArray(data?.albums) ? data.albums : [];
+      if (tracks.length > 0 || artists.length > 0 || albums.length > 0) {
         return {
           tracks,
           artists,
+          albums,
           provider: data?.provider || 'jiosaavn-mirror',
           hasJamendoKey: Boolean(data?.hasJamendoKey),
         };
@@ -90,7 +98,7 @@ export async function searchMusicTracks(query: string, limit: number = 16): Prom
     // Fall back to local SEARCH_TRACKS below
   }
 
-  if (qLower) {
+  if (safePage === 1 && qLower) {
     const localMatches: Track[] = SEARCH_TRACKS.filter(
       (t) => t.title.toLowerCase().includes(qLower) || t.artist.toLowerCase().includes(qLower)
     )
@@ -202,7 +210,16 @@ export async function fetchCollectionDetails(type: 'album' | 'playlist', id: str
   try {
     const res = await fetch(resolveApiUrl(`/api/music/catalog?type=${type}&id=${encodeURIComponent(id)}`));
     if (!res.ok) return null;
-    return await res.json();
+    const raw = await res.json();
+    const meta = raw?.details || raw;
+    const tracks: Track[] = Array.isArray(raw?.tracks) ? raw.tracks : [];
+    return {
+      id: String(meta?.id || id),
+      name: String(meta?.name || meta?.title || 'Collection'),
+      description: String(meta?.subtitle || meta?.description || ''),
+      coverUrl: String(meta?.coverUrl || tracks[0]?.coverUrl || ''),
+      tracks,
+    };
   } catch {
     return null;
   }
@@ -374,13 +391,15 @@ export async function fetchSongSuggestions(
   limit: number = 8,
   currentTitle: string = '',
   currentArtist: string = '',
-  metadata?: { album?: string; year?: string; language?: string }
+  metadata?: { album?: string; year?: string; language?: string; strictArtist?: string }
 ): Promise<Track[]> {
   const cleanId = (trackId || '').trim();
+  const strictArtist = (metadata?.strictArtist || '').trim();
   const desiredLimit = Math.max(limit, 8);
+  const cacheKey = strictArtist ? `${cleanId || 'artist'}:strict:${strictArtist.toLowerCase()}` : cleanId;
 
-  if (cleanId) {
-    const cached = getCachedRecommendations(cleanId);
+  if (cacheKey) {
+    const cached = getCachedRecommendations(cacheKey);
     if (cached && cached.length > 0) {
       const { recentIds, recentTitles } = getRecentHistory();
       const recentIdSet = new Set(recentIds);
@@ -394,7 +413,7 @@ export async function fetchSongSuggestions(
       }
     }
 
-    const inFlight = inFlightRecommendationRequests.get(cleanId);
+    const inFlight = inFlightRecommendationRequests.get(cacheKey);
     if (inFlight) {
       const res = await inFlight;
       return res.slice(0, limit);
@@ -430,6 +449,7 @@ export async function fetchSongSuggestions(
           followedArtists,
           preferredLanguages,
           preferredMoods,
+          ...(strictArtist ? { strictArtist } : {}),
           limit: desiredLimit,
         }),
       });
@@ -437,7 +457,7 @@ export async function fetchSongSuggestions(
         const data = await res.json();
         const engineTracks: Track[] = Array.isArray(data?.tracks) ? data.tracks : [];
         if (engineTracks.length > 0) {
-          if (cleanId) setCachedRecommendations(cleanId, engineTracks);
+          if (cacheKey) setCachedRecommendations(cacheKey, engineTracks);
           return engineTracks;
         }
       }
@@ -446,22 +466,28 @@ export async function fetchSongSuggestions(
     }
 
     // Fallback: existing keyword/search-based suggestions only when engine returns empty
+    if (strictArtist) {
+      const strictRes = await searchMusicTracks(strictArtist, desiredLimit + 8, 1);
+      if (strictRes.tracks.length > 0) {
+        return strictRes.tracks.slice(0, desiredLimit);
+      }
+    }
     const legacyTracks = await fetchLegacySearchSuggestions(
       cleanId,
       desiredLimit,
       currentTitle,
       currentArtist
     );
-    if (cleanId && legacyTracks.length > 0) {
-      setCachedRecommendations(cleanId, legacyTracks);
+    if (cacheKey && legacyTracks.length > 0) {
+      setCachedRecommendations(cacheKey, legacyTracks);
     }
     return legacyTracks;
   })().finally(() => {
-    if (cleanId) inFlightRecommendationRequests.delete(cleanId);
+    if (cacheKey) inFlightRecommendationRequests.delete(cacheKey);
   });
 
-  if (cleanId) {
-    inFlightRecommendationRequests.set(cleanId, task);
+  if (cacheKey) {
+    inFlightRecommendationRequests.set(cacheKey, task);
   }
 
   const finalTracks = await task;

@@ -136,23 +136,32 @@ export async function handleSearchRequest(req: Request, env: EdgeEnv = {}): Prom
   const url = new URL(req.url);
   const query = (url.searchParams.get('q') || '').trim();
   const limit = parseInt(url.searchParams.get('limit') || '15', 10) || 15;
-  if (!query) return jsonResponse({ tracks: [], artists: [], provider: 'none' });
+  const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
+  if (!query) return jsonResponse({ tracks: [], artists: [], albums: [], provider: 'none' });
 
   const customBase = getEnv(env, 'SAAVN_API_BASE') || getEnv(env, 'MUSIC_SEARCH_API_BASE');
   let tracks: any[] = [];
   let artists: any[] = [];
+  let albums: any[] = [];
   let provider = 'jiosaavn-direct';
 
   if (customBase) {
     const cleanBase = customBase.replace(/\/+$/, '').replace(/\/search\/songs$/i, '');
     try {
-      const [sRes, aRes] = await Promise.all([
-        fetch(`${cleanBase}/search/songs?query=${encodeURIComponent(query)}&limit=${Math.min(40, limit * 2)}`, {
+      const [sRes, aRes, alRes] = await Promise.all([
+        fetch(`${cleanBase}/search/songs?query=${encodeURIComponent(query)}&page=${page}&limit=${Math.min(40, limit * 2)}`, {
           headers: { Accept: 'application/json' },
         }),
-        fetch(`${cleanBase}/search/artists?query=${encodeURIComponent(query)}&limit=3`, {
-          headers: { Accept: 'application/json' },
-        }).catch(() => null),
+        page === 1
+          ? fetch(`${cleanBase}/search/artists?query=${encodeURIComponent(query)}&limit=3`, {
+              headers: { Accept: 'application/json' },
+            }).catch(() => null)
+          : Promise.resolve(null),
+        page === 1
+          ? fetch(`${cleanBase}/search/albums?query=${encodeURIComponent(query)}&limit=10`, {
+              headers: { Accept: 'application/json' },
+            }).catch(() => null)
+          : Promise.resolve(null),
       ]);
       if (sRes.ok) {
         const d: any = await sRes.json();
@@ -175,6 +184,22 @@ export async function handleSearchRequest(req: Request, env: EdgeEnv = {}): Prom
           };
         });
       }
+      if (alRes && alRes.ok) {
+        const ald: any = await alRes.json();
+        const rawAl = Array.isArray(ald?.data?.results) ? ald.data.results : [];
+        albums = rawAl.map((a: any) => {
+          const imgs = Array.isArray(a?.image) ? a.image : [];
+          return {
+            id: String(a?.id || ''),
+            name: decodeHtml(a?.name || a?.title || 'Album'),
+            artist: decodeHtml(
+              a?.artists?.primary?.map((x: any) => x?.name).filter(Boolean).join(', ') || 'Various Artists'
+            ),
+            year: a?.year ? String(a.year) : '',
+            coverUrl: imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '',
+          };
+        });
+      }
     } catch {
       // Fall back to direct JioSaavn below
     }
@@ -182,27 +207,36 @@ export async function handleSearchRequest(req: Request, env: EdgeEnv = {}): Prom
 
   if (tracks.length === 0) {
     try {
-      const [directTracks, directArtists] = await Promise.all([
-        searchSongsDirect(query, limit),
-        artists.length > 0 ? Promise.resolve(artists) : searchArtistsDirect(query, 3),
+      const [directTracks, directArtists, directAlbums] = await Promise.all([
+        searchSongsDirect(query, limit, page),
+        artists.length > 0 || page > 1 ? Promise.resolve(artists) : searchArtistsDirect(query, 4),
+        albums.length > 0 || page > 1 ? Promise.resolve(albums) : searchAlbumsDirect(query, 10),
       ]);
       tracks = directTracks;
       artists = directArtists;
+      albums = directAlbums;
 
-      if (/\btum\s+hi\b/i.test(query)) {
+      if (page === 1 && /\btum\s+hi\b/i.test(query)) {
         const hasHindi = tracks.some((t) => t.language === 'hindi');
         if (!hasHindi) {
-          const altTracks = await searchSongsDirect(query.replace(/\btum\s+hi\b/gi, 'tu hi'), 15);
+          const altTracks = await searchSongsDirect(query.replace(/\btum\s+hi\b/gi, 'tu hi'), 15, 1);
           if (altTracks.length > 0) tracks = [...altTracks, ...tracks];
         }
       }
 
-      if (/\b(alan\s+walker|faded|on\s+my\s+way|headlights|the\s+spectre|darkside|sing\s+me\s+to\s+sleep)\b/i.test(query)) {
+      if (page === 1 && /\b(alan\s+walker|faded|on\s+my\s+way|headlights|the\s+spectre|darkside|sing\s+me\s+to\s+sleep)\b/i.test(query)) {
         tracks = [...ALAN_WALKER_TOP_SONGS, ...tracks];
       }
     } catch {
       // Ignore
     }
+  }
+
+  // Filter obvious devotional/junk mismatches when specifically searching Atif Aslam or Rahat Fateh Ali Khan
+  if (/^atif\s+aslam$/i.test(query) || /^rahat\s+fateh\s+ali\s+khan$/i.test(query)) {
+    tracks = tracks.filter(
+      (t) => !/dhun|swaminarayan|calming cadence|\(irn\)|laundry|cubing|wedding crashers|autumn song|dreamy dynamics|atif siddiqi|aslams cat|atif aslam songs/i.test(`${t.title || ''} ${t.artist || ''}`)
+    );
   }
 
   const byId = new Set<string>();
@@ -222,9 +256,25 @@ export async function handleSearchRequest(req: Request, env: EdgeEnv = {}): Prom
     .slice(0, limit)
     .map(({ playCount: _pc, ...rest }) => rest);
 
+  // Deduplicate albums by normalized name + primary artist so movie results stay crisp
+  const seenAlbIds = new Set<string>();
+  const seenAlbKeys = new Set<string>();
+  const cleanAlbums = albums
+    .filter((al) => {
+      if (!al?.id || !al?.name || seenAlbIds.has(al.id)) return false;
+      const k = `${al.name.toLowerCase().trim()}::${(al.artist || '').split(',')[0]?.toLowerCase().trim()}`;
+      if (seenAlbKeys.has(k)) return false;
+      seenAlbIds.add(al.id);
+      seenAlbKeys.add(k);
+      return true;
+    })
+    .slice(0, 8);
+
   return jsonResponse({
     tracks: ranked,
     artists,
+    albums: cleanAlbums,
+    page,
     provider,
     hasJamendoKey: Boolean(getEnv(env, 'JAMENDO_CLIENT_ID')),
   });
@@ -517,6 +567,7 @@ export async function handleRecommendationsRequest(req: Request): Promise<Respon
       preferredMoods: Array.isArray(body?.preferredMoods)
         ? body.preferredMoods
         : parseCsv(url.searchParams.get('preferredMoods')),
+      strictArtist: String(body?.strictArtist || url.searchParams.get('strictArtist') || ''),
       limit: Number(body?.limit || url.searchParams.get('limit') || 12) || 12,
     });
 

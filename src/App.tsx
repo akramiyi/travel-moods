@@ -71,6 +71,7 @@ export default function App() {
     tracks: Track[];
     index: number;
     label: string;
+    artistScope?: string;
     nonce: number;
   } | null>(null);
   const [isContainMode, setIsContainMode] = useState(false);
@@ -360,8 +361,14 @@ export default function App() {
           onOpenNowPlaying={() => setOpenNowPlayingNonce((n) => n + 1)}
           onRequireAuth={(msg, mode) => openAuthWithNotice(msg, mode || 'signin')}
           isAuthModalOpen={showAuthModal}
-          onPlayQueue={(tracks, index, label) => {
-            setExternalPlayRequest({ tracks, index, label, nonce: Date.now() });
+          onPlayQueue={(tracks, index, label, options) => {
+            setExternalPlayRequest({
+              tracks,
+              index,
+              label,
+              artistScope: options?.artistScope,
+              nonce: Date.now(),
+            });
           }}
         />
       )}

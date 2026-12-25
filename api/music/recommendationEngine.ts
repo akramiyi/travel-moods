@@ -57,6 +57,7 @@ export interface RecommendationRequestInput {
   followedArtists?: string[];
   preferredLanguages?: string[];
   preferredMoods?: string[];
+  strictArtist?: string;
   limit?: number;
 }
 
@@ -355,7 +356,54 @@ export async function generateRecommendations(
   const rawTrackId = (input.trackId || '').trim();
   const rawTitle = (input.title || '').trim();
   const rawArtist = (input.artist || '').trim();
+  const strictArtist = decodeHtml(String(input.strictArtist || '')).trim();
   const limit = Math.min(Math.max(Number(input.limit) || 12, 1), 25);
+
+  if (strictArtist) {
+    const targetKey = normalizeArtistKey(strictArtist);
+    const recentIdSet = new Set(
+      (input.recentIds || []).map((id) => String(id || '').trim()).filter(Boolean)
+    );
+    if (rawTrackId) recentIdSet.add(rawTrackId);
+    const recentTitleSet = new Set(
+      (input.recentTitles || []).map((t) => normalizeBaseTitle(t)).filter(Boolean)
+    );
+    const curBase = normalizeBaseTitle(rawTitle);
+    if (curBase) recentTitleSet.add(curBase);
+
+    const pages = await Promise.all([1, 2, 3, 4].map((p) => searchSongsDirect(strictArtist, 25, p).catch(() => [])));
+    const strictTracks: RecommendationTrack[] = [];
+    const seenStrictIds = new Set<string>();
+    const seenStrictTitles = new Set<string>();
+    for (const item of pages.flat()) {
+      if (!item?.id || !item?.title || seenStrictIds.has(item.id) || recentIdSet.has(item.id)) continue;
+      if (/dhun|swaminarayan|calming cadence|\(irn\)|laundry|cubing|wedding crashers|autumn song|dreamy dynamics|atif siddiqi|aslams cat|atif aslam songs/i.test(`${item.title} ${item.artist}`)) {
+        continue;
+      }
+      if (VARIANT_BLOCKLIST_RE.test(item.title)) continue;
+      const arts = splitArtists(item.artist || '');
+      if (!arts.some((a) => a === targetKey || a.includes(targetKey))) continue;
+      const base = normalizeBaseTitle(item.title);
+      if (!base || recentTitleSet.has(base) || seenStrictTitles.has(base)) continue;
+      seenStrictIds.add(item.id);
+      seenStrictTitles.add(base);
+      strictTracks.push(item);
+      if (strictTracks.length >= limit) break;
+    }
+    if (strictTracks.length > 0) {
+      return {
+        tracks: strictTracks.map(({ playCount: _pc, ...clean }) => clean),
+        meta: {
+          channels: { A: strictTracks.length, B: 0, C: 0, D: 0, E: 0, F: 0 },
+          language: 'artist',
+          year: '',
+          mood: 'artist',
+          contextMood: getContextMoodForHour(input.localHour),
+          filteredOutCount: 0,
+        },
+      };
+    }
+  }
 
   const preferredLanguages = Array.isArray(input.preferredLanguages)
     ? Array.from(
@@ -928,6 +976,7 @@ export default async function handler(req: any, res: any) {
       preferredMoods: Array.isArray(body.preferredMoods)
         ? body.preferredMoods
         : parseCsv(q.preferredMoods),
+      strictArtist: String(body.strictArtist || q.strictArtist || ''),
       limit: Number(body.limit || q.limit || 12) || 12,
     });
 

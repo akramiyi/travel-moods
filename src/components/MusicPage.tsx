@@ -182,7 +182,12 @@ interface MusicPageProps {
   onOpenAuth?: (mode?: 'signin' | 'signup') => void;
   onOpenNowPlaying?: () => void;
   onRequireAuth?: (msg?: string, mode?: 'signin' | 'signup') => void;
-  onPlayQueue: (tracks: Track[], index: number, label: string) => void;
+  onPlayQueue: (
+    tracks: Track[],
+    index: number,
+    label: string,
+    options?: { artistScope?: string }
+  ) => void;
 }
 
 export const MusicPage: React.FC<MusicPageProps> = ({
@@ -233,6 +238,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [artistVisibleCount, setArtistVisibleCount] = useState(10);
   const [artistLoadingMore, setArtistLoadingMore] = useState(false);
   const [artistHasMore, setArtistHasMore] = useState(true);
+  const artistSearchPageRef = React.useRef(1);
   const [selectedCollection, setSelectedCollection] = useState<CollectionDetailsData | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
@@ -245,8 +251,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     }
   });
   const [searchArtists, setSearchArtists] = useState<SearchArtistItem[]>([]);
+  const [searchAlbums, setSearchAlbums] = useState<CatalogAlbum[]>([]);
   const [showSearchDropdown, setShowSearchDropdown] = useState(false);
-  const [searchFilter, setSearchFilter] = useState<'all' | 'songs' | 'artists'>('all');
+  const [searchFilter, setSearchFilter] = useState<'all' | 'songs' | 'albums' | 'artists'>('all');
   const [dropdownActiveIdx, setDropdownActiveIdx] = useState(-1);
   const searchContainerRef = React.useRef<HTMLFormElement | null>(null);
   const [recentSearchItems, setRecentSearchItems] = useState<
@@ -1715,13 +1722,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {
         id: 'atif-aslam',
         name: 'Atif Aslam',
-        coverUrl: 'https://ui-avatars.com/api/?name=Atif+Aslam&background=1db954&color=000000&bold=true&size=512',
+        coverUrl: 'https://cdn-images.dzcdn.net/images/artist/0ea90444148fff9c11d77f06a344724e/500x500-000000-80-0-0.jpg',
         role: 'Artist',
       },
       {
         id: 'rahat-fateh-ali-khan',
         name: 'Rahat Fateh Ali Khan',
-        coverUrl: 'https://c.saavncdn.com/796/Sufi-Splendors-Hindi-2014-500x500.jpg',
+        coverUrl: 'https://cdn-images.dzcdn.net/images/artist/8263c6e6e75baf8387ad258459021f78/500x500-000000-80-0-0.jpg',
         role: 'Artist',
       },
       {
@@ -1742,6 +1749,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setDetailLoading(true);
     setArtistVisibleCount(10);
     setArtistHasMore(true);
+    artistSearchPageRef.current = 0;
     const [data] = await Promise.all([
       fetchArtistDetails(artistId),
       user?.id ? isArtistFollowedInDb(user.id, artistId) : Promise.resolve(false),
@@ -1755,37 +1763,59 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
   const handleLoadMoreArtistSongs = async () => {
     if (!selectedArtist || artistLoadingMore) return;
-    if (selectedArtist.topSongs.length > artistVisibleCount) {
+    if (selectedArtist.topSongs.length >= artistVisibleCount + 10) {
       setArtistVisibleCount((c) => c + 10);
       return;
     }
     setArtistLoadingMore(true);
     try {
-      const targetLimit = Math.min(50, selectedArtist.topSongs.length + 15);
-      const res = await searchMusicTracks(selectedArtist.name, targetLimit);
       const existingKeys = new Set(
         selectedArtist.topSongs.map((t) => t.track_id || t.id)
       );
       const existingTitles = new Set(selectedArtist.topSongs.map((t) => normalizeTrackKey(t)));
       const artistLower = (selectedArtist.name || '').trim().toLowerCase();
-      const fresh = res.tracks.filter((t) => {
-        if (artistLower && artistLower !== 'artist') {
-          const trackArtist = (t.artist || '').toLowerCase();
-          if (!trackArtist.includes(artistLower)) return false;
+      const isSpecialArtist = artistLower === 'atif aslam' || artistLower === 'rahat fateh ali khan';
+      const collected: Track[] = [];
+      let exhausted = false;
+
+      for (let attempt = 0; attempt < 4 && collected.length < 10 && artistSearchPageRef.current < 15; attempt++) {
+        artistSearchPageRef.current += 1;
+        const page = artistSearchPageRef.current;
+        const res = await searchMusicTracks(selectedArtist.name, 25, page);
+        if (!res.tracks || res.tracks.length === 0) {
+          exhausted = true;
+          break;
         }
-        const key = t.track_id || t.id;
-        const tKey = normalizeTrackKey(t);
-        if (existingKeys.has(key) || existingTitles.has(tKey)) return false;
-        existingKeys.add(key);
-        existingTitles.add(tKey);
-        return true;
-      });
-      if (fresh.length > 0) {
+        for (const t of res.tracks) {
+          const trackArtist = (t.artist || '').toLowerCase();
+          const metaText = `${t.title || ''} ${t.artist || ''} ${t.album || ''}`.toLowerCase();
+          if (isSpecialArtist) {
+            if (
+              /dhun|swaminarayan|calming cadence|\(irn\)|laundry|cubing|wedding crashers|autumn song|dreamy dynamics|atif siddiqi|aslams cat|atif aslam songs/i.test(metaText)
+            ) {
+              continue;
+            }
+          } else if (artistLower && artistLower !== 'artist') {
+            if (!trackArtist.includes(artistLower)) continue;
+          }
+          const key = t.track_id || t.id;
+          const tKey = normalizeTrackKey(t);
+          if (!key || existingKeys.has(key) || existingTitles.has(tKey)) continue;
+          existingKeys.add(key);
+          existingTitles.add(tKey);
+          collected.push(t);
+        }
+      }
+
+      if (collected.length > 0) {
         setSelectedArtist((prev) =>
-          prev ? { ...prev, topSongs: [...prev.topSongs, ...fresh] } : prev
+          prev ? { ...prev, topSongs: [...prev.topSongs, ...collected] } : prev
         );
         setArtistVisibleCount((c) => c + 10);
-      } else {
+      } else if (selectedArtist.topSongs.length > artistVisibleCount) {
+        setArtistVisibleCount(selectedArtist.topSongs.length);
+      }
+      if (exhausted || artistSearchPageRef.current >= 15) {
         setArtistHasMore(false);
       }
     } catch {
@@ -2065,6 +2095,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     if (!q) {
       setSearchResults(null);
       setSearchArtists([]);
+      setSearchAlbums([]);
       setIsSearching(false);
       return;
     }
@@ -2085,9 +2116,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setErrorMsg(null);
     closeAllSubViews();
     try {
-      const res = await searchMusicTracks(q, 20);
+      const res = await searchMusicTracks(q, 20, 1);
       if (searchSeqRef.current !== reqSeq) return;
       setSearchArtists(Array.isArray(res.artists) ? res.artists : []);
+      setSearchAlbums(Array.isArray(res.albums) ? res.albums : []);
       const localMatches = [...TRACK_LIST, ...xaliSeedTracks].filter((t) =>
         `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(q.toLowerCase())
       );
@@ -2130,6 +2162,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       );
       setSearchResults(localMatches);
       setSearchArtists([]);
+      setSearchAlbums([]);
     } finally {
       if (searchSeqRef.current === reqSeq) {
         setIsSearching(false);
@@ -2143,6 +2176,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       searchSeqRef.current += 1;
       setActiveQuery('');
       setSearchResults(null);
+      setSearchArtists([]);
+      setSearchAlbums([]);
       setIsSearching(false);
       return;
     }
@@ -2244,6 +2279,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setActiveQuery('');
     setSearchResults(null);
     setSearchArtists([]);
+    setSearchAlbums([]);
     setIsSearching(false);
     setShowSearchDropdown(false);
     searchInputRef.current?.blur();
@@ -2721,34 +2757,44 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       </div>
                     ))}
 
-                    {/* Matching Albums */}
+                    {/* Matching Movies & Albums */}
                     {(() => {
                       const qLow = searchInput.trim().toLowerCase();
-                      const matchedAlbs = topAlbums
-                        .filter((a) => `${a.name} ${a.subtitle || ''}`.toLowerCase().includes(qLow))
-                        .slice(0, 2);
-                      return matchedAlbs.map((alb) => (
-                        <div
-                          key={`dd-alb-${alb.id}`}
-                          onClick={() => {
-                            setShowSearchDropdown(false);
-                            openAlbumDetails(alb.id);
-                          }}
-                          className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-[#333333] cursor-pointer transition-colors"
-                        >
-                          <img
-                            src={alb.coverUrl || '/pwa-512x512.png'}
-                            alt={alb.name}
-                            className="w-11 h-11 rounded-md object-cover shrink-0 bg-[#333333]"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-sm font-semibold text-white truncate">{alb.name}</p>
-                            <p className="text-xs text-[#b3b3b3] truncate">
-                              Album{alb.subtitle ? ` • ${alb.subtitle}` : ''}
-                            </p>
+                      const matchedAlbs =
+                        searchAlbums.length > 0
+                          ? searchAlbums.slice(0, 3)
+                          : topAlbums
+                              .filter((a) => `${a.name} ${a.subtitle || a.artist || ''}`.toLowerCase().includes(qLow))
+                              .slice(0, 2);
+                      return matchedAlbs.map((alb) => {
+                        const subText =
+                          (alb as { subtitle?: string; artist?: string }).artist ||
+                          (alb as { subtitle?: string }).subtitle ||
+                          alb.year ||
+                          '';
+                        return (
+                          <div
+                            key={`dd-alb-${alb.id}`}
+                            onClick={() => {
+                              setShowSearchDropdown(false);
+                              openAlbumDetails(alb.id);
+                            }}
+                            className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-[#333333] cursor-pointer transition-colors"
+                          >
+                            <img
+                              src={alb.coverUrl || '/pwa-512x512.png'}
+                              alt={alb.name}
+                              className="w-11 h-11 rounded-md object-cover shrink-0 bg-[#333333]"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-semibold text-white truncate">{alb.name}</p>
+                              <p className="text-xs text-[#b3b3b3] truncate">
+                                Movie / Album{subText ? ` • ${subText}` : ''}
+                              </p>
+                            </div>
                           </div>
-                        </div>
-                      ));
+                        );
+                      });
                     })()}
 
                     {/* Live Matching Songs with + / green Check */}
@@ -3345,19 +3391,25 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           <section className="space-y-6 pb-8">
             {/* Filter Pills + Clear */}
             <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-2">
-                {(['all', 'songs', 'artists'] as const).map((tab) => (
+              <div className="flex items-center gap-2 flex-wrap">
+                {(['all', 'songs', 'albums', 'artists'] as const).map((tab) => (
                   <button
                     key={tab}
                     type="button"
                     onClick={() => setSearchFilter(tab)}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold capitalize cursor-pointer transition-colors ${
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
                       searchFilter === tab
                         ? 'bg-white text-black font-bold'
                         : 'bg-[#2a2a2a] text-white hover:bg-[#333333]'
                     }`}
                   >
-                    {tab === 'all' ? 'All' : tab === 'songs' ? 'Songs' : 'Artists'}
+                    {tab === 'all'
+                      ? 'All'
+                      : tab === 'songs'
+                        ? 'Songs'
+                        : tab === 'albums'
+                          ? 'Movies & Albums'
+                          : 'Artists'}
                   </button>
                 ))}
               </div>
@@ -3372,7 +3424,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
             {isSearching ? (
               renderSkeletonGrid(8)
-            ) : (searchResults && searchResults.length > 0) || searchArtists.length > 0 ? (
+            ) : (searchResults && searchResults.length > 0) || searchArtists.length > 0 || searchAlbums.length > 0 ? (
               <div className="space-y-7">
                 {/* Top Result + Songs Split (Spotify 'All' View) */}
                 {searchFilter === 'all' && searchResults && searchResults.length > 0 && (
@@ -3485,6 +3537,39 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           );
                         })}
                       </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Movies & Albums Section */}
+                {(searchFilter === 'all' || searchFilter === 'albums') && searchAlbums.length > 0 && (
+                  <div className="space-y-3">
+                    <h2 className="text-xl font-bold text-white tracking-tight">Movies &amp; Albums</h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                      {searchAlbums.map((alb) => (
+                        <button
+                          key={`sr-alb-${alb.id}`}
+                          type="button"
+                          onClick={() => openAlbumDetails(alb.id)}
+                          className="p-3 rounded-lg bg-[#181818] hover:bg-[#282828] text-left transition-colors group cursor-pointer"
+                        >
+                          <div className="relative w-full aspect-square rounded-md overflow-hidden mb-3 bg-[#282828] shadow-lg">
+                            <img
+                              src={alb.coverUrl || '/pwa-512x512.png'}
+                              alt={alb.name}
+                              className="w-full h-full object-cover"
+                            />
+                            <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
+                              <Play className="w-4 h-4 fill-current ml-0.5" />
+                            </span>
+                          </div>
+                          <p className="text-sm font-semibold text-white truncate">{alb.name}</p>
+                          <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                            {alb.year ? `${alb.year} • ` : ''}
+                            {alb.artist || 'Album'}
+                          </p>
+                        </button>
+                      ))}
                     </div>
                   </div>
                 )}
@@ -4604,27 +4689,87 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 </div>
                 {isSearching ? (
                   renderSkeletonGrid(6)
-                ) : searchResults && searchResults.length > 0 ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {searchResults.map((t, idx) => (
-                      <button
-                        key={`sr-${t.id}-${idx}`}
-                        type="button"
-                        onClick={() => onPlayQueue([t], 0, `Search: ${activeQuery}`)}
-                        className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 flex items-center gap-3 text-left cursor-pointer"
-                      >
-                        <img
-                          src={t.coverUrl || '/pwa-512x512.png'}
-                          alt={t.title}
-                          className="w-11 h-11 rounded-lg object-cover shrink-0"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs sm:text-sm font-bold text-white truncate">{t.title}</p>
-                          <p className="text-[11px] text-slate-400 truncate">{t.artist}</p>
+                ) : (searchResults && searchResults.length > 0) || searchAlbums.length > 0 || searchArtists.length > 0 ? (
+                  <div className="space-y-4">
+                    {searchAlbums.length > 0 && (
+                      <div className="space-y-2">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-white/60">
+                          Movies &amp; Albums
+                        </h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {searchAlbums.slice(0, 6).map((alb) => (
+                            <button
+                              key={`mob-sr-alb-${alb.id}`}
+                              type="button"
+                              onClick={() => openAlbumDetails(alb.id)}
+                              className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 flex items-center gap-3 text-left cursor-pointer"
+                            >
+                              <img
+                                src={alb.coverUrl || '/pwa-512x512.png'}
+                                alt={alb.name}
+                                className="w-11 h-11 rounded-lg object-cover shrink-0 bg-[#282828]"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs sm:text-sm font-bold text-white truncate">{alb.name}</p>
+                                <p className="text-[11px] text-slate-400 truncate">
+                                  Movie / Album{alb.year ? ` • ${alb.year}` : ''}
+                                </p>
+                              </div>
+                            </button>
+                          ))}
                         </div>
-                        <Play className="w-4 h-4 text-white/70 shrink-0" />
-                      </button>
-                    ))}
+                      </div>
+                    )}
+                    {searchArtists.length > 0 && (
+                      <div className="space-y-2">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-white/60">Artists</h4>
+                        <div className="flex gap-3 overflow-x-auto pb-1 scrollbar-hide">
+                          {searchArtists.map((art) => (
+                            <button
+                              key={`mob-sr-art-${art.id}`}
+                              type="button"
+                              onClick={() => openArtistProfile(art.id)}
+                              className="flex flex-col items-center w-20 shrink-0 cursor-pointer"
+                            >
+                              <img
+                                src={art.coverUrl || '/pwa-512x512.png'}
+                                alt={art.name}
+                                className="w-16 h-16 rounded-full object-cover bg-[#282828]"
+                              />
+                              <p className="text-[11px] font-semibold text-white truncate w-full text-center mt-1.5">
+                                {art.name}
+                              </p>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {searchResults && searchResults.length > 0 && (
+                      <div className="space-y-2">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-white/60">Songs</h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {searchResults.map((t, idx) => (
+                            <button
+                              key={`sr-${t.id}-${idx}`}
+                              type="button"
+                              onClick={() => onPlayQueue([t], 0, `Search: ${activeQuery}`)}
+                              className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 flex items-center gap-3 text-left cursor-pointer"
+                            >
+                              <img
+                                src={t.coverUrl || '/pwa-512x512.png'}
+                                alt={t.title}
+                                className="w-11 h-11 rounded-lg object-cover shrink-0"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs sm:text-sm font-bold text-white truncate">{t.title}</p>
+                                <p className="text-[11px] text-slate-400 truncate">{t.artist}</p>
+                              </div>
+                              <Play className="w-4 h-4 text-white/70 shrink-0" />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <p className="text-xs text-slate-400 py-6 text-center">
@@ -5720,7 +5865,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            onPlayQueue(selectedArtist.topSongs, 0, selectedArtist.name);
+                            onPlayQueue(selectedArtist.topSongs, 0, selectedArtist.name, {
+                              artistScope: selectedArtist.name,
+                            });
                           }}
                           className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#1ed760] hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
                         >
@@ -5765,7 +5912,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         key={`${t.id}-${idx}`}
                         type="button"
                         onClick={() => {
-                          onPlayQueue(selectedArtist.topSongs, idx, selectedArtist.name);
+                          onPlayQueue(selectedArtist.topSongs, idx, selectedArtist.name, {
+                            artistScope: selectedArtist.name,
+                          });
                         }}
                         className={`w-full flex items-center gap-3 p-2.5 rounded-md hover:bg-white/10 text-left cursor-pointer transition-colors ${
                           isActive ? 'bg-white/10' : ''
@@ -5800,6 +5949,31 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     >
                       {artistLoadingMore ? 'Loading...' : 'Load more'}
                     </button>
+                  </div>
+                )}
+                {selectedArtist.topAlbums && selectedArtist.topAlbums.length > 0 && (
+                  <div className="space-y-3 pt-4 border-t border-white/10">
+                    <h4 className="text-base font-bold text-white">Albums &amp; Movies</h4>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      {selectedArtist.topAlbums.slice(0, 8).map((alb) => (
+                        <button
+                          key={`art-alb-${alb.id}`}
+                          type="button"
+                          onClick={() => openAlbumDetails(alb.id)}
+                          className="p-2.5 rounded-lg bg-[#181818] hover:bg-[#282828] text-left cursor-pointer transition-colors group"
+                        >
+                          <img
+                            src={alb.coverUrl || '/pwa-512x512.png'}
+                            alt={alb.name}
+                            className="w-full aspect-square rounded-md object-cover mb-2 bg-[#282828]"
+                          />
+                          <p className="text-xs font-bold text-white truncate">{alb.name}</p>
+                          <p className="text-[11px] text-[#b3b3b3] truncate">
+                            {alb.year || alb.artist || 'Album'}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
               </>

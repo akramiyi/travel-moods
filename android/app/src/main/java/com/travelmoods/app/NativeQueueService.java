@@ -186,6 +186,7 @@ public class NativeQueueService extends MediaSessionService {
     private boolean crossfadeTickerScheduled = false;
 
     private volatile String apiBaseUrl = "https://travel-moods.pages.dev";
+    private volatile String strictArtistScope = "";
     private final List<String> preferredLanguages = new CopyOnWriteArrayList<>(java.util.Arrays.asList("hindi", "english"));
     private final List<String> preferredMoods = new CopyOnWriteArrayList<>();
     private final List<String> followedArtists = new CopyOnWriteArrayList<>();
@@ -359,7 +360,8 @@ public class NativeQueueService extends MediaSessionService {
             @Nullable Context ctx,
             @Nullable List<String> languages,
             @Nullable List<String> moods,
-            @Nullable List<String> artists) {
+            @Nullable List<String> artists,
+            @Nullable String strictArtist) {
         if (ctx != null) {
             try {
                 android.content.SharedPreferences prefs = ctx.getApplicationContext()
@@ -380,6 +382,9 @@ public class NativeQueueService extends MediaSessionService {
         }
         NativeQueueService svc = instance;
         if (svc == null) return;
+        if (strictArtist != null) {
+            svc.strictArtistScope = strictArtist.trim();
+        }
         if (languages != null && !languages.isEmpty()) {
             svc.preferredLanguages.clear();
             svc.preferredLanguages.addAll(languages);
@@ -1625,7 +1630,7 @@ public class NativeQueueService extends MediaSessionService {
                             }
                         }
 
-                        if (resolvedItems.isEmpty()) {
+                        if (resolvedItems.isEmpty() && (strictArtistScope == null || strictArtistScope.isEmpty())) {
                             List<PendingTrackInfo> suggestions = fetchSuggestionsDirect(seedTrackId, 12);
                             for (PendingTrackInfo s : suggestions) {
                                 if (!alreadyInQueue.contains(s.trackId) && !playedOrQueuedHistoryIds.contains(s.trackId)) {
@@ -1767,6 +1772,10 @@ public class NativeQueueService extends MediaSessionService {
             }
             if (!followedArtists.isEmpty()) {
                 req.put("followedArtists", new JSONArray(followedArtists));
+            }
+            String activeStrictArtist = strictArtistScope;
+            if (activeStrictArtist != null && !activeStrictArtist.isEmpty()) {
+                req.put("strictArtist", activeStrictArtist);
             }
 
             String endpoint = apiBaseUrl + "/api/music/recommendations";

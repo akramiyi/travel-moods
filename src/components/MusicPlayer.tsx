@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { TRACK_LIST } from '../data/cyberData';
-import { buildProxyStreamUrl, fetchSongSuggestions } from '../utils/musicApi';
+import { buildProxyStreamUrl, fetchSongSuggestions, searchMusicTracks } from '../utils/musicApi';
 import {
   recordArtistLike,
   recordArtistSkip,
@@ -74,6 +74,8 @@ import {
   nativeQueueSetEqualizerPreset,
   nativeQueueSetCrossfade,
   nativeQueueSetTasteProfile,
+  updateNativePendingQueue,
+  NativeTasteProfile,
   getOfflineTracksNative,
   readCachedOfflineTracks,
   addNativeDownloadProgressListener,
@@ -245,6 +247,7 @@ interface ExternalPlayRequest {
   tracks: Track[];
   index: number;
   label: string;
+  artistScope?: string;
   nonce: number;
 }
 
@@ -692,6 +695,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const plannedNextIdxRef = useRef<number | null>(null);
   const preResolvedForTrackRef = useRef<string | null>(null);
   const preResolveInFlightRef = useRef<boolean>(false);
+  const artistScopeRef = useRef<string | null>(null);
+  const artistQueuePageRef = useRef<number>(0);
   const lastAudioUrlRef = useRef<string>('');
   const lastWatchdogPosRef = useRef<{ time: number; wallAt: number }>({ time: 0, wallAt: 0 });
   const lastStallRecoveryAtRef = useRef<number>(0);
@@ -818,14 +823,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   // Sync external play requests triggered from the dedicated Music tab
   useEffect(() => {
     if (!externalPlayRequest) return;
-    const { tracks, index, label } = externalPlayRequest;
+    const { tracks, index, label, artistScope } = externalPlayRequest;
     // Play playlists / Liked Songs / collections strictly line-by-line in order
     setIsShuffle(false);
     isShuffleRef.current = false;
     handlePlaylistSwitch(
       label,
       label === 'default' || label === 'xali' ? undefined : tracks,
-      index
+      index,
+      artistScope
     );
   }, [externalPlayRequest?.nonce]);
 
@@ -1260,25 +1266,110 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     return ordered;
   }, []);
 
+  const getNativeTasteWithArtist = useCallback((): NativeTasteProfile => {
+    const base = getUserTasteFromStorage();
+    return {
+      ...base,
+      strictArtist: artistScopeRef.current || '',
+    };
+  }, []);
+
   const fetchAndAppendRecommendations = useCallback(
     async (active: Track | undefined, count = 8): Promise<Track[]> => {
       if (!active?.track_id) return currentPlaylistRef.current || [];
+      const cur = currentPlaylistRef.current || [];
+      const existingIds = new Set(cur.map((t) => t.track_id || t.id));
+      const cleanTitleKey = (title: string) =>
+        (title || '')
+          .toLowerCase()
+          .replace(/\([^)]*\)/g, '')
+          .replace(/\[[^\]]*\]/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+      const existingTitles = new Set(cur.map((t) => cleanTitleKey(t.title)).filter(Boolean));
+      const scopedArtist = (artistScopeRef.current || '').trim();
+
       try {
-        const suggestions = await fetchSongSuggestions(
-          active.track_id,
-          count,
-          active.title,
-          active.artist,
-          { album: active.album, year: active.year, language: active.language }
-        );
-        if (suggestions.length > 0) {
-          const cur = currentPlaylistRef.current || [];
-          const existingIds = new Set(cur.map((t) => t.id));
-          const fresh = suggestions.filter((s) => s.track_id && !existingIds.has(s.id));
+        let candidates: Track[] = [];
+        if (scopedArtist) {
+          const artistLower = scopedArtist.toLowerCase();
+          const isSpecial = artistLower === 'atif aslam' || artistLower === 'rahat fateh ali khan';
+          const collected: Track[] = [];
+          for (let attempt = 0; attempt < 3 && collected.length < count && artistQueuePageRef.current < 16; attempt++) {
+            artistQueuePageRef.current += 1;
+            const res = await searchMusicTracks(scopedArtist, 25, artistQueuePageRef.current);
+            if (!res.tracks || res.tracks.length === 0) break;
+            for (const item of res.tracks) {
+              const id = item.track_id || item.id;
+              const tKey = cleanTitleKey(item.title);
+              if (!id || existingIds.has(id) || (tKey && existingTitles.has(tKey))) continue;
+              if (/\b(remix|lofi|lo[\s-]?fi|slowed|reverb|8d|dj[\s-]?mix|karaoke|tribute|sped[\s-]?up|ringtone|bgm|theme)\b/i.test(item.title || '')) {
+                continue;
+              }
+              const trkArtist = (item.artist || '').toLowerCase();
+              const meta = `${item.title || ''} ${item.artist || ''} ${item.album || ''}`.toLowerCase();
+              if (isSpecial) {
+                if (
+                  /dhun|swaminarayan|calming cadence|\(irn\)|laundry|cubing|wedding crashers|autumn song|dreamy dynamics|atif siddiqi|aslams cat|atif aslam songs/i.test(meta)
+                ) {
+                  continue;
+                }
+              } else if (!trkArtist.includes(artistLower)) {
+                continue;
+              }
+              existingIds.add(id);
+              if (tKey) existingTitles.add(tKey);
+              collected.push(item);
+              if (collected.length >= count) break;
+            }
+          }
+          if (collected.length < Math.min(4, count)) {
+            const extra = await fetchSongSuggestions(
+              active.track_id,
+              Math.max(count, 12),
+              active.title,
+              scopedArtist,
+              { album: active.album, year: active.year, language: active.language, strictArtist: scopedArtist }
+            );
+            for (const item of extra) {
+              const id = item.track_id || item.id;
+              const tKey = cleanTitleKey(item.title);
+              if (!id || existingIds.has(id) || (tKey && existingTitles.has(tKey))) continue;
+              existingIds.add(id);
+              if (tKey) existingTitles.add(tKey);
+              collected.push(item);
+            }
+          }
+          candidates = collected;
+        } else {
+          const suggestions = await fetchSongSuggestions(
+            active.track_id,
+            count,
+            active.title,
+            active.artist,
+            { album: active.album, year: active.year, language: active.language }
+          );
+          candidates = suggestions.filter((s) => {
+            const id = s.track_id || s.id;
+            return Boolean(id && !existingIds.has(id));
+          });
+        }
+
+        if (candidates.length > 0) {
+          const latestCur = currentPlaylistRef.current || [];
+          const latestIds = new Set(latestCur.map((t) => t.track_id || t.id));
+          const fresh = candidates.filter((s) => s.track_id && !latestIds.has(s.track_id || s.id));
           if (fresh.length > 0) {
-            const updated = [...cur, ...fresh];
+            const updated = [...latestCur, ...fresh];
             setCurrentPlaylist(updated);
             currentPlaylistRef.current = updated;
+            if (nativeQueueActiveRef.current) {
+              void updateNativePendingQueue(
+                buildPendingNativeList(currentTrackIndexRef.current),
+                false,
+                getNativeTasteWithArtist()
+              );
+            }
             return updated;
           }
         }
@@ -1287,7 +1378,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       }
       return currentPlaylistRef.current || [];
     },
-    []
+    [buildPendingNativeList, getNativeTasteWithArtist]
   );
 
   const initRecoHydratedForRef = useRef<string>('');
@@ -1310,8 +1401,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (list.length === 0) return;
 
       const active = list[fromIndex];
-      if (fromIndex >= list.length - 2 && active?.track_id) {
-        const updated = await fetchAndAppendRecommendations(active, 8);
+      if (fromIndex >= list.length - 3 && active?.track_id) {
+        const updated = await fetchAndAppendRecommendations(active, 10);
         if (nativeQueueSessionTokenRef.current !== sessionToken) return;
         list = updated;
       }
@@ -1353,19 +1444,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         await replaceUpcomingNativeQueue(
           validItems,
           buildPendingNativeList(fromIndex),
-          getUserTasteFromStorage()
+          getNativeTasteWithArtist()
         );
       } else {
         await appendNativeQueueItems(validItems);
       }
     },
-    [resolveTrackForNativeQueue, buildPendingNativeList]
+    [resolveTrackForNativeQueue, buildPendingNativeList, getNativeTasteWithArtist]
   );
 
   useEffect(() => {
     const syncNativeTaste = () => {
       if (isNativeQueueAvailable()) {
-        void nativeQueueSetTasteProfile(getUserTasteFromStorage());
+        void nativeQueueSetTasteProfile(getNativeTasteWithArtist());
       }
     };
     syncNativeTaste();
@@ -1373,7 +1464,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     return () => {
       window.removeEventListener('tm-taste-updated', syncNativeTaste);
     };
-  }, []);
+  }, [getNativeTasteWithArtist]);
 
   useEffect(() => {
     if (nativeQueueActiveRef.current) {
@@ -1720,7 +1811,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       startNativeQueue({
         items: [firstItem],
         pendingTracks: buildPendingNativeList(currentTrackIndexRef.current),
-        tasteProfile: getUserTasteFromStorage(),
+        tasteProfile: getNativeTasteWithArtist(),
         startIndex: 0,
         resumeAtSec: resumeAt,
         autoplay,
@@ -2195,9 +2286,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
     preResolveInFlightRef.current = true;
     try {
-      // If on the last track in queue, pre-fetch hybrid recommendations early so pre-resolve & ended use top #1 match
-      if (idx >= list.length - 1 && active.track_id) {
-        list = await fetchAndAppendRecommendations(active, 8);
+      // If on or near the last track in queue, pre-fetch recommendations early so pre-resolve & ended use continuous next track
+      if (idx >= list.length - 3 && active.track_id) {
+        list = await fetchAndAppendRecommendations(active, 10);
       }
 
       if (list.length === 0) return;
@@ -2324,16 +2415,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const list = currentPlaylistRef.current;
     const idx = currentTrackIndexRef.current;
     const active = list[idx];
-    // Strict rule: if playlist has >1 tracks, switch synchronously on ended with ZERO await; top up suggestions in background if near end
+    if (idx >= list.length - 1 && active?.track_id && repeatModeRef.current !== 'one') {
+      fetchAndAppendRecommendations(active, 10).then(() => goToTrack('next', true));
+      return;
+    }
     if (list.length > 1) {
-      if (idx >= list.length - 2 && active?.track_id) {
-        fetchAndAppendRecommendations(active, 8);
+      if (idx >= list.length - 4 && active?.track_id) {
+        fetchAndAppendRecommendations(active, 10);
       }
       goToTrack('next', true);
       return;
     }
     if (idx >= list.length - 1 && active?.track_id) {
-      fetchAndAppendRecommendations(active, 8).then(() => goToTrack('next', true));
+      fetchAndAppendRecommendations(active, 10).then(() => goToTrack('next', true));
       return;
     }
     goToTrack('next', true);
@@ -2761,9 +2855,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handlePlaylistSwitch = (
     playlistName: string,
     customTracks?: Track[],
-    startIdx: number = 0
+    startIdx: number = 0,
+    artistScope?: string
   ) => {
     activateMediaSessionOnUserGesture();
+    artistScopeRef.current = artistScope ? artistScope.trim() : null;
+    artistQueuePageRef.current = 0;
     pendingResumeRef.current = null;
     plannedNextIdxRef.current = null;
     preResolvedForTrackRef.current = null;
@@ -2796,8 +2893,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const first = targetList[startIdx];
     if (first) {
       playTrackItem(first, playlistName, true, () => goToTrack('next', true));
-      if (startIdx >= targetList.length - 1 && first.track_id) {
-        void fetchAndAppendRecommendations(first, 8);
+      if (
+        (startIdx >= targetList.length - 3 ||
+          (artistScopeRef.current && targetList.length <= 15)) &&
+        first.track_id
+      ) {
+        void fetchAndAppendRecommendations(first, 10);
       }
     }
   };
@@ -2930,7 +3031,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       const seedTrack = list[idx];
       if (idx >= list.length - 1 && seedTrack?.track_id) {
-        await fetchAndAppendRecommendations(seedTrack, 8);
+        await fetchAndAppendRecommendations(seedTrack, 10);
+      } else if (idx >= list.length - 3 && seedTrack?.track_id) {
+        void fetchAndAppendRecommendations(seedTrack, 10);
       }
       goToTrack('next', true);
     },
