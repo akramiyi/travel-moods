@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { TRACK_LIST } from '../data/cyberData';
 import { buildProxyStreamUrl, fetchSongSuggestions, searchMusicTracks } from '../utils/musicApi';
 import {
@@ -38,6 +39,7 @@ import {
   Heart,
   Volume2,
   VolumeX,
+  PictureInPicture2,
 } from 'lucide-react';
 import { retroAudio } from '../utils/audio';
 import {
@@ -610,6 +612,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const equalizerRef = useRef<AudioEqualizer>(new AudioEqualizer());
   const wakeLockRef = useRef<any>(null);
   const activeTrackRowRef = useRef<HTMLDivElement | null>(null);
+  const pipWindowRef = useRef<Window | null>(null);
+  const pipAutoOpenedRef = useRef<boolean>(false);
+  const openMiniPlayerRef = useRef<(automatic?: boolean) => void>(() => {});
+  const [pipContainer, setPipContainer] = useState<HTMLElement | null>(null);
 
   const progressIntervalRef = useRef<number | null>(null);
   const sleepTimerIntervalRef = useRef<number | null>(null);
@@ -2444,6 +2450,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           pausedWhileHiddenRef.current = true;
         }
       } else if (document.visibilityState === 'visible') {
+        if (pipAutoOpenedRef.current && pipWindowRef.current && !pipWindowRef.current.closed) {
+          try {
+            pipWindowRef.current.close();
+          } catch {
+            // Ignore close failure
+          }
+          pipAutoOpenedRef.current = false;
+        }
         if (nativeQueueActiveRef.current) {
           getNativeQueueState().then((st) => {
             if (!st || !nativeQueueActiveRef.current) return;
@@ -2844,6 +2858,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         const cur = currentTimeRef.current || nativeAudioRef.current?.currentTime || 0;
         handleSeekSecondsRef.current(cur + delta);
       },
+      onEnterPictureInPicture: (automatic) => openMiniPlayerRef.current(automatic),
     });
     const active = currentPlaylistRef.current?.[currentTrackIndexRef.current];
     if (active && active.id !== 'placeholder' && !isNativeQueueAvailable()) {
@@ -3458,6 +3473,335 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     equalizerRef.current.setPreset(key);
     setShowEqMenu(false);
   };
+
+  const isDocPipSupported =
+    typeof window !== 'undefined' &&
+    'documentPictureInPicture' in window &&
+    !isNativeQueueAvailable();
+
+  const closeDocumentMiniPlayer = useCallback(() => {
+    pipAutoOpenedRef.current = false;
+    if (pipWindowRef.current && !pipWindowRef.current.closed) {
+      try {
+        pipWindowRef.current.close();
+      } catch {
+        // Ignore close errors
+      }
+    }
+    pipWindowRef.current = null;
+    setPipContainer(null);
+  }, []);
+
+  const openDocumentMiniPlayer = useCallback(async (automatic = false) => {
+    if (typeof window === 'undefined' || isNativeQueueAvailable()) return;
+    const docPip = (
+      window as unknown as {
+        documentPictureInPicture?: {
+          window?: Window | null;
+          requestWindow: (opts?: { width?: number; height?: number; disallowReturnToOpener?: boolean }) => Promise<Window>;
+        };
+      }
+    ).documentPictureInPicture;
+    if (!docPip) return;
+
+    const active = currentPlaylistRef.current?.[currentTrackIndexRef.current];
+    if (!active || active.id === 'placeholder') return;
+
+    if (pipWindowRef.current && !pipWindowRef.current.closed) {
+      try {
+        pipWindowRef.current.focus();
+      } catch {
+        // Ignore focus error
+      }
+      return;
+    }
+
+    try {
+      const pipWin = await docPip.requestWindow({
+        width: 320,
+        height: 336,
+        disallowReturnToOpener: false,
+      });
+      pipWindowRef.current = pipWin;
+      pipAutoOpenedRef.current = automatic;
+
+      pipWin.document.title = `${active.title || 'Travel Moods'} • Travel Moods`;
+      pipWin.document.body.innerHTML = '';
+      pipWin.document.head.innerHTML = '';
+
+      const styleEl = pipWin.document.createElement('style');
+      styleEl.textContent = `
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        html, body {
+          width: 100%;
+          height: 100%;
+          background: #121212;
+          color: #ffffff;
+          overflow: hidden;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+          user-select: none;
+          -webkit-font-smoothing: antialiased;
+        }
+        .tm-pip-root {
+          position: relative;
+          width: 100vw;
+          height: 100vh;
+          background: #121212;
+          overflow: hidden;
+        }
+        .tm-pip-art {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          display: block;
+          transition: transform 0.35s ease, filter 0.25s ease;
+        }
+        .tm-pip-root:hover .tm-pip-art,
+        .tm-pip-root.is-paused .tm-pip-art {
+          filter: brightness(0.74);
+        }
+        .tm-pip-scrim {
+          position: absolute;
+          inset: 0;
+          background: linear-gradient(
+            to top,
+            rgba(0, 0, 0, 0.94) 0%,
+            rgba(0, 0, 0, 0.65) 38%,
+            rgba(0, 0, 0, 0.14) 72%,
+            rgba(0, 0, 0, 0.22) 100%
+          );
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+          padding: 12px 14px 14px;
+        }
+        .tm-pip-top {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          opacity: 0;
+          transition: opacity 0.2s ease;
+        }
+        .tm-pip-root:hover .tm-pip-top,
+        .tm-pip-root.is-paused .tm-pip-top {
+          opacity: 1;
+        }
+        .tm-pip-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 4px 9px;
+          border-radius: 9999px;
+          background: rgba(0, 0, 0, 0.58);
+          backdrop-filter: blur(8px);
+          font-size: 11px;
+          font-weight: 700;
+          letter-spacing: 0.02em;
+          color: #ffffff;
+        }
+        .tm-pip-dot {
+          width: 7px;
+          height: 7px;
+          border-radius: 9999px;
+          background: #1ed760;
+        }
+        .tm-pip-controls {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 18px;
+          opacity: 0;
+          transform: translateY(4px);
+          transition: opacity 0.18s ease, transform 0.18s ease;
+        }
+        .tm-pip-root:hover .tm-pip-controls,
+        .tm-pip-root:focus-within .tm-pip-controls,
+        .tm-pip-root.is-paused .tm-pip-controls {
+          opacity: 1;
+          transform: translateY(0);
+        }
+        .tm-pip-btn {
+          border: none;
+          background: rgba(0, 0, 0, 0.55);
+          color: #ffffff;
+          width: 38px;
+          height: 38px;
+          border-radius: 9999px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          transition: transform 0.12s ease, background 0.15s ease;
+        }
+        .tm-pip-btn:hover {
+          background: rgba(255, 255, 255, 0.22);
+          transform: scale(1.06);
+        }
+        .tm-pip-play {
+          width: 48px;
+          height: 48px;
+          background: #ffffff;
+          color: #000000;
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+        }
+        .tm-pip-play:hover {
+          background: #f0f0f0;
+          transform: scale(1.07);
+        }
+        .tm-pip-bottom {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+        .tm-pip-meta-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+        }
+        .tm-pip-meta {
+          min-width: 0;
+          flex: 1;
+        }
+        .tm-pip-title {
+          font-size: 16px;
+          font-weight: 800;
+          line-height: 1.25;
+          color: #ffffff;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .tm-pip-artist {
+          font-size: 12.5px;
+          font-weight: 500;
+          color: rgba(255, 255, 255, 0.78);
+          margin-top: 2px;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .tm-pip-like {
+          width: 30px;
+          height: 30px;
+          border-radius: 9999px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          flex-shrink: 0;
+          cursor: pointer;
+          border: 1.5px solid rgba(255, 255, 255, 0.65);
+          background: rgba(0, 0, 0, 0.45);
+          color: #ffffff;
+          transition: transform 0.12s ease, border-color 0.15s ease;
+        }
+        .tm-pip-like:hover {
+          border-color: #ffffff;
+          transform: scale(1.06);
+        }
+        .tm-pip-like.is-liked {
+          border-color: #1ed760;
+          background: #1ed760;
+          color: #000000;
+        }
+        .tm-pip-progress-wrap {
+          width: 100%;
+          height: 10px;
+          display: flex;
+          align-items: flex-end;
+          cursor: pointer;
+        }
+        .tm-pip-progress-track {
+          width: 100%;
+          height: 3px;
+          border-radius: 9999px;
+          background: rgba(255, 255, 255, 0.25);
+          overflow: hidden;
+          transition: height 0.15s ease;
+        }
+        .tm-pip-progress-wrap:hover .tm-pip-progress-track {
+          height: 5px;
+        }
+        .tm-pip-progress-fill {
+          height: 100%;
+          background: #1ed760;
+          border-radius: 9999px;
+          transition: width 0.2s linear;
+        }
+      `;
+      pipWin.document.head.appendChild(styleEl);
+
+      const mountNode = pipWin.document.createElement('div');
+      mountNode.style.width = '100%';
+      mountNode.style.height = '100%';
+      pipWin.document.body.appendChild(mountNode);
+      setPipContainer(mountNode);
+
+      const handlePipKeyDown = (ev: KeyboardEvent) => {
+        if (ev.code === 'Space') {
+          ev.preventDefault();
+          if (isPlayingRef.current) {
+            handleMediaPauseRef.current();
+          } else {
+            handleMediaPlayRef.current();
+          }
+        } else if (ev.code === 'ArrowRight') {
+          ev.preventDefault();
+          handleNextRef.current();
+        } else if (ev.code === 'ArrowLeft') {
+          ev.preventDefault();
+          handlePrevRef.current();
+        }
+      };
+      pipWin.document.addEventListener('keydown', handlePipKeyDown);
+
+      pipWin.addEventListener(
+        'pagehide',
+        () => {
+          pipWin.document.removeEventListener('keydown', handlePipKeyDown);
+          pipWindowRef.current = null;
+          pipAutoOpenedRef.current = false;
+          setPipContainer(null);
+        },
+        { once: true }
+      );
+    } catch {
+      pipAutoOpenedRef.current = false;
+    }
+  }, []);
+
+  const toggleDocumentMiniPlayer = useCallback(() => {
+    if (pipWindowRef.current && !pipWindowRef.current.closed) {
+      closeDocumentMiniPlayer();
+    } else {
+      void openDocumentMiniPlayer(false);
+    }
+  }, [closeDocumentMiniPlayer, openDocumentMiniPlayer]);
+
+  useEffect(() => {
+    openMiniPlayerRef.current = (automatic = false) => {
+      void openDocumentMiniPlayer(automatic);
+    };
+  }, [openDocumentMiniPlayer]);
+
+  useEffect(() => {
+    if (pipWindowRef.current && !pipWindowRef.current.closed && currentTrack?.id !== 'placeholder') {
+      pipWindowRef.current.document.title = `${currentTrack.title || 'Travel Moods'} • Travel Moods`;
+    }
+  }, [currentTrack?.id, currentTrack?.title]);
+
+  useEffect(() => {
+    return () => {
+      if (pipWindowRef.current && !pipWindowRef.current.closed) {
+        try {
+          pipWindowRef.current.close();
+        } catch {
+          // Ignore unmount close errors
+        }
+      }
+      pipWindowRef.current = null;
+    };
+  }, []);
 
   const currentOfflineKey =
     currentTrack?.track_id ||
@@ -4633,6 +4977,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               </div>
             </div>
 
+            {isDocPipSupported && (
+              <button
+                type="button"
+                aria-label={pipContainer ? 'Close Miniplayer' : 'Open Miniplayer'}
+                onClick={toggleDocumentMiniPlayer}
+                className={`p-2 rounded-full cursor-pointer transition-colors ${
+                  pipContainer ? 'text-[#1ed760]' : 'text-[#b3b3b3] hover:text-white'
+                }`}
+                title="Miniplayer (stays on top when switching tabs)"
+              >
+                <PictureInPicture2 className="w-4 h-4" />
+              </button>
+            )}
             <button
               type="button"
               aria-label="Open full-screen player"
@@ -5004,6 +5361,114 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           setShowMyQueue(true);
         }}
       />
+      {pipContainer &&
+        currentTrack.id !== 'placeholder' &&
+        createPortal(
+          <div className={`tm-pip-root ${isPlaying ? '' : 'is-paused'}`}>
+            <img
+              src={currentTrack.coverUrl || '/pwa-512x512.png'}
+              alt={currentTrack.title}
+              referrerPolicy="no-referrer"
+              onError={(e) => {
+                e.currentTarget.onerror = null;
+                e.currentTarget.src = '/pwa-512x512.png';
+              }}
+              className="tm-pip-art"
+            />
+            <div className="tm-pip-scrim">
+              <div className="tm-pip-top">
+                <span className="tm-pip-badge">
+                  <span className="tm-pip-dot" />
+                  <span>{isPlaying ? 'Now Playing' : 'Paused'}</span>
+                </span>
+              </div>
+
+              <div className="tm-pip-controls">
+                <button
+                  type="button"
+                  aria-label="Previous song"
+                  onClick={() => void handlePrev()}
+                  className="tm-pip-btn"
+                  title="Previous"
+                >
+                  <SkipBack className="w-4 h-4 fill-current" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={isPlaying ? 'Pause' : 'Play'}
+                  onClick={() => handlePlayPause()}
+                  className="tm-pip-btn tm-pip-play"
+                  title={isPlaying ? 'Pause' : 'Play'}
+                >
+                  {isPlaying ? (
+                    <Pause className="w-5 h-5 fill-current" />
+                  ) : (
+                    <Play className="w-5 h-5 fill-current" style={{ marginLeft: '2px' }} />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next song"
+                  onClick={() => void handleNext()}
+                  className="tm-pip-btn"
+                  title="Next"
+                >
+                  <SkipForward className="w-4 h-4 fill-current" />
+                </button>
+              </div>
+
+              <div className="tm-pip-bottom">
+                <div className="tm-pip-meta-row">
+                  <div className="tm-pip-meta">
+                    <div className="tm-pip-title">{currentTrack.title}</div>
+                    <div className="tm-pip-artist">{currentTrack.artist}</div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={
+                      likedSongs.some((t) => t.id === currentTrack.id)
+                        ? 'Remove from Liked Songs'
+                        : 'Save to Liked Songs'
+                    }
+                    onClick={() => toggleLikeTrack(currentTrack)}
+                    className={`tm-pip-like ${
+                      likedSongs.some((t) => t.id === currentTrack.id) ? 'is-liked' : ''
+                    }`}
+                    title={
+                      likedSongs.some((t) => t.id === currentTrack.id)
+                        ? 'Saved in Liked Songs'
+                        : 'Save to Liked Songs'
+                    }
+                  >
+                    {likedSongs.some((t) => t.id === currentTrack.id) ? (
+                      <Check className="w-4 h-4 stroke-[3]" />
+                    ) : (
+                      <Plus className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+
+                <div
+                  className="tm-pip-progress-wrap"
+                  onClick={(ev) => {
+                    const rect = ev.currentTarget.getBoundingClientRect();
+                    if (!rect.width || !durationRef.current || !Number.isFinite(durationRef.current)) return;
+                    const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+                    handleSeekSeconds(ratio * durationRef.current);
+                  }}
+                >
+                  <div className="tm-pip-progress-track">
+                    <div
+                      className="tm-pip-progress-fill"
+                      style={{ width: `${Math.max(0, Math.min(100, progress || 0))}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>,
+          pipContainer
+        )}
     </>
   );
 };

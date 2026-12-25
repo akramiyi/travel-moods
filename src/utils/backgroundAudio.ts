@@ -149,6 +149,7 @@ export interface MediaSessionHandlers {
   onPrev: () => void;
   onSeekTo: (seconds: number) => void;
   onSeekBy: (deltaSeconds: number) => void;
+  onEnterPictureInPicture?: (automatic: boolean) => void;
 }
 
 export function registerMediaSessionHandlers(handlers: MediaSessionHandlers) {
@@ -193,6 +194,16 @@ export function registerMediaSessionHandlers(handlers: MediaSessionHandlers) {
         }
       },
     ],
+    ...(handlers.onEnterPictureInPicture
+      ? ([
+          [
+            'enterpictureinpicture' as MediaSessionAction,
+            ((details?: MediaSessionActionDetails & { automatic?: boolean }) => {
+              handlers.onEnterPictureInPicture?.(Boolean(details?.automatic));
+            }) as MediaSessionActionHandler,
+          ],
+        ] as Array<[MediaSessionAction, MediaSessionActionHandler]>)
+      : []),
   ];
 
   for (const [action, fn] of actions) {
