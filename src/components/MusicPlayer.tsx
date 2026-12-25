@@ -5162,7 +5162,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             setMiniSwipeOffset(0);
             miniSwipeRef.current = null;
           }}
-          className="lg:hidden fixed left-[max(0.5rem,var(--tm-safe-left))] right-[max(0.5rem,var(--tm-safe-right))] bottom-[var(--tm-mini-bottom)] z-40 h-[var(--tm-mini-h)] rounded-xl bg-[#3f1616]/95 backdrop-blur-md border border-white/15 px-2.5 flex items-center gap-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.55)] overflow-hidden text-white touch-pan-y"
+          className="lg:hidden fixed left-[max(0.5rem,var(--tm-safe-left))] right-[max(0.5rem,var(--tm-safe-right))] bottom-[var(--tm-mini-bottom)] z-40 h-[var(--tm-mini-h)] rounded-lg bg-[#3f1616]/95 backdrop-blur-md px-2.5 flex items-center gap-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.6)] overflow-hidden text-white touch-pan-y"
         >
           <button
             type="button"
@@ -5237,9 +5237,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             )}
           </button>
 
-          {/* Thin 2px bottom progress bar flush inside rounded card edge */}
-          <div className="absolute bottom-0 inset-x-0 h-[2.5px] bg-white/20 pointer-events-none">
-            <div className="h-full bg-white transition-all duration-150" style={{ width: `${progress}%` }} />
+          {/* Thin 2px bottom progress bar inset cleanly like Spotify mobile */}
+          <div className="absolute bottom-0 inset-x-2.5 h-[2px] rounded-full bg-white/25 overflow-hidden pointer-events-none">
+            <div className="h-full bg-white rounded-full transition-all duration-150" style={{ width: `${progress}%` }} />
           </div>
           </div>
         </>

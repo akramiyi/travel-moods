@@ -3375,7 +3375,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         {/* Center Main Feed Panel (#121212) */}
         <div
           ref={scrollContainerRef}
-          className="fixed inset-x-0 top-0 pt-[var(--tm-mobile-header-h)] bottom-0 [@media(max-height:500px)]:top-0 [@media(max-height:500px)]:pt-[var(--tm-mobile-header-h)] z-20 lg:static lg:pt-0 lg:flex-1 lg:min-w-0 lg:rounded-lg bg-gradient-to-b from-[#10494c]/35 via-[#121212] to-[#121212] overflow-y-auto"
+          className="fixed inset-x-0 top-0 pt-[var(--tm-mobile-header-h)] bottom-0 [@media(max-height:500px)]:top-0 [@media(max-height:500px)]:pt-[var(--tm-mobile-header-h)] z-20 lg:static lg:pt-0 lg:flex-1 lg:min-w-0 lg:rounded-lg bg-gradient-to-b from-[#10494c]/35 via-[#121212] to-[#121212] overflow-y-auto overflow-x-hidden no-scrollbar lg:scrollbar-auto"
         >
           <div
             className={`max-w-[1600px] mx-auto px-3.5 sm:px-5 pt-3.5 sm:pt-5 ${
@@ -3399,9 +3399,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           >
         {/* Home Header & Moods/Genres Filter Chips */}
         <div className="space-y-4">
-          {/* Moods & Genres Filter Chips (Single horizontal row, Spotify white active pill) */}
+          {/* Moods & Genres Filter Chips (Full-bleed horizontal row on mobile, edge-to-edge peek) */}
           {!activeQuery && (
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap pb-1">
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-1">
               {[
                 { id: 'all', label: 'All' },
                 { id: 'romance', label: 'Romance' },
@@ -3793,7 +3793,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               {isLoading ? (
                 renderSkeletonGrid(8)
               ) : (
-                <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
+                <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
                   {popularSongs.slice(0, popularLimit).map((t, idx) => {
                     const isActive = currentTrackId === t.id;
                     return (
@@ -3810,8 +3810,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                             onPlayQueue(popularSongs, idx, apiTracks.length > 0 ? 'bgradio' : 'default');
                           }
                         }}
-                        className={`w-[152px] sm:w-[172px] shrink-0 p-2.5 sm:p-3 rounded-lg transition-colors group cursor-pointer ${
-                          isActive ? 'bg-[#1c251e] ring-1 ring-[#1ed760]/45' : 'hover:bg-[#1f1f1f]'
+                        className={`w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg transition-colors group cursor-pointer ${
+                          isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
                         }`}
                       >
                         <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
@@ -3854,13 +3854,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   Show all
                 </button>
               </div>
-              <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
+              <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
                 {topArtists.map((art) => (
                   <button
                     key={art.id}
                     type="button"
                     onClick={() => openArtistProfile(art.id)}
-                    className="w-[144px] sm:w-[164px] shrink-0 p-2.5 sm:p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                    className="w-[122px] sm:w-[164px] shrink-0 p-0 sm:p-3 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
                   >
                     <div className="relative w-full aspect-square mb-2.5">
                       <div className="w-full h-full rounded-full overflow-hidden bg-[#282828] shadow-lg">
@@ -3916,7 +3916,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 </button>
               )}
             </div>
-            <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
+            <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
               {followedArtistsTracks.map((t, idx) => {
                 const isActive = currentTrackId === t.id;
                 return (
@@ -3926,8 +3926,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     onClick={() =>
                       onPlayQueue(followedArtistsTracks, idx, 'From artists you follow')
                     }
-                    className={`w-[152px] sm:w-[172px] shrink-0 p-2.5 sm:p-3 rounded-lg text-left transition-colors group cursor-pointer ${
-                      isActive ? 'bg-[#1c251e] ring-1 ring-[#1ed760]/45' : 'hover:bg-[#1f1f1f]'
+                    className={`w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg text-left transition-colors group cursor-pointer ${
+                      isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
                     }`}
                   >
                     <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
@@ -3987,7 +3987,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             {personalizedLoading && madeForYouTracks.length === 0 ? (
               renderSkeletonGrid(6)
             ) : (
-              <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
+              <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
                 {madeForYouTracks.map((t, idx) => {
                   const isActive = currentTrackId === t.id;
                   return (
@@ -3995,8 +3995,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       key={`mfy-trk-${t.id}-${idx}`}
                       type="button"
                       onClick={() => onPlayQueue(madeForYouTracks, idx, 'Made for you')}
-                      className={`w-[152px] sm:w-[172px] shrink-0 p-2.5 sm:p-3 rounded-lg text-left transition-colors group cursor-pointer ${
-                        isActive ? 'bg-[#1c251e] ring-1 ring-[#1ed760]/45' : 'hover:bg-[#1f1f1f]'
+                      className={`w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg text-left transition-colors group cursor-pointer ${
+                        isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
                       }`}
                     >
                       <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
@@ -4049,13 +4049,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           {isLoading ? (
             renderSkeletonGrid(4)
           ) : topAlbums.length > 0 ? (
-            <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
+            <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
               {topAlbums.map((alb) => (
                 <button
                   key={alb.id}
                   type="button"
                   onClick={() => openAlbumDetails(alb.id)}
-                  className="w-[152px] sm:w-[172px] shrink-0 p-2.5 sm:p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                  className="w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
                 >
                   <div className="relative w-full aspect-square rounded-md overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
                     <img
@@ -4077,13 +4077,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               ))}
             </div>
           ) : (
-            <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
+            <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
               {albumGrid.map((alb) => (
                 <button
                   key={alb.name}
                   type="button"
                   onClick={() => onPlayQueue(alb.tracks, 0, alb.name)}
-                  className="w-[152px] sm:w-[172px] shrink-0 p-2.5 sm:p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                  className="w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
                 >
                   <div className="relative w-full aspect-square rounded-md overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
                     <img
@@ -4111,7 +4111,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         {/* 6. Radio & Charts Horizontal Shelf */}
         <section className="space-y-3">
           <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Radio &amp; Charts</h2>
-          <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
+          <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
             {[
               { title: 'Hindi Radio', subtitle: 'Non-stop Bollywood hits', query: 'hindi radio hits', gradient: 'from-amber-700 to-slate-900' },
               { title: 'Top 50 Bollywood', subtitle: 'Daily chart toppers', query: 'top 50 bollywood', gradient: 'from-rose-700 to-slate-900' },
@@ -4124,7 +4124,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   const res = await searchMusicTracks(ch.query, 15);
                   if (res.tracks.length > 0) onPlayQueue(res.tracks, 0, ch.title);
                 }}
-                className="w-[152px] sm:w-[172px] shrink-0 p-2.5 sm:p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                className="w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
               >
                 <div
                   className={`relative w-full aspect-square rounded-md bg-gradient-to-br ${ch.gradient} mb-2.5 shadow-lg flex flex-col items-center justify-center p-3`}
@@ -4162,7 +4162,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           {isLoading ? (
             renderSkeletonGrid(8)
           ) : (
-            <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
+            <div className="flex gap-2.5 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
               {recentSongs.slice(0, recentLimit).map((t, idx) => {
                 const isActive = currentTrackId === t.id;
                 return (
@@ -4172,8 +4172,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     onClick={() =>
                       onPlayQueue(recentSongs, idx, t.audioUrl ? 'bgradio' : 'xali')
                     }
-                    className={`w-[152px] sm:w-[172px] shrink-0 p-2.5 sm:p-3 rounded-lg text-left transition-colors group cursor-pointer ${
-                      isActive ? 'bg-[#1c251e] ring-1 ring-[#1ed760]/45' : 'hover:bg-[#1f1f1f]'
+                    className={`w-[104px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg text-left transition-colors group cursor-pointer ${
+                      isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
                     }`}
                   >
                     <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
