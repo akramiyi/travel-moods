@@ -6,6 +6,16 @@ import { InstallPrompt } from './components/InstallPrompt';
 import { AuthModal } from './components/AuthModal';
 import { GITHUB_REPO_URL } from './utils/capacitorAudio';
 import {
+  isAndroidNativeApp,
+  notifyOtaReadyOnBoot,
+  checkAndDownloadOtaUpdate,
+  applyOtaUpdateRestart,
+  checkForNativeApkUpdate,
+  startNativeApkDownloadAndInstall,
+  ApkUpdateStatus,
+  OtaManifest,
+} from './utils/appUpdater';
+import {
   supabase,
   User,
   getOrCreateUsername,
@@ -84,6 +94,34 @@ export default function App() {
   const [isNowPlayingOpen, setIsNowPlayingOpen] = useState(false);
   const [hideMusicMobileHeader, setHideMusicMobileHeader] = useState(false);
   const [menuAction, setMenuAction] = useState<{ type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools' | 'taste'; nonce: number } | null>(null);
+  const [otaBannerManifest, setOtaBannerManifest] = useState<OtaManifest | null>(null);
+  const [apkBannerInfo, setApkBannerInfo] = useState<ApkUpdateStatus | null>(null);
+  const [apkInstallProgress, setApkInstallProgress] = useState<number | null>(null);
+  const [updateBannerMsg, setUpdateBannerMsg] = useState<string | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+
+  useEffect(() => {
+    if (!isAndroidNativeApp()) return;
+    let cancelled = false;
+    const runBootUpdateCheck = async () => {
+      await notifyOtaReadyOnBoot();
+      const apkStatus = await checkForNativeApkUpdate();
+      if (!cancelled && apkStatus?.updateAvailable) {
+        setApkBannerInfo(apkStatus);
+      }
+      const otaRes = await checkAndDownloadOtaUpdate();
+      if (!cancelled && otaRes.status === 'ready' && otaRes.manifest) {
+        setOtaBannerManifest(otaRes.manifest);
+      }
+    };
+    const timer = window.setTimeout(() => {
+      void runBootUpdateCheck();
+    }, 2500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   const openAuthWithNotice = (msg?: string, mode: 'signin' | 'signup' = 'signin') => {
     setAuthModalMode(mode);
@@ -440,6 +478,90 @@ export default function App() {
         isZenMode={isZenMode}
         onToggleZenMode={() => setIsZenMode((prev) => !prev)}
       />
+
+      {/* In-App APK / OTA Update Top Banner (Android APK Only) */}
+      {!updateBannerDismissed && (apkBannerInfo?.updateAvailable || otaBannerManifest) && (
+        <div className="fixed top-[max(0.5rem,var(--tm-safe-top))] left-1/2 -translate-x-1/2 z-[115] w-[calc(100%-1.5rem)] max-w-md rounded-xl bg-[#181818]/95 backdrop-blur-md border border-[#1ed760]/45 px-3.5 py-2.5 shadow-2xl flex items-center justify-between gap-2.5 text-white">
+          <div className="min-w-0 flex-1">
+            {apkBannerInfo?.updateAvailable ? (
+              <>
+                <p className="text-xs font-bold text-white truncate">
+                  {apkInstallProgress !== null
+                    ? `Downloading APK update... ${apkInstallProgress}%`
+                    : `App Update Ready (${apkBannerInfo.remoteVersionName})`}
+                </p>
+                <p className="text-[11px] text-[#b3b3b3] truncate">
+                  {updateBannerMsg ||
+                    (apkBannerInfo.requiresReinstall
+                      ? 'New release-signed build (install once cleanly)'
+                      : 'Tap Install to update directly without uninstalling')}
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-xs font-bold text-white truncate">
+                  Web Update Ready ({otaBannerManifest?.commitSha || otaBannerManifest?.bundleId})
+                </p>
+                <p className="text-[11px] text-[#b3b3b3] truncate">
+                  Restart app to apply latest fixes &amp; UI
+                </p>
+              </>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {apkBannerInfo?.updateAvailable ? (
+              <button
+                type="button"
+                disabled={apkInstallProgress !== null}
+                onClick={async () => {
+                  setUpdateBannerMsg(null);
+                  setApkInstallProgress(0);
+                  const res = await startNativeApkDownloadAndInstall(
+                    apkBannerInfo.downloadUrl,
+                    (ev) => {
+                      if (ev.status === 'downloading') {
+                        setApkInstallProgress(ev.percent);
+                      } else if (ev.status === 'installing') {
+                        setApkInstallProgress(null);
+                        setUpdateBannerMsg('Opening Android installer...');
+                      } else {
+                        setApkInstallProgress(null);
+                        if (ev.message) setUpdateBannerMsg(ev.message);
+                      }
+                    }
+                  );
+                  if (res.status === 'permission_required') {
+                    setApkInstallProgress(null);
+                    setUpdateBannerMsg(res.message || 'Allow Install unknown apps in Settings');
+                  } else if (res.status === 'error') {
+                    setApkInstallProgress(null);
+                    setUpdateBannerMsg(res.message || 'Update failed');
+                  }
+                }}
+                className="px-3 py-1.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {apkInstallProgress !== null ? `${apkInstallProgress}%` : 'Install'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void applyOtaUpdateRestart()}
+                className="px-3 py-1.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold cursor-pointer"
+              >
+                Restart
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="Dismiss update banner"
+              onClick={() => setUpdateBannerDismissed(true)}
+              className="px-2 py-1 text-xs text-[#b3b3b3] hover:text-white cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* PWA Install Prompt */}
       <InstallPrompt />

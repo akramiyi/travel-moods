@@ -3594,8 +3594,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           display: block;
           transition: filter 0.22s ease;
         }
-        .tm-pip-shell:hover .tm-pip-art,
-        .tm-pip-shell.is-paused .tm-pip-art {
+        .tm-pip-shell:hover .tm-pip-art {
           filter: brightness(0.68);
         }
         .tm-pip-overlay {
@@ -3603,15 +3602,24 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           inset: 0;
           background: linear-gradient(
             to top,
-            rgba(18, 18, 18, 0.96) 0%,
-            rgba(0, 0, 0, 0.42) 34%,
-            rgba(0, 0, 0, 0.16) 72%,
-            rgba(0, 0, 0, 0.28) 100%
+            rgba(18, 18, 18, 0.7) 0%,
+            rgba(0, 0, 0, 0) 28%,
+            rgba(0, 0, 0, 0) 100%
           );
           display: flex;
           flex-direction: column;
           justify-content: space-between;
           padding: 10px 12px 6px;
+          transition: background 0.18s ease;
+        }
+        .tm-pip-shell:hover .tm-pip-overlay {
+          background: linear-gradient(
+            to top,
+            rgba(18, 18, 18, 0.96) 0%,
+            rgba(0, 0, 0, 0.42) 34%,
+            rgba(0, 0, 0, 0.16) 72%,
+            rgba(0, 0, 0, 0.28) 100%
+          );
         }
         .tm-pip-spacer {
           height: 18px;
@@ -3623,13 +3631,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           gap: 4px;
           padding: 0 2px;
           opacity: 0;
+          pointer-events: none;
           transform: translateY(4px);
           transition: opacity 0.18s ease, transform 0.18s ease;
         }
         .tm-pip-shell:hover .tm-pip-controls,
-        .tm-pip-shell:focus-within .tm-pip-controls,
-        .tm-pip-shell.is-paused .tm-pip-controls {
+        .tm-pip-controls:has(:focus-visible) {
           opacity: 1;
+          pointer-events: auto;
           transform: translateY(0);
         }
         .tm-pip-btn {
@@ -3702,8 +3711,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           opacity: 0;
           transition: opacity 0.18s ease;
         }
-        .tm-pip-shell:hover .tm-pip-times,
-        .tm-pip-shell.is-paused .tm-pip-times {
+        .tm-pip-shell:hover .tm-pip-times {
           opacity: 1;
         }
         .tm-pip-progress-wrap {

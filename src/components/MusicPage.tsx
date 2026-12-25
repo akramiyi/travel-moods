@@ -88,6 +88,17 @@ import {
   openDataSaverSettings,
   type NativeOfflineTrackItem,
 } from '../utils/capacitorAudio';
+import {
+  isAndroidNativeApp,
+  getInstalledAppInfo,
+  getCurrentWebBundleMeta,
+  checkAndDownloadOtaUpdate,
+  applyOtaUpdateRestart,
+  checkForNativeApkUpdate,
+  startNativeApkDownloadAndInstall,
+  InstalledAppInfo,
+  ApkUpdateStatus,
+} from '../utils/appUpdater';
 import { romanizeLyricsText } from '../utils/romanizeLyrics';
 import {
   downloadPlaylistJsonFile,
@@ -450,8 +461,35 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     publishedAt?: string;
     sizeMb?: string;
     downloadUrl?: string;
+    updateAvailable?: boolean;
+    installedLabel?: string;
+    remoteLabel?: string;
+    requiresReinstall?: boolean;
+    installProgress?: number | null;
+    statusMessage?: string;
     error?: string;
   }>({ checking: false });
+  const [otaUpdateInfo, setOtaUpdateInfo] = useState<{
+    checking: boolean;
+    progress?: number | null;
+    status?: string;
+    currentBundleId?: string;
+    readyBundleId?: string;
+    message?: string;
+  }>({ checking: false });
+  const [installedAppMeta, setInstalledAppMeta] = useState<InstalledAppInfo | null>(null);
+
+  useEffect(() => {
+    if (!showToolsView) return;
+    getCurrentWebBundleMeta().then((meta) => {
+      setOtaUpdateInfo((prev) => ({ ...prev, currentBundleId: meta.activeBundleId }));
+    });
+    if (isAndroidNativeApp()) {
+      getInstalledAppInfo().then((info) => {
+        if (info) setInstalledAppMeta(info);
+      });
+    }
+  }, [showToolsView]);
   const [webCacheEstimateMb, setWebCacheEstimateMb] = useState<string | null>(null);
   const [showCreateSheet, setShowCreateSheet] = useState(false);
   const [showNamePrompt, setShowNamePrompt] = useState(false);
@@ -5480,8 +5518,36 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         };
 
         const handleCheckApkUpdates = async () => {
-          setApkUpdateInfo({ checking: true });
+          setApkUpdateInfo((prev) => ({ ...prev, checking: true, error: undefined, statusMessage: undefined }));
           try {
+            if (isAndroidNativeApp()) {
+              const nativeRes: ApkUpdateStatus | null = await checkForNativeApkUpdate();
+              if (nativeRes) {
+                setApkUpdateInfo({
+                  checking: false,
+                  updateAvailable: nativeRes.updateAvailable,
+                  installedLabel: `v${nativeRes.installedVersionName} (build ${nativeRes.installedVersionCode}, ${
+                    nativeRes.isDebugBuild ? 'debug' : 'release'
+                  })`,
+                  remoteLabel:
+                    nativeRes.remoteVersionCode > 0
+                      ? `v${nativeRes.remoteVersionName} (build ${nativeRes.remoteVersionCode}, ${nativeRes.remoteSignedMode})`
+                      : 'Latest Release',
+                  requiresReinstall: nativeRes.requiresReinstall,
+                  publishedAt: nativeRes.publishedAt
+                    ? new Date(nativeRes.publishedAt).toLocaleString()
+                    : 'Latest available',
+                  sizeMb: nativeRes.sizeBytes
+                    ? (nativeRes.sizeBytes / (1024 * 1024)).toFixed(1)
+                    : undefined,
+                  downloadUrl: nativeRes.downloadUrl || GITHUB_RELEASES_URL,
+                  statusMessage: nativeRes.updateAvailable
+                    ? 'New APK update available!'
+                    : 'Your APK is already on the latest build.',
+                });
+                return;
+              }
+            }
             const res = await fetch('https://api.github.com/repos/akramiyi/travel-moods/releases/latest');
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const data = await res.json();
@@ -5505,6 +5571,56 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               downloadUrl: GITHUB_RELEASES_URL,
             });
           }
+        };
+
+        const handleInstallApkUpdate = async () => {
+          const targetUrl = apkUpdateInfo.downloadUrl || GITHUB_RELEASES_URL;
+          setApkUpdateInfo((prev) => ({ ...prev, installProgress: 0, error: undefined, statusMessage: 'Starting APK download...' }));
+          const res = await startNativeApkDownloadAndInstall(targetUrl, (ev) => {
+            if (ev.status === 'downloading') {
+              setApkUpdateInfo((prev) => ({ ...prev, installProgress: ev.percent }));
+            } else if (ev.status === 'installing') {
+              setApkUpdateInfo((prev) => ({
+                ...prev,
+                installProgress: null,
+                statusMessage: 'Opening Android installer...',
+              }));
+            } else {
+              setApkUpdateInfo((prev) => ({
+                ...prev,
+                installProgress: null,
+                error: ev.message || 'APK download failed',
+              }));
+            }
+          });
+          if (res.status === 'permission_required') {
+            setApkUpdateInfo((prev) => ({
+              ...prev,
+              installProgress: null,
+              statusMessage: res.message,
+            }));
+          } else if (res.status === 'error') {
+            setApkUpdateInfo((prev) => ({
+              ...prev,
+              installProgress: null,
+              error: res.message,
+            }));
+          }
+        };
+
+        const handleCheckOtaUpdates = async () => {
+          setOtaUpdateInfo((prev) => ({ ...prev, checking: true, progress: null, message: undefined }));
+          const res = await checkAndDownloadOtaUpdate((pct) => {
+            setOtaUpdateInfo((prev) => ({ ...prev, progress: pct }));
+          });
+          setOtaUpdateInfo({
+            checking: false,
+            progress: null,
+            status: res.status,
+            currentBundleId: res.currentBundleId,
+            readyBundleId: res.status === 'ready' ? res.manifest?.bundleId : undefined,
+            message: res.message,
+          });
         };
 
         return (
@@ -5705,13 +5821,60 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   </div>
                 </div>
 
-                {/* c) Check for APK Updates */}
+                {/* c) Check for Web OTA & Native APK Updates */}
+                {isAndroidNativeApp() && (
+                  <div className="p-4 rounded-xl bg-[#1a1a1a] border border-white/10 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-bold text-white">Check for Web Updates (OTA)</p>
+                        <p className="text-xs text-[#b3b3b3]">
+                          Instant UI &amp; player updates without reinstalling APK
+                          {otaUpdateInfo.currentBundleId ? ` • Bundle ${otaUpdateInfo.currentBundleId}` : ''}
+                        </p>
+                      </div>
+                      <RefreshCw className={`w-4 h-4 text-[#b3b3b3] ${otaUpdateInfo.checking ? 'animate-spin' : ''}`} />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCheckOtaUpdates}
+                        disabled={otaUpdateInfo.checking}
+                        className="px-3.5 py-1.5 rounded-full bg-white text-black hover:bg-white/90 text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {otaUpdateInfo.checking
+                          ? otaUpdateInfo.progress !== null && otaUpdateInfo.progress !== undefined
+                            ? `Downloading ${otaUpdateInfo.progress}%`
+                            : 'Checking...'
+                          : 'Check Web Updates'}
+                      </button>
+                      {otaUpdateInfo.readyBundleId && (
+                        <button
+                          type="button"
+                          onClick={() => void applyOtaUpdateRestart()}
+                          className="px-3.5 py-1.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold cursor-pointer"
+                        >
+                          Restart to Apply Update
+                        </button>
+                      )}
+                    </div>
+                    {otaUpdateInfo.message && (
+                      <p className={`text-xs font-mono ${otaUpdateInfo.status === 'error' ? 'text-amber-300' : 'text-[#1ed760]'}`}>
+                        {otaUpdateInfo.message}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 <div className="p-4 rounded-xl bg-[#1a1a1a] border border-white/10 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <p className="text-sm font-bold text-white">Check for APK Updates</p>
                       <p className="text-xs text-[#b3b3b3]">
-                        Fetch latest Android build status from GitHub Releases
+                        {installedAppMeta
+                          ? `Installed: v${installedAppMeta.versionName} (build ${installedAppMeta.versionCode}, ${
+                              installedAppMeta.isDebugBuild ? 'debug' : 'release'
+                            })`
+                          : 'Fetch latest Android build status from GitHub Releases'}
                       </p>
                     </div>
                     <RefreshCw className={`w-4 h-4 text-[#b3b3b3] ${apkUpdateInfo.checking ? 'animate-spin' : ''}`} />
@@ -5725,6 +5888,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     >
                       {apkUpdateInfo.checking ? 'Checking...' : 'Check for Updates'}
                     </button>
+                    {isAndroidNativeApp() && apkUpdateInfo.updateAvailable && (
+                      <button
+                        type="button"
+                        onClick={handleInstallApkUpdate}
+                        disabled={apkUpdateInfo.installProgress !== null && apkUpdateInfo.installProgress !== undefined}
+                        className="px-3.5 py-1.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {apkUpdateInfo.installProgress !== null && apkUpdateInfo.installProgress !== undefined
+                          ? `Downloading ${apkUpdateInfo.installProgress}%`
+                          : 'Download & Install Update'}
+                      </button>
+                    )}
                     <a
                       href={apkUpdateInfo.downloadUrl || GITHUB_RELEASES_URL}
                       target="_blank"
@@ -5735,9 +5910,22 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       <span>Open GitHub Releases</span>
                     </a>
                   </div>
+                  {apkUpdateInfo.remoteLabel && (
+                    <p className="text-xs text-white/80 font-mono">
+                      Latest: {apkUpdateInfo.remoteLabel}
+                    </p>
+                  )}
+                  {apkUpdateInfo.requiresReinstall && apkUpdateInfo.updateAvailable && (
+                    <p className="text-xs text-amber-300">
+                      Note: Switching from debug build to release-signed build requires uninstalling the old debug APK one last time if Android warns of a signature mismatch.
+                    </p>
+                  )}
+                  {apkUpdateInfo.statusMessage && (
+                    <p className="text-xs text-[#1ed760] font-mono">{apkUpdateInfo.statusMessage}</p>
+                  )}
                   {apkUpdateInfo.publishedAt && (
                     <p className="text-xs text-[#1ed760] font-mono">
-                      Latest APK: {apkUpdateInfo.publishedAt}
+                      Published: {apkUpdateInfo.publishedAt}
                       {apkUpdateInfo.sizeMb ? ` (${apkUpdateInfo.sizeMb} MB)` : ''}
                     </p>
                   )}

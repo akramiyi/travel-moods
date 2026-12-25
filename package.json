@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
-    "build": "vite build",
+    "build": "vite build && node scripts/build-ota-bundle.mjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
@@ -16,6 +16,7 @@
     "@capacitor/app": "^9.0.2",
     "@capacitor/browser": "^9.0.2",
     "@capacitor/core": "^9.2.0",
+    "@capawesome/capacitor-live-update": "^9.1.0",
     "@capgo/capacitor-media-session": "^9.0.1",
     "@capgo/capacitor-native-audio": "^9.0.1",
     "@google/genai": "^2.4.0",

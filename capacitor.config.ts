@@ -13,6 +13,14 @@ const config: CapacitorConfig = {
       insetsHandling: 'css',
       initialViewportFitValueHint: 'cover',
     },
+    LiveUpdate: {
+      autoBlockRolledBackBundles: true,
+      autoDeleteBundles: true,
+      autoUpdateStrategy: 'none',
+      defaultChannel: 'production',
+      httpTimeout: 30000,
+      readyTimeout: 10000,
+    },
   },
   server: {
     hostname: appHost,

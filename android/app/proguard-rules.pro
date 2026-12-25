@@ -6,12 +6,14 @@
 #   http://developer.android.com/guide/developing/tools/proguard.html
 
 # Keep Travel Moods custom Capacitor plugin & MediaSessionService classes intact in release builds
+-keep class com.travelmoods.app.AppUpdatePlugin { *; }
 -keep class com.travelmoods.app.NativeQueuePlugin { *; }
 -keep class com.travelmoods.app.NativeQueueService { *; }
 -keep class com.travelmoods.app.NativeQueueService$* { *; }
 -keep class com.travelmoods.app.OfflineAudioStore { *; }
 -keep class com.travelmoods.app.OfflineAudioStore$* { *; }
 -keep class com.travelmoods.app.TravelMoodsWidgetProvider { *; }
+-keep class io.capawesome.capacitorjs.plugins.liveupdate.** { *; }
 
 # Keep Media3 / ExoPlayer classes intact for release minification
 -keep class androidx.media3.** { *; }

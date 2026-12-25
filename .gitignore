@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+*.jks
+*.keystore
+travel-moods.apk
+ota-bundle.zip
+ota-manifest.json
+apk-manifest.json

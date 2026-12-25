@@ -1,4 +1,4 @@
-name: Build Free Android APK
+name: Build Android APK & OTA Manifest
 
 on:
   workflow_dispatch:
@@ -12,6 +12,8 @@ on:
       - 'capacitor.config.ts'
       - 'package.json'
       - 'patches/**'
+      - 'scripts/**'
+      - 'ota-config.json'
       - '.github/workflows/android-apk.yml'
 
 jobs:
@@ -40,17 +42,21 @@ jobs:
           npx patch-package
           grep -q "removeListener(this)" node_modules/@capgo/capacitor-native-audio/android/src/main/java/ee/forgr/audio/RemoteAudioAsset.java && echo "RemoteAudioAsset.java patch verified"
 
-      - name: Build web app
+      - name: Build web app & OTA bundle
         env:
           VITE_APP_URL: ${{ vars.VITE_APP_URL || 'https://travel-moods.pages.dev' }}
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://travel-moods.pages.dev' }}
-        run: npm run build
+        run: |
+          npm run build
+          cp dist/updates/bundle.zip ota-bundle.zip
+          cp dist/updates/manifest.json ota-manifest.json
 
-      - name: Sync Capacitor Android
+      - name: Sync Capacitor Android (without redundant updates zip)
         env:
           CAPACITOR_SERVER_URL: ${{ vars.VITE_APP_URL || 'https://travel-moods.pages.dev' }}
         run: |
           npx cap sync android || (echo "cap sync failed, copying dist assets directly" && mkdir -p android/app/src/main/assets/public && cp -r dist/* android/app/src/main/assets/public/)
+          rm -rf android/app/src/main/assets/public/updates
           test -f android/app/src/main/assets/capacitor.plugins.json && cat android/app/src/main/assets/capacitor.plugins.json
 
       - name: Prepare gradlew (LF + executable)
@@ -59,19 +65,70 @@ jobs:
       - name: Setup Gradle (cache & wrapper)
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Build Debug APK (Free, no keystore required)
-        working-directory: android
-        run: ./gradlew assembleDebug --stacktrace --no-daemon || (sleep 15 && ./gradlew assembleDebug --stacktrace --no-daemon) || (sleep 30 && ./gradlew assembleDebug --stacktrace --no-daemon)
+      - name: Compute Version & Configure Signing
+        id: build_meta
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP}/release-keystore.jks"
+            echo "signed_mode=release" >> "$GITHUB_OUTPUT"
+            echo "keystore_file=${RUNNER_TEMP}/release-keystore.jks" >> "$GITHUB_OUTPUT"
+            echo "Release keystore configured from GitHub Secrets."
+          else
+            echo "signed_mode=debug" >> "$GITHUB_OUTPUT"
+            echo "keystore_file=" >> "$GITHUB_OUTPUT"
+            echo "::warning::KEYSTORE_BASE64 secrets not set yet; falling back to Debug APK signing."
+          fi
 
-      - name: Upload APK artifact
+      - name: Build Android APK
+        working-directory: android
+        env:
+          TM_VERSION_CODE: ${{ steps.build_meta.outputs.version_code }}
+          TM_VERSION_NAME: ${{ steps.build_meta.outputs.version_name }}
+          TM_KEYSTORE_FILE: ${{ steps.build_meta.outputs.keystore_file }}
+          TM_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          TM_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          TM_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ "${{ steps.build_meta.outputs.signed_mode }}" = "release" ]; then
+            ./gradlew assembleRelease --stacktrace --no-daemon || (sleep 15 && ./gradlew assembleRelease --stacktrace --no-daemon)
+          else
+            ./gradlew assembleDebug --stacktrace --no-daemon || (sleep 15 && ./gradlew assembleDebug --stacktrace --no-daemon)
+          fi
+
+      - name: Prepare APK & Manifest Artifacts
+        run: |
+          if [ "${{ steps.build_meta.outputs.signed_mode }}" = "release" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk travel-moods.apk
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk travel-moods.apk
+          fi
+          MIN_NATIVE=$(node -e "const fs=require('fs'); try{console.log(JSON.parse(fs.readFileSync('ota-config.json','utf8')).minNativeVersionCode||1)}catch{console.log(1)}")
+          cat <<EOF > apk-manifest.json
+          {
+            "versionCode": ${{ steps.build_meta.outputs.version_code }},
+            "versionName": "${{ steps.build_meta.outputs.version_name }}",
+            "signedMode": "${{ steps.build_meta.outputs.signed_mode }}",
+            "minNativeVersionCode": ${MIN_NATIVE},
+            "commit": "${{ github.sha }}",
+            "downloadUrl": "https://github.com/akramiyi/travel-moods/releases/download/latest/travel-moods.apk"
+          }
+          EOF
+
+      - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: travel-moods-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: travel-moods-${{ steps.build_meta.outputs.signed_mode }}-apk
+          path: travel-moods.apk
           retention-days: 14
-
-      - name: Copy APK as travel-moods.apk
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk travel-moods.apk
 
       - name: Refresh latest tag so release date updates
         env:
@@ -83,11 +140,17 @@ jobs:
           git tag -f latest HEAD
           git push -f origin refs/tags/latest:refs/tags/latest
 
-      - name: Publish public APK to GitHub Releases (latest)
+      - name: Publish APK & OTA assets to GitHub Releases (latest)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: Travel Moods Android APK (Latest)
           make_latest: true
-          body: Latest Android APK build for Travel Moods — Personal Music Player (commit ${{ github.sha }}).
-          files: travel-moods.apk
+          body: |
+            Latest Android APK build for Travel Moods — Personal Music Player (commit ${{ github.sha }}).
+            [tm-version:${{ steps.build_meta.outputs.version_code }}:${{ steps.build_meta.outputs.version_name }}] [tm-signed:${{ steps.build_meta.outputs.signed_mode }}]
+          files: |
+            travel-moods.apk
+            apk-manifest.json
+            ota-bundle.zip
+            ota-manifest.json

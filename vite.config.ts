@@ -96,7 +96,8 @@ export default defineConfig(() => {
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
-          navigateFallbackDenylist: [/^\/api\//, /\.html$/],
+          globIgnores: ['updates/**', 'ota-bundle.json'],
+          navigateFallbackDenylist: [/^\/api\//, /^\/updates\//, /\.html$/],
         },
         manifest: {
           name: 'Travel Moods — Personal Music Player',
