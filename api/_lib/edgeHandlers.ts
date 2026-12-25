@@ -493,17 +493,26 @@ export async function handleLyricsRequest(req: Request): Promise<Response> {
 export async function handleCanvasRequest(req: Request, env: EdgeEnv = {}): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
   if (req.method !== 'GET') return jsonResponse({ error: 'Method Not Allowed' }, 405);
-  const url = new URL(req.url);
-  const trackId = url.searchParams.get('trackId') || url.searchParams.get('id') || '';
-  const title = url.searchParams.get('title') || '';
-  const artist = url.searchParams.get('artist') || '';
-  const result = await resolveCanvasVideo({
-    trackId,
-    title,
-    artist,
-    canvasApiBase: getEnv(env, 'CANVAS_API_BASE'),
-  });
-  return jsonResponse(result, 200);
+  try {
+    const url = new URL(req.url);
+    const trackId = url.searchParams.get('trackId') || url.searchParams.get('id') || '';
+    const title = url.searchParams.get('title') || '';
+    const artist = url.searchParams.get('artist') || '';
+    const result = await Promise.race([
+      resolveCanvasVideo({
+        trackId,
+        title,
+        artist,
+        canvasApiBase: getEnv(env, 'CANVAS_API_BASE'),
+      }),
+      new Promise<{ canvasUrl: null; source: null }>((resolve) =>
+        setTimeout(() => resolve({ canvasUrl: null, source: null }), 4500)
+      ),
+    ]);
+    return jsonResponse(result, 200);
+  } catch {
+    return jsonResponse({ canvasUrl: null, source: null }, 200);
+  }
 }
 
 export async function handleRecommendationsRequest(req: Request): Promise<Response> {

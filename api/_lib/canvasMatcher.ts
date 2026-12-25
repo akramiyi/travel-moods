@@ -161,7 +161,7 @@ export async function lookupItunesMusicVideo(
           ...(isBrowserRuntime ? [] : [{ term: hintQuery, country: 'US' }]),
         ];
 
-  for (const { term, country } of searchTerms) {
+  const queryOne = async (term: string, country: string): Promise<string | null> => {
     const controller =
       !isBrowserRuntime && typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -177,7 +177,7 @@ export async function lookupItunesMusicVideo(
           headers: { Accept: 'application/json' },
           ...(controller ? { signal: controller.signal } : {}),
         });
-        if (!res.ok) continue;
+        if (!res.ok) return null;
         data = await res.json();
       }
       const results = Array.isArray(data?.results) ? data.results : [];
@@ -194,12 +194,22 @@ export async function lookupItunesMusicVideo(
           bestUrl = preview;
         }
       }
-      if (bestUrl) return bestUrl;
+      return bestUrl;
     } catch {
-      // Try next region/query cleanly
+      return null;
     } finally {
       if (timer !== null) clearTimeout(timer);
     }
+  };
+
+  if (isBrowserRuntime) {
+    for (const { term, country } of searchTerms) {
+      const hit = await queryOne(term, country);
+      if (hit) return hit;
+    }
+    return null;
   }
-  return null;
+
+  const hits = await Promise.all(searchTerms.map((s) => queryOne(s.term, s.country)));
+  return hits.find((h) => Boolean(h)) || null;
 }

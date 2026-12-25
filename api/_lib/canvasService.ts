@@ -67,13 +67,15 @@ async function resolveFromJioSaavnMoreInfo(trackId: string): Promise<string | nu
   ) {
     return null;
   }
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 2200) : null;
   try {
     const url = `${JIOSAAVN_API}?__call=song.getDetails&pids=${encodeURIComponent(
       id
     )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
     const res = await fetch(url, {
       headers: COMMON_HEADERS,
-      signal: AbortSignal.timeout(4000),
+      ...(controller ? { signal: controller.signal } : {}),
     });
     if (!res.ok) return null;
     const data: any = await res.json();
@@ -103,6 +105,8 @@ async function resolveFromJioSaavnMoreInfo(trackId: string): Promise<string | nu
     }
   } catch {
     // Non-fatal fallback
+  } finally {
+    if (timer !== null) clearTimeout(timer);
   }
   return null;
 }
@@ -115,6 +119,8 @@ async function resolveFromCanvasApiBase(
 ): Promise<string | null> {
   const base = canvasApiBase.trim();
   if (!base) return null;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 2500) : null;
   try {
     const target = new URL(base);
     if (target.pathname === '' || target.pathname === '/') {
@@ -126,7 +132,7 @@ async function resolveFromCanvasApiBase(
 
     const res = await fetch(target.toString(), {
       headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(4500),
+      ...(controller ? { signal: controller.signal } : {}),
     });
     if (!res.ok) return null;
     const data: any = await res.json();
@@ -147,6 +153,8 @@ async function resolveFromCanvasApiBase(
     }
   } catch {
     // Non-fatal fallback
+  } finally {
+    if (timer !== null) clearTimeout(timer);
   }
   return null;
 }
@@ -193,7 +201,7 @@ export async function resolveCanvasVideo(options: {
     }
 
     if (title) {
-      const itunesVideo = await lookupItunesMusicVideo(title, artist, 4000);
+      const itunesVideo = await lookupItunesMusicVideo(title, artist, 2200);
       if (itunesVideo) {
         const result = { canvasUrl: itunesVideo, source: 'itunes-music-video' };
         setCached(key, result);
