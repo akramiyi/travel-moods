@@ -559,7 +559,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [rightSidebarWidth, setRightSidebarWidth] = useState<number>(() => {
     try {
       const v = Number(localStorage.getItem('travel_moods_right_width'));
-      return Number.isFinite(v) && v >= 240 && v <= 420 ? v : 280;
+      return Number.isFinite(v) && v >= 260 && v <= 420 ? v : 280;
     } catch {
       return 280;
     }
@@ -591,7 +591,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         }
       } else {
         const raw = window.innerWidth - ev.clientX - 8;
-        const clamped = Math.max(240, Math.min(420, raw));
+        const clamped = Math.max(260, Math.min(420, raw));
         setRightSidebarWidth(clamped);
         try {
           localStorage.setItem('travel_moods_right_width', String(clamped));
@@ -5136,7 +5136,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 aria-orientation="vertical"
                 aria-label="Resize side panel"
                 onMouseDown={(e) => startPanelResize('right', e)}
-                onDoubleClick={() => setRightSidebarWidth(280)}
+                onDoubleClick={() => {
+                  setRightSidebarWidth(280);
+                  try {
+                    localStorage.setItem('travel_moods_right_width', '280');
+                  } catch {
+                    // Ignore
+                  }
+                }}
                 className="hidden xl:flex w-2 -mx-1 z-20 cursor-col-resize items-center justify-center group select-none shrink-0"
                 title="Drag to resize (double-click to reset)"
               >
@@ -5199,7 +5206,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             aria-orientation="vertical"
             aria-label="Resize Now Playing sidebar"
             onMouseDown={(e) => startPanelResize('right', e)}
-            onDoubleClick={() => setRightSidebarWidth(280)}
+            onDoubleClick={() => {
+                  setRightSidebarWidth(280);
+                  try {
+                    localStorage.setItem('travel_moods_right_width', '280');
+                  } catch {
+                    // Ignore
+                  }
+                }}
             className="hidden xl:flex w-2 -mx-1 z-20 cursor-col-resize items-center justify-center group select-none shrink-0"
             title="Drag to resize (double-click to reset)"
           >
@@ -5213,33 +5227,38 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             data-npv-root="true"
             style={{
               width: rightSidebarWidth,
-              background: `linear-gradient(180deg, ${rightCoverPalette.ambientRgba} 0%, #121212 36%, #121212 100%)`,
+              backgroundColor: '#121212',
+              fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
             }}
-            className={`hidden xl:flex shrink-0 bg-[#121212] rounded-lg flex-col overflow-y-auto p-3.5 gap-3.5 text-white ${
-              resizingSide === 'right' ? '' : 'transition-[width,background] duration-500'
+            className={`hidden xl:flex shrink-0 h-full bg-[#121212] rounded-lg flex-col overflow-y-auto overflow-x-hidden npv-scrollbar text-white group/sidebar ${
+              resizingSide === 'right' ? '' : 'transition-[width] duration-150'
             }`}
           >
-            <div className="relative w-full aspect-[4/4.7] shrink-0 rounded-xl overflow-hidden bg-[#1f1f1f] shadow-2xl group">
-              <div className="w-full h-full brightness-[0.80] group-hover:brightness-100 transition-all duration-300">
+            {/* Full-Bleed Spotify Now Playing Hero Stage (edge-to-edge top/sides, ~280x395px, hover brighten + controls reveal) */}
+            <div
+              data-npv-artwork="true"
+              className="relative w-full aspect-[280/390] min-h-[365px] shrink-0 overflow-hidden bg-[#121212] group"
+            >
+              <div className="w-full h-full brightness-[0.76] group-hover:brightness-100 transition-all duration-300">
                 <CanvasVideoArt
                   track={activeTrack}
                   isVisible={!rightSidebarCollapsed && isXlViewport && !isNowPlayingOpen}
                   isPlaying={isPlaying}
                   alt={activeTrack.title}
                   onClick={() => onOpenNowPlaying?.()}
-                  className="w-full h-full object-cover cursor-pointer group-hover:scale-[1.03] transition-transform duration-500"
+                  className="w-full h-full object-cover cursor-pointer group-hover:scale-[1.03] transition-all duration-300"
                 />
               </div>
 
-              {/* Subtle Dark Dimming Veil (smoothly lifts on hover so artwork/Canvas becomes brighter) */}
+              {/* Atmospheric Dark Veil (dims stage at rest like Spotify Pic 1, lifts smoothly on hover) */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-black/25 group-hover:bg-black/0 transition-all duration-300"
+                className="pointer-events-none absolute inset-0 bg-black/20 group-hover:bg-black/0 transition-all duration-300"
               />
 
-              {/* Top Overlay Header (Hover-revealed Collapse + Album Title + Hover-revealed Actions) */}
-              <div className="absolute top-0 inset-x-0 p-3 bg-gradient-to-b from-black/70 via-black/30 to-transparent flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
+              {/* Top Overlay Header: Hover-revealed Hide button + Album Title + Hover-revealed More/Expand */}
+              <div className="absolute top-0 inset-x-0 p-3.5 bg-gradient-to-b from-black/65 via-black/25 to-transparent flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
                   <button
                     type="button"
                     aria-label="Hide Now Playing panel"
@@ -5247,21 +5266,23 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       userClosedRightSidebarRef.current = true;
                       setRightSidebarCollapsed(true);
                     }}
-                    className="p-1 rounded bg-black/40 hover:bg-black/65 text-white cursor-pointer shrink-0 opacity-0 -translate-x-2 group-hover:opacity-100 group-hover:translate-x-0 focus-visible:opacity-100 focus-visible:translate-x-0 transition-all duration-200"
+                    className="rounded bg-black/45 hover:bg-black/70 text-white cursor-pointer shrink-0 w-0 p-0 overflow-hidden opacity-0 group-hover:w-7 group-hover:p-1 group-hover:opacity-100 focus-visible:w-7 focus-visible:p-1 focus-visible:opacity-100 transition-all duration-200 flex items-center justify-center"
                     title="Hide Now Playing View"
                   >
                     <PanelRightClose className="w-4 h-4" />
                   </button>
-                  <p className="text-xs font-bold text-white truncate drop-shadow">
-                    {activeTrack.album || 'Now Playing'}
+                  <p className="text-sm font-bold text-white truncate drop-shadow">
+                    {activeTrack.album && activeTrack.album !== 'Single'
+                      ? activeTrack.album
+                      : 'Now Playing'}
                   </p>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
-                    aria-label="Track options"
+                    aria-label="More options"
                     onClick={() => onOpenNowPlaying?.()}
-                    className="p-1.5 rounded-full bg-black/40 hover:bg-black/65 text-white/90 hover:text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-200 cursor-pointer"
+                    className="p-1.5 rounded-full bg-black/45 hover:bg-black/70 text-white/90 hover:text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-200 cursor-pointer"
                     title="More options"
                   >
                     <MoreHorizontal className="w-4 h-4" />
@@ -5270,7 +5291,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     type="button"
                     aria-label="Expand Now Playing"
                     onClick={() => onOpenNowPlaying?.()}
-                    className="p-1.5 rounded-full bg-black/40 hover:bg-black/65 text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-200 cursor-pointer shrink-0"
+                    className="p-1.5 rounded-full bg-black/45 hover:bg-black/70 text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-200 cursor-pointer shrink-0"
                     title="Expand Now Playing"
                   >
                     <Maximize2 className="w-3.5 h-3.5" />
@@ -5278,29 +5299,23 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 </div>
               </div>
 
-              {/* Bottom Gradient + Title, Artist, Share & Like Overlay */}
-              <div className="absolute bottom-0 inset-x-0 pt-20 pb-3.5 px-3.5 bg-gradient-to-t from-[#121212] via-[#121212]/80 to-transparent flex items-end justify-between gap-2.5">
+              {/* Bottom Smooth Gradient + Title, Artist, Hover-Share & Always-Visible Liked Button */}
+              <div className="absolute bottom-0 inset-x-0 pt-24 pb-3 px-4 bg-gradient-to-t from-[#121212] via-[#121212]/80 to-transparent flex items-end justify-between gap-2.5">
                 <div className="min-w-0 flex-1 pointer-events-none">
-                  <div className={activeTrack.title.length > 20 ? 'spotify-marquee-wrap' : 'overflow-hidden'}>
-                    <h3
-                      className={`text-xl font-black text-white leading-tight ${
-                        activeTrack.title.length > 20 ? 'spotify-marquee-text' : 'truncate'
-                      }`}
-                    >
-                      {activeTrack.title}
-                    </h3>
-                  </div>
-                  <div className={`mt-1 ${activeTrack.artist.length > 26 ? 'spotify-marquee-wrap' : 'overflow-hidden'}`}>
-                    <p
-                      className={`text-xs font-medium text-[#d1d1d1] ${
-                        activeTrack.artist.length > 26 ? 'spotify-marquee-text' : 'truncate'
-                      }`}
-                    >
-                      {activeTrack.artist}
-                    </p>
-                  </div>
+                  <h3
+                    title={activeTrack.title}
+                    className="text-[22px] font-black text-[#FFFFFF] truncate leading-tight tracking-tight drop-shadow-sm"
+                  >
+                    {activeTrack.title}
+                  </h3>
+                  <p
+                    title={activeTrack.artist}
+                    className="text-[13px] font-medium text-[#B3B3B3] truncate mt-0.5"
+                  >
+                    {activeTrack.artist}
+                  </p>
                 </div>
-                <div className="flex items-center gap-2.5 shrink-0 pb-1">
+                <div className="flex items-center gap-1.5 shrink-0 pb-1">
                   <button
                     type="button"
                     aria-label="Share song"
@@ -5314,8 +5329,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         window.setTimeout(() => setPlaylistToast(null), 2000);
                       }
                     }}
-                    className="w-6 h-6 flex items-center justify-center text-white/85 hover:text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-200 cursor-pointer"
-                    title="Share"
+                    className="w-0 overflow-hidden opacity-0 group-hover:w-6 group-hover:opacity-100 focus-visible:w-6 focus-visible:opacity-100 flex items-center justify-center text-white/85 hover:text-white transition-all duration-200 cursor-pointer"
+                    title="Share song"
                   >
                     <Share className="w-[18px] h-[18px]" />
                   </button>
@@ -5325,9 +5340,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     onClick={() => toggleLikeFromRow(activeTrack)}
                     className={`w-[22px] h-[22px] rounded-full flex items-center justify-center cursor-pointer transition-all hover:scale-105 ${
                       likedSongs.some((t) => t.id === activeTrack.id)
-                        ? 'bg-[#1ed760] text-black'
+                        ? 'bg-[#1ED760] text-black'
                         : 'border-[1.75px] border-white/80 text-white hover:border-white'
                     }`}
+                    title={likedSongs.some((t) => t.id === activeTrack.id) ? 'Liked' : 'Save to Liked Songs'}
                   >
                     {likedSongs.some((t) => t.id === activeTrack.id) ? (
                       <Check className="w-3.5 h-3.5 stroke-[3]" />
@@ -5339,211 +5355,335 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               </div>
             </div>
 
-            {/* Adaptive-Tint Lyrics Preview Card */}
-            <div
-              style={{ backgroundColor: rightCoverPalette.lyricsBg }}
-              className="shrink-0 rounded-xl p-3.5 space-y-2.5 transition-colors duration-500 border border-white/5 shadow-lg"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-white">Lyrics preview</span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={toggleRomanizeLyrics}
-                    className={`px-2 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
-                      romanizeLyrics
-                        ? 'bg-[#1ed760] text-black'
-                        : 'bg-black/35 hover:bg-black/55 text-white'
-                    }`}
-                    title="Transliterate Hindi lyrics to Hinglish"
-                  >
-                    {romanizeLyrics ? 'Hinglish' : 'Ab'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenNowPlaying?.()}
-                    className="px-2.5 py-1 rounded-full bg-black/35 hover:bg-black/55 text-[11px] font-bold text-white cursor-pointer"
-                  >
-                    Show lyrics
-                  </button>
-                </div>
-              </div>
-              {rightSyncedLyrics.length > 0 ? (
-                (() => {
-                  let activeIdx = -1;
-                  for (let idx = 0; idx < rightSyncedLyrics.length; idx++) {
-                    if (rightSyncedLyrics[idx].time <= playbackTime + 0.35) {
-                      activeIdx = idx;
-                    } else {
-                      break;
-                    }
-                  }
-                  const start = Math.max(0, Math.min(activeIdx <= 0 ? 0 : activeIdx - 1, Math.max(0, rightSyncedLyrics.length - 5)));
-                  const visible = rightSyncedLyrics.slice(start, start + 5);
-                  return (
-                    <div className="space-y-1.5">
-                      {visible.map((line, i) => {
-                        const globalIdx = start + i;
-                        const isActive = globalIdx === activeIdx || (activeIdx === -1 && i === 0);
-                        const isPast = activeIdx >= 0 && globalIdx < activeIdx;
-                        return (
-                          <button
-                            key={`${line.time}-${globalIdx}`}
-                            type="button"
-                            onClick={() =>
-                              window.dispatchEvent(new CustomEvent('travel-moods-seek-to', { detail: line.time }))
-                            }
-                            style={{
-                              color: isActive ? '#ffffff' : rightCoverPalette.lyricsInactiveHex,
-                              opacity: isPast ? 0.6 : 1,
-                            }}
-                            className="block w-full text-left text-sm font-bold leading-snug transition-colors cursor-pointer hover:opacity-100"
-                          >
-                            {romanizeLyrics ? romanizeLyricsText(line.text) : line.text}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  );
-                })()
-              ) : rightLyricsLines.length > 0 ? (
-                <div className="space-y-1">
-                  {rightLyricsLines.slice(0, 5).map((line, i) => (
-                    <p
-                      key={i}
-                      style={{ color: i === 0 ? '#ffffff' : rightCoverPalette.lyricsInactiveHex }}
-                      className="text-sm font-bold leading-snug"
+            {/* Cards Stack Below Hero Stage (with inset px-4 matching Spotify's 16px card gutter) */}
+            <div className="px-4 pt-1 pb-4 space-y-3">
+              {/* Adaptive Dark-Gradient Lyrics Preview Card */}
+              <div
+                data-npv-lyrics="true"
+                style={{
+                  background: `linear-gradient(155deg, ${rightCoverPalette.lyricsBg} 0%, rgba(18, 22, 34, 0.96) 100%)`,
+                }}
+                className="shrink-0 rounded-[8px] p-4 space-y-3 transition-[background] duration-500 border border-white/[0.05] shadow-lg"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-bold text-white">Lyrics preview</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={toggleRomanizeLyrics}
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
+                        romanizeLyrics
+                          ? 'bg-[#1ED760] text-black'
+                          : 'bg-black/35 hover:bg-black/55 text-white'
+                      }`}
+                      title="Transliterate Hindi lyrics to Hinglish"
                     >
-                      {romanizeLyrics ? romanizeLyricsText(line) : line}
-                    </p>
-                  ))}
+                      {romanizeLyrics ? 'Hinglish' : 'Ab'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenNowPlaying?.()}
+                      className="px-2.5 py-0.5 rounded-full bg-black/35 hover:bg-black/55 text-[11px] font-bold text-white cursor-pointer"
+                    >
+                      Show lyrics
+                    </button>
+                  </div>
                 </div>
-              ) : (
-                <p
-                  style={{ color: rightCoverPalette.lyricsInactiveHex }}
-                  className="text-sm font-bold leading-relaxed line-clamp-4"
-                >
-                  {activeTrack.lyricsSnippet || 'Tap "Show lyrics" to view live synced lyrics in full screen.'}
-                </p>
-              )}
-            </div>
+                {rightSyncedLyrics.length > 0 ? (
+                  (() => {
+                    let activeIdx = -1;
+                    for (let idx = 0; idx < rightSyncedLyrics.length; idx++) {
+                      if (rightSyncedLyrics[idx].time <= playbackTime + 0.35) {
+                        activeIdx = idx;
+                      } else {
+                        break;
+                      }
+                    }
+                    const start = Math.max(0, Math.min(activeIdx <= 0 ? 0 : activeIdx - 1, Math.max(0, rightSyncedLyrics.length - 4)));
+                    const visible = rightSyncedLyrics.slice(start, start + 4);
+                    return (
+                      <div className="space-y-1.5">
+                        {visible.map((line, i) => {
+                          const globalIdx = start + i;
+                          const isActive = globalIdx === activeIdx || (activeIdx === -1 && i === 0);
+                          const isPast = activeIdx >= 0 && globalIdx < activeIdx;
+                          return (
+                            <button
+                              key={`${line.time}-${globalIdx}`}
+                              type="button"
+                              onClick={() =>
+                                window.dispatchEvent(new CustomEvent('travel-moods-seek-to', { detail: line.time }))
+                              }
+                              className={`block w-full text-left text-[15px] leading-snug transition-colors cursor-pointer ${
+                                isActive
+                                  ? 'font-extrabold text-[#FFFFFF]'
+                                  : isPast
+                                  ? 'font-bold text-[#B3B3B3]/55 hover:text-white'
+                                  : 'font-bold text-[#B3B3B3]/80 hover:text-white'
+                              }`}
+                            >
+                              {romanizeLyrics ? romanizeLyricsText(line.text) : line.text}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()
+                ) : rightLyricsLines.length > 0 ? (
+                  <div className="space-y-1.5">
+                    {rightLyricsLines.slice(0, 4).map((line, i) => (
+                      <p
+                        key={i}
+                        className={`text-[15px] leading-snug ${
+                          i === 0 ? 'font-extrabold text-[#FFFFFF]' : 'font-bold text-[#B3B3B3]/75'
+                        }`}
+                      >
+                        {romanizeLyrics ? romanizeLyricsText(line) : line}
+                      </p>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm font-bold text-[#B3B3B3] leading-relaxed line-clamp-4">
+                    {activeTrack.lyricsSnippet || 'Tap "Show lyrics" to view live synced lyrics in full screen.'}
+                  </p>
+                )}
+              </div>
 
-            {/* About the Artist Card (Spotify Style with Banner) */}
+            {/* About the Artist Card (Photo + Name + Interactive Follow Toggle) */}
             {(() => {
               const primaryArtist = activeTrack.artist.split(',')[0]?.trim() || activeTrack.artist;
               const matchedArtist = topArtists.find(
                 (a) => a.name.toLowerCase() === primaryArtist.toLowerCase()
               );
-              const artistBanner = matchedArtist?.coverUrl || activeTrack.coverUrl;
+              const followedByName = likedArtists.find(
+                (a) => a.name.toLowerCase() === primaryArtist.toLowerCase()
+              );
+              const resolvedArtistId =
+                matchedArtist?.id ||
+                followedByName?.id ||
+                primaryArtist
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]+/g, '-')
+                  .replace(/^-|-$/g, '');
+              const isFollowingPrimary =
+                likedArtistIdSet.has(resolvedArtistId) || Boolean(followedByName);
+              const artistBanner =
+                matchedArtist?.coverUrl || followedByName?.coverUrl || activeTrack.coverUrl;
               const creditsList = activeTrack.artist
                 .split(',')
                 .map((s) => s.trim())
                 .filter(Boolean)
-                .slice(0, 3);
+                .slice(0, 4);
               const activeUpcoming = upcomingQueue.filter((t) => t.id !== activeTrack.id);
               const nextQueuePool =
                 activeUpcoming.length > 0
                   ? activeUpcoming
-                  : [...popularSongs, ...recentSongs].filter((t) => t.id !== activeTrack.id);
-              const nextInQueue = nextQueuePool[0];
+                  : [...recommendedForTodayTracks, ...popularSongs, ...recentSongs].filter(
+                      (t) => t.id !== activeTrack.id
+                    );
+              const nextInQueueList = nextQueuePool.slice(0, 4);
+
+              const handleOpenPrimaryArtist = async () => {
+                if (matchedArtist) {
+                  openArtistProfile(matchedArtist.id);
+                  return;
+                }
+                const res = await searchMusicTracks(primaryArtist, 4).catch(() => ({
+                  artists: [] as SearchArtistItem[],
+                }));
+                const hit = res.artists?.[0];
+                if (hit?.id) {
+                  openArtistProfile(hit.id);
+                }
+              };
+
+              const handleFollowPrimary = async () => {
+                let target: CatalogArtist = {
+                  id: resolvedArtistId,
+                  name: primaryArtist,
+                  coverUrl: artistBanner,
+                  role: 'Artist',
+                };
+                if (!matchedArtist && !followedByName) {
+                  const res = await searchMusicTracks(primaryArtist, 4).catch(() => ({
+                    artists: [] as SearchArtistItem[],
+                  }));
+                  const hit = res.artists?.[0];
+                  if (hit?.id) {
+                    target = {
+                      id: hit.id,
+                      name: hit.name || primaryArtist,
+                      coverUrl: hit.coverUrl || artistBanner,
+                      role: 'Artist',
+                    };
+                  }
+                }
+                toggleLikeArtist(target);
+              };
+
               return (
                 <>
-                  <div className="shrink-0 rounded-xl bg-[#1f1f1f] overflow-hidden">
-                    <div className="relative h-36 w-full bg-[#282828]">
+                  <div className="shrink-0 rounded-[8px] bg-[#1F1F1F] overflow-hidden">
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => void handleOpenPrimaryArtist()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          void handleOpenPrimaryArtist();
+                        }
+                      }}
+                      className="relative h-36 w-full bg-[#282828] cursor-pointer group/artist"
+                    >
                       <img
                         src={artistBanner}
                         alt={primaryArtist}
                         referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover group-hover/artist:scale-105 transition-transform duration-500"
                       />
-                      <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/40 p-3.5">
+                      <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-transparent to-black/45 p-3.5">
                         <p className="text-xs font-bold text-white drop-shadow">About the artist</p>
                       </div>
                     </div>
-                    <div className="p-3.5 space-y-2">
+                    <div className="p-3.5 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <button
                           type="button"
-                          onClick={() => {
-                            if (matchedArtist) openArtistProfile(matchedArtist.id);
-                          }}
-                          className="text-sm font-bold text-white truncate hover:underline cursor-pointer text-left"
+                          onClick={() => void handleOpenPrimaryArtist()}
+                          className="text-sm font-bold text-white truncate hover:underline cursor-pointer text-left min-w-0"
                         >
                           {primaryArtist}
                         </button>
-                        {matchedArtist && (
-                          <button
-                            type="button"
-                            onClick={() => openArtistProfile(matchedArtist.id)}
-                            className="px-3 py-1 rounded-full border border-white/30 hover:border-white text-[11px] font-bold text-white shrink-0 cursor-pointer"
-                          >
-                            View
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleFollowPrimary()}
+                          className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-bold shrink-0 cursor-pointer transition-all ${
+                            isFollowingPrimary
+                              ? 'border border-[#1ED760] text-[#1ED760] hover:bg-[#1ED760]/10'
+                              : 'border border-white/35 hover:border-white text-white hover:scale-105'
+                          }`}
+                        >
+                          {isFollowingPrimary ? (
+                            <>
+                              <Check className="w-3 h-3 stroke-[2.5]" />
+                              <span>Following</span>
+                            </>
+                          ) : (
+                            <span>Follow</span>
+                          )}
+                        </button>
                       </div>
-                      <p className="text-xs text-[#b3b3b3] leading-relaxed line-clamp-3">
-                        {activeTrack.album
-                          ? `Featured on ${activeTrack.album}. Streaming in high quality on Travel Moods.`
-                          : 'Streaming in high quality on Travel Moods.'}
+                      <p className="text-xs text-[#B3B3B3] leading-relaxed line-clamp-3">
+                        {activeTrack.album && activeTrack.album !== 'Single'
+                          ? `Featured on ${activeTrack.album}. Streaming ad-free in high quality on Travel Moods.`
+                          : 'Streaming ad-free in high quality on Travel Moods.'}
                       </p>
                     </div>
                   </div>
 
-                  {/* Credits Card */}
-                  {creditsList.length > 0 && (
-                    <div className="shrink-0 rounded-xl bg-[#1f1f1f] p-3.5 space-y-2.5">
+                  {/* Next in Queue Card (Upcoming Tracks List) */}
+                  {nextInQueueList.length > 0 && (
+                    <div
+                      data-npv-queue="true"
+                      className="shrink-0 rounded-[8px] bg-[#1F1F1F] p-3.5 space-y-2"
+                    >
                       <div className="flex items-center justify-between">
-                        <p className="text-xs font-bold text-white">Credits</p>
-                        <span className="text-[11px] font-semibold text-[#b3b3b3]">Artists</span>
+                        <p className="text-xs font-bold text-white">Next in queue</p>
+                        <span className="text-[11px] font-semibold text-[#B3B3B3]">
+                          {nextQueuePool.length} upcoming
+                        </span>
                       </div>
-                      <div className="space-y-2.5">
-                        {creditsList.map((artistName, i) => (
-                          <div key={`${artistName}-${i}`} className="flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <p className="text-xs font-bold text-white truncate">{artistName}</p>
-                              <p className="text-[11px] text-[#b3b3b3]">Main Artist</p>
+                      <div className="space-y-1">
+                        {nextInQueueList.map((queuedTrack, qIdx) => (
+                          <button
+                            key={`npv-q-${queuedTrack.track_id || queuedTrack.id}-${qIdx}`}
+                            type="button"
+                            onClick={() => {
+                              if (activeUpcoming.length > 0) {
+                                window.dispatchEvent(
+                                  new CustomEvent('travel-moods-jump-queue-track', {
+                                    detail: queuedTrack,
+                                  })
+                                );
+                              } else {
+                                onPlayQueue(
+                                  nextQueuePool,
+                                  qIdx,
+                                  queuedTrack.audioUrl ? 'bgradio' : 'xali'
+                                );
+                              }
+                            }}
+                            className="w-full flex items-center gap-2.5 p-1.5 -mx-1.5 rounded-md hover:bg-white/10 text-left cursor-pointer transition-colors group/qitem"
+                          >
+                            <div className="relative w-10 h-10 rounded overflow-hidden shrink-0 bg-[#282828]">
+                              <img
+                                src={queuedTrack.coverUrl || '/pwa-512x512.png'}
+                                alt={queuedTrack.title}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                              <div className="absolute inset-0 bg-black/55 opacity-0 group-hover/qitem:opacity-100 flex items-center justify-center transition-opacity">
+                                <Play className="w-3.5 h-3.5 text-white fill-current ml-0.5" />
+                              </div>
                             </div>
-                          </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-bold text-white truncate">
+                                {queuedTrack.title}
+                              </p>
+                              <p className="text-[11px] text-[#B3B3B3] truncate">
+                                {queuedTrack.artist}
+                              </p>
+                            </div>
+                          </button>
                         ))}
                       </div>
                     </div>
                   )}
 
-                  {/* Next in Queue Card */}
-                  {nextInQueue && (
-                    <div className="shrink-0 rounded-xl bg-[#1f1f1f] p-3.5 space-y-2.5">
+                  {/* Credits Card */}
+                  {creditsList.length > 0 && (
+                    <div
+                      data-npv-credits="true"
+                      className="shrink-0 rounded-[8px] bg-[#1F1F1F] p-3.5 space-y-2.5"
+                    >
                       <div className="flex items-center justify-between">
-                        <p className="text-xs font-bold text-white">Next in queue</p>
+                        <p className="text-xs font-bold text-white">Credits</p>
+                        <span className="text-[11px] font-semibold text-[#B3B3B3]">
+                          Contributors
+                        </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (activeUpcoming.length > 0) {
-                            window.dispatchEvent(
-                              new CustomEvent('travel-moods-jump-queue-track', { detail: nextInQueue })
-                            );
-                          } else {
-                            onPlayQueue(nextQueuePool, 0, nextInQueue.audioUrl ? 'bgradio' : 'xali');
-                          }
-                        }}
-                        className="w-full flex items-center gap-2.5 p-1.5 -mx-1.5 rounded-lg hover:bg-white/10 text-left cursor-pointer transition-colors"
-                      >
-                        <img
-                          src={nextInQueue.coverUrl || '/pwa-512x512.png'}
-                          alt={nextInQueue.title}
-                          referrerPolicy="no-referrer"
-                          className="w-10 h-10 rounded object-cover shrink-0 bg-[#282828]"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs font-bold text-white truncate">{nextInQueue.title}</p>
-                          <p className="text-[11px] text-[#b3b3b3] truncate">{nextInQueue.artist}</p>
-                        </div>
-                      </button>
+                      <div className="space-y-2">
+                        {creditsList.map((artistName, i) => (
+                          <div
+                            key={`${artistName}-${i}`}
+                            className="flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-white truncate">{artistName}</p>
+                              <p className="text-[11px] text-[#B3B3B3]">
+                                {i === 0 ? 'Main Artist' : 'Featured Artist'}
+                              </p>
+                            </div>
+                          </div>
+                        ))}
+                        {activeTrack.album && activeTrack.album !== 'Single' && (
+                          <div className="pt-1 border-t border-white/10">
+                            <p className="text-xs font-bold text-white truncate">
+                              {activeTrack.album}
+                            </p>
+                            <p className="text-[11px] text-[#B3B3B3]">
+                              Album / Soundtrack{activeTrack.year ? ` • ${activeTrack.year}` : ''}
+                            </p>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
                 </>
               );
             })()}
+            </div>
           </aside>
           </>
           )

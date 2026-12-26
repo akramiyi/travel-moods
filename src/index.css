@@ -72,6 +72,30 @@ body {
   scrollbar-width: none;
 }
 
+/* Subtle dark scrollbar specifically for desktop Right Sidebar Now Playing View */
+.npv-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+}
+
+.npv-scrollbar::-webkit-scrollbar {
+  width: 5px;
+}
+
+.npv-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.npv-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.24);
+  border-radius: 9999px;
+}
+
+.npv-scrollbar:hover::-webkit-scrollbar-thumb,
+.npv-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.4);
+}
+
 /* Hide visible scrollbar thumbs on mobile & touch screens (Spotify native mobile feel) */
 @media (max-width: 1023px), (pointer: coarse) {
   * {
