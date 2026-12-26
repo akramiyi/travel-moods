@@ -645,6 +645,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handlePrevRef = useRef<() => void>(() => {});
   const handleMediaPlayRef = useRef<() => void>(() => {});
   const handleMediaPauseRef = useRef<() => void>(() => {});
+  const handleTogglePlayRef = useRef<() => void>(() => {});
   const handleSeekSecondsRef = useRef<(sec: number) => void>(() => {});
   const handleTrackCompletedRef = useRef<() => void>(() => {});
   const playTrackItemRef = useRef<(track: Track, label: string, autoplay: boolean) => void>(() => {});
@@ -3354,6 +3355,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   }, [activateMediaSessionOnUserGesture]);
 
   // Keyboard shortcuts
+  handleTogglePlayRef.current = () => handlePlayPause();
   handleKeyDownRef.current = (e: KeyboardEvent) => {
     if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName || '')) return;
     switch (e.code) {
@@ -3416,13 +3418,18 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         goToTrackRef.current(anyIdx, true);
       }
     };
+    const togglePlayHandler = () => {
+      handleTogglePlayRef.current();
+    };
     window.addEventListener('keydown', handler);
     window.addEventListener('travel-moods-seek-to', seekHandler);
     window.addEventListener('travel-moods-jump-queue-track', jumpQueueHandler);
+    window.addEventListener('travel-moods-toggle-play', togglePlayHandler);
     return () => {
       window.removeEventListener('keydown', handler);
       window.removeEventListener('travel-moods-seek-to', seekHandler);
       window.removeEventListener('travel-moods-jump-queue-track', jumpQueueHandler);
+      window.removeEventListener('travel-moods-toggle-play', togglePlayHandler);
     };
   }, []);
 

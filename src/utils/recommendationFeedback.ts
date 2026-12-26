@@ -106,6 +106,13 @@ function incrementArtistCount(storageKey: string, track?: Track): void {
   }
   safeWriteJson(storageKey, next);
   bumpFeedbackVersion();
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('travel-moods-feedback-updated'));
+    }
+  } catch {
+    // Ignore
+  }
 }
 
 export function recordArtistSkip(track?: Track): void {
@@ -206,6 +213,13 @@ export function recordRecentPlayback(track?: Track): void {
   );
   const updated = [{ id, title }, ...filtered].slice(0, 10);
   safeWriteJson(RECENT_TRACKS_KEY, updated);
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('travel-moods-feedback-updated'));
+    }
+  } catch {
+    // Ignore
+  }
 }
 
 export function getRecentHistory(): { recentIds: string[]; recentTitles: string[] } {

@@ -20,6 +20,7 @@ import {
   Search,
   X,
   Play,
+  Pause,
   Disc,
   Sparkles,
   Flame,
@@ -143,7 +144,18 @@ import {
   isArtistFollowedInDb,
 } from '../utils/supabaseClient';
 import { ONBOARDING_LANGUAGES, ONBOARDING_MOODS } from '../data/curatedArtists';
-import { clearRecommendationCache } from '../utils/recommendationFeedback';
+import {
+  clearRecommendationCache,
+  getArtistFeedbackMaps,
+  scoreTrackWithFeedback,
+} from '../utils/recommendationFeedback';
+import {
+  useCoverPalette,
+  extractCoverPalette,
+  buildSeedPalette,
+  getCachedCoverPalette,
+  DEFAULT_LIKED_PALETTE,
+} from '../utils/coverColor';
 import { OnboardingModal } from './OnboardingModal';
 import {
   buildPlaylistShareUrl,
@@ -390,19 +402,60 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       return [];
     }
   });
+  const [playCounts, setPlayCounts] = useState<
+    Record<string, { track: Track; count: number; lastAt: number }>
+  >(() => {
+    try {
+      const raw = localStorage.getItem('travel_moods_play_counts');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [feedbackTick, setFeedbackTick] = useState(0);
+
+  useEffect(() => {
+    const onFeedback = () => setFeedbackTick((v) => v + 1);
+    window.addEventListener('travel-moods-feedback-updated', onFeedback);
+    return () => window.removeEventListener('travel-moods-feedback-updated', onFeedback);
+  }, []);
 
   useEffect(() => {
     if (!activeTrack || activeTrack.id === 'placeholder') return;
+    const key = activeTrack.track_id || activeTrack.id;
+    const now = Date.now();
     setPlayedHistory((prev) => {
-      const key = activeTrack.track_id || activeTrack.id;
       const filtered = prev.filter((t) => (t.track_id || t.id) !== key);
-      const next = [{ ...activeTrack, playedAt: new Date().toISOString() }, ...filtered].slice(0, 50);
+      const next = [{ ...activeTrack, playedAt: new Date(now).toISOString() }, ...filtered].slice(0, 50);
       try {
         localStorage.setItem('travel_moods_recent_played', JSON.stringify(next));
       } catch {
         // Ignore
       }
       return next;
+    });
+    setPlayCounts((prev) => {
+      const existing = prev[key];
+      const nextEntry = {
+        track: activeTrack,
+        count: (existing?.count || 0) + 1,
+        lastAt: now,
+      };
+      const merged: Record<string, { track: Track; count: number; lastAt: number }> = {
+        ...prev,
+        [key]: nextEntry,
+      };
+      const entries = Object.entries(merged) as Array<
+        [string, { track: Track; count: number; lastAt: number }]
+      >;
+      entries.sort((a, b) => b[1].lastAt - a[1].lastAt);
+      const pruned = Object.fromEntries(entries.slice(0, 80));
+      try {
+        localStorage.setItem('travel_moods_play_counts', JSON.stringify(pruned));
+      } catch {
+        // Ignore
+      }
+      return pruned;
     });
   }, [activeTrack?.id, activeTrack?.track_id]);
 
@@ -605,7 +658,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [adminNeedsSql, setAdminNeedsSql] = useState(false);
   const [adminErrorDetail, setAdminErrorDetail] = useState<string | null>(null);
   const [adminSqlCopied, setAdminSqlCopied] = useState(false);
-  const [expandedShelf, setExpandedShelf] = useState<'popular' | 'albums' | 'artists' | 'recent' | null>(null);
+  const [expandedShelf, setExpandedShelf] = useState<
+    'popular' | 'albums' | 'artists' | 'recent' | 'recommended' | 'liked-albums' | null
+  >(null);
+  const [gettingStartedTipIdx, setGettingStartedTipIdx] = useState(0);
+  const [hoveredQuickPickAmbient, setHoveredQuickPickAmbient] = useState<string | null>(null);
+  const [quickPickPalettes, setQuickPickPalettes] = useState<Record<string, string>>({});
   const [showEditPlaylistModal, setShowEditPlaylistModal] = useState(false);
   const [editPlName, setEditPlName] = useState('');
   const [editPlDesc, setEditPlDesc] = useState('');
@@ -701,6 +759,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       // Ignore storage errors
     }
   }, []);
+
+  const rightCoverPalette = useCoverPalette(
+    activeTrack?.id && activeTrack.id !== 'placeholder' ? activeTrack.coverUrl : undefined,
+    activeTrack ? `${activeTrack.title || ''}-${activeTrack.artist || ''}` : 'travel-moods'
+  );
 
   const hasActiveTrack = Boolean(activeTrack && activeTrack.id !== 'placeholder');
   const showCookieBanner = !isNativeCapacitor() && !cookieNoticeDismissed;
@@ -2486,6 +2549,371 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       .slice(0, 8);
   }, [apiTracks]);
 
+  const feedbackMaps = useMemo(() => getArtistFeedbackMaps(), [feedbackTick, likedSongs.length, playedHistory.length]);
+
+  const recommendedForTodayTracks = useMemo(() => {
+    const recentArtistWeights = new Map<string, number>();
+    for (const t of [...playedHistory.slice(0, 12), ...likedSongs.slice(0, 12)]) {
+      const primary = (t.artist || '').split(',')[0]?.trim().toLowerCase();
+      if (primary) {
+        recentArtistWeights.set(primary, (recentArtistWeights.get(primary) || 0) + 1);
+      }
+    }
+
+    const prefLangs =
+      userPreferences.preferredLanguages.length > 0
+        ? userPreferences.preferredLanguages
+        : ['hindi', 'english'];
+
+    const pool = [
+      ...madeForYouTracks,
+      ...followedArtistsTracks,
+      ...apiTracks,
+      ...TRACK_LIST,
+    ];
+
+    const seenKeys = new Set<string>();
+    const scored: Array<{ track: Track; score: number }> = [];
+    for (let i = 0; i < pool.length; i++) {
+      const tr = pool[i];
+      if (!tr?.title || HOME_VARIANT_BLOCK_RE.test(tr.title)) continue;
+      if (!isTrackAllowedByLanguages(tr, prefLangs)) continue;
+      const key = normalizeTrackKey(tr);
+      if (!key || seenKeys.has(key)) continue;
+      seenKeys.add(key);
+
+      const primary = (tr.artist || '').split(',')[0]?.trim().toLowerCase() || '';
+      const fb = scoreTrackWithFeedback(tr, feedbackMaps.likeCountsByArtist, feedbackMaps.skipCountsByArtist);
+      const recentBoost = recentArtistWeights.has(primary)
+        ? Math.min(0.6, (recentArtistWeights.get(primary) || 0) * 0.16)
+        : 0;
+      const isAlreadyTopPlayed =
+        playedHistory.length > 0 &&
+        (playedHistory[0].track_id || playedHistory[0].id) === (tr.track_id || tr.id);
+      const recencyPenalty = isAlreadyTopPlayed ? -0.15 : 0;
+      scored.push({
+        track: tr,
+        score: fb + recentBoost + recencyPenalty - i * 0.002,
+      });
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored.map((item) => item.track).slice(0, 14);
+  }, [
+    madeForYouTracks,
+    followedArtistsTracks,
+    apiTracks,
+    playedHistory,
+    likedSongs,
+    feedbackMaps,
+    userPreferences.preferredLanguages,
+    isTrackAllowedByLanguages,
+  ]);
+
+  const albumsFeaturingLikedSongs = useMemo(() => {
+    const albumIdLookup = new Map<string, string>();
+    for (const alb of topAlbums) {
+      const clean = (alb.name || '')
+        .replace(/\s*\([^)]*\)/g, '')
+        .trim()
+        .toLowerCase();
+      if (clean) albumIdLookup.set(clean, alb.id);
+    }
+
+    const groups = new Map<
+      string,
+      {
+        id?: string;
+        name: string;
+        artist: string;
+        coverUrl: string;
+        year: string;
+        tracks: Track[];
+        score: number;
+      }
+    >();
+
+    const addCandidate = (track: Track, weight: number, explicitAlbumId?: string) => {
+      const rawAlb = (track.album || '').trim();
+      if (
+        !rawAlb ||
+        /^(single|unknown|travel moods hits|x@li playlist|playlist)$/i.test(rawAlb)
+      ) {
+        return;
+      }
+      const normKey = rawAlb.replace(/\s*\([^)]*\)/g, '').trim().toLowerCase();
+      if (!normKey) return;
+      const matchedId = explicitAlbumId || albumIdLookup.get(normKey);
+      const existing = groups.get(normKey);
+      if (existing) {
+        existing.score += weight;
+        if (!existing.tracks.some((x) => (x.track_id || x.id) === (track.track_id || track.id))) {
+          existing.tracks.push(track);
+        }
+        if (!existing.id && matchedId) existing.id = matchedId;
+      } else {
+        groups.set(normKey, {
+          id: matchedId,
+          name: rawAlb,
+          artist: track.artist || 'Various Artists',
+          coverUrl: track.coverUrl || '/pwa-512x512.png',
+          year: track.year || '',
+          tracks: [track],
+          score: weight,
+        });
+      }
+    };
+
+    for (const t of likedSongs) addCandidate(t, 4);
+    for (const t of playedHistory) addCandidate(t, 2);
+    for (const t of followedArtistsTracks) addCandidate(t, 1.5);
+    for (const t of recommendedForTodayTracks) addCandidate(t, 0.8);
+    for (const t of popularSongs) addCandidate(t, 0.4);
+
+    for (const alb of topAlbums) {
+      const normKey = (alb.name || '').replace(/\s*\([^)]*\)/g, '').trim().toLowerCase();
+      if (!normKey) continue;
+      if (!groups.has(normKey)) {
+        const albTrack = popularSongs.find(
+          (p) => (p.album || '').trim().toLowerCase() === normKey
+        );
+        groups.set(normKey, {
+          id: alb.id,
+          name: alb.name,
+          artist: alb.artist || 'Various Artists',
+          coverUrl: alb.coverUrl || albTrack?.coverUrl || '/pwa-512x512.png',
+          year: alb.year || '',
+          tracks: albTrack ? [albTrack] : [],
+          score: 0.25,
+        });
+      } else {
+        const existing = groups.get(normKey)!;
+        if (!existing.id) existing.id = alb.id;
+      }
+    }
+
+    return Array.from(groups.values())
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 12);
+  }, [likedSongs, playedHistory, followedArtistsTracks, recommendedForTodayTracks, popularSongs, topAlbums]);
+
+  type QuickPickItem = {
+    id: string;
+    kind: 'liked' | 'playlist' | 'artist' | 'track' | 'album' | 'mix';
+    title: string;
+    coverUrl?: string;
+    gradient?: string;
+    track?: Track;
+    artist?: CatalogArtist;
+    playlist?: CustomPlaylist;
+    album?: { id?: string; name: string; tracks: Track[] };
+    query?: string;
+    ambientColor: string;
+  };
+
+  const quickPickItems = useMemo<QuickPickItem[]>(() => {
+    const items: QuickPickItem[] = [];
+    const usedKeys = new Set<string>();
+    const normalizePickTitle = (title: string) =>
+      title
+        .replace(/\s*\([^)]*\)/g, '')
+        .replace(/\s*\[[^\]]*\]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    const pushItem = (item: QuickPickItem) => {
+      if (items.length >= 8) return;
+      const cleanTitle = item.title.trim().toLowerCase();
+      const baseTitle = normalizePickTitle(item.title);
+      const trackId = item.track ? (item.track.track_id || item.track.id || '').toLowerCase() : '';
+      if (
+        !cleanTitle ||
+        usedKeys.has(cleanTitle) ||
+        (baseTitle && usedKeys.has(`base:${baseTitle}`)) ||
+        (trackId && usedKeys.has(`tid:${trackId}`)) ||
+        usedKeys.has(item.id)
+      ) {
+        return;
+      }
+      usedKeys.add(cleanTitle);
+      if (baseTitle) usedKeys.add(`base:${baseTitle}`);
+      if (trackId) usedKeys.add(`tid:${trackId}`);
+      usedKeys.add(item.id);
+      items.push(item);
+    };
+
+    if (user || likedSongs.length > 0) {
+      pushItem({
+        id: 'qp-liked-songs',
+        kind: 'liked',
+        title: 'Liked Songs',
+        gradient: 'from-[#450af5] via-[#6e46f5] to-[#c4efd9]',
+        ambientColor: DEFAULT_LIKED_PALETTE.ambientRgba,
+      });
+    }
+
+    // Ranked frequent/recent tracks (penalizing heavily skipped artists)
+    const countEntries = Object.values(playCounts) as Array<{
+      track: Track;
+      count: number;
+      lastAt: number;
+    }>;
+    const frequentCandidates = countEntries
+      .map((entry) => {
+        const fb = scoreTrackWithFeedback(
+          entry.track,
+          feedbackMaps.likeCountsByArtist,
+          feedbackMaps.skipCountsByArtist
+        );
+        const recencyHrs = Math.max(0, (Date.now() - entry.lastAt) / 3600000);
+        const recencyBoost = 1 / (1 + recencyHrs / 12);
+        return {
+          track: entry.track,
+          rank: entry.count * 1.3 + recencyBoost * 2 + fb,
+        };
+      })
+      .filter((x) => x.track?.title && !HOME_VARIANT_BLOCK_RE.test(x.track.title) && x.rank > -0.6)
+      .sort((a, b) => b.rank - a.rank);
+
+    const recentMerged = [...frequentCandidates.map((x) => x.track), ...playedHistory];
+    let addedTracks = 0;
+    for (const tr of recentMerged) {
+      if (addedTracks >= 3 || items.length >= 8) break;
+      if (!tr?.title || tr.id === 'placeholder') continue;
+      const cachedPal = getCachedCoverPalette(tr.coverUrl);
+      pushItem({
+        id: `qp-trk-${tr.track_id || tr.id}`,
+        kind: 'track',
+        title: tr.title,
+        coverUrl: tr.coverUrl || '/pwa-512x512.png',
+        track: tr,
+        ambientColor: (cachedPal || buildSeedPalette(tr.title)).ambientRgba,
+      });
+      addedTracks++;
+    }
+
+    for (const art of likedArtists.slice(0, 2)) {
+      if (items.length >= 8) break;
+      const cover =
+        art.coverUrl && !art.coverUrl.includes('artist-default-')
+          ? art.coverUrl
+          : `https://ui-avatars.com/api/?name=${encodeURIComponent(art.name)}&background=1f1f1f&color=fff&size=128`;
+      const cachedPal = getCachedCoverPalette(cover);
+      pushItem({
+        id: `qp-art-${art.id}`,
+        kind: 'artist',
+        title: art.name,
+        coverUrl: cover,
+        artist: art,
+        ambientColor: (cachedPal || buildSeedPalette(art.name)).ambientRgba,
+      });
+    }
+
+    for (const pl of customPlaylists.slice(0, 2)) {
+      if (items.length >= 8) break;
+      const cover = pl.coverUrl || pl.tracks[0]?.coverUrl || '/pwa-512x512.png';
+      const cachedPal = getCachedCoverPalette(cover);
+      pushItem({
+        id: `qp-pl-${pl.id}`,
+        kind: 'playlist',
+        title: pl.name,
+        coverUrl: cover,
+        playlist: pl,
+        ambientColor: (cachedPal || buildSeedPalette(pl.name)).ambientRgba,
+      });
+    }
+
+    for (const alb of albumsFeaturingLikedSongs.slice(0, 2)) {
+      if (items.length >= 8) break;
+      const cachedPal = getCachedCoverPalette(alb.coverUrl);
+      pushItem({
+        id: `qp-alb-${alb.name.toLowerCase()}`,
+        kind: 'album',
+        title: alb.name,
+        coverUrl: alb.coverUrl,
+        album: { id: alb.id, name: alb.name, tracks: alb.tracks },
+        ambientColor: (cachedPal || buildSeedPalette(alb.name)).ambientRgba,
+      });
+    }
+
+    for (const tr of [...recommendedForTodayTracks, ...popularSongs]) {
+      if (items.length >= 8) break;
+      if (!tr?.title || HOME_VARIANT_BLOCK_RE.test(tr.title)) continue;
+      const cachedPal = getCachedCoverPalette(tr.coverUrl);
+      pushItem({
+        id: `qp-fill-${tr.track_id || tr.id}`,
+        kind: 'track',
+        title: tr.title,
+        coverUrl: tr.coverUrl || '/pwa-512x512.png',
+        track: tr,
+        ambientColor: (cachedPal || buildSeedPalette(tr.title)).ambientRgba,
+      });
+    }
+
+    for (const art of topArtists) {
+      if (items.length >= 8) break;
+      const cachedPal = getCachedCoverPalette(art.coverUrl);
+      pushItem({
+        id: `qp-topart-${art.id}`,
+        kind: 'artist',
+        title: art.name,
+        coverUrl: art.coverUrl,
+        artist: art,
+        ambientColor: (cachedPal || buildSeedPalette(art.name)).ambientRgba,
+      });
+    }
+
+    for (const mix of featuredPlaylists) {
+      if (items.length >= 8) break;
+      pushItem({
+        id: `qp-mix-${mix.id}`,
+        kind: 'mix',
+        title: mix.title,
+        gradient: mix.gradient,
+        query: mix.title,
+        ambientColor: buildSeedPalette(mix.title).ambientRgba,
+      });
+    }
+
+    return items.slice(0, 8);
+  }, [
+    user,
+    likedSongs.length,
+    playCounts,
+    playedHistory,
+    likedArtists,
+    customPlaylists,
+    albumsFeaturingLikedSongs,
+    recommendedForTodayTracks,
+    popularSongs,
+    topArtists,
+    featuredPlaylists,
+    feedbackMaps,
+  ]);
+
+  useEffect(() => {
+    let cancelled = false;
+    for (const item of quickPickItems) {
+      if (item.kind === 'liked' || !item.coverUrl || quickPickPalettes[item.id]) continue;
+      extractCoverPalette(item.coverUrl, item.title).then((pal) => {
+        if (cancelled) return;
+        setQuickPickPalettes((prev) =>
+          prev[item.id] === pal.ambientRgba ? prev : { ...prev, [item.id]: pal.ambientRgba }
+        );
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [quickPickItems]);
+
+  const activeAmbientGlow =
+    hoveredQuickPickAmbient ||
+    (quickPickItems[0]
+      ? quickPickPalettes[quickPickItems[0].id] || quickPickItems[0].ambientColor
+      : DEFAULT_LIKED_PALETTE.ambientRgba);
+
   const renderSkeletonGrid = (count: number) => (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
       {Array.from({ length: count }).map((_, i) => (
@@ -3395,10 +3823,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         {/* Center Main Feed Panel (#121212) */}
         <div
           ref={scrollContainerRef}
-          className="fixed inset-x-0 top-0 pt-[var(--tm-mobile-header-h)] bottom-0 [@media(max-height:500px)]:top-0 [@media(max-height:500px)]:pt-[var(--tm-mobile-header-h)] z-20 lg:static lg:pt-0 lg:flex-1 lg:min-w-0 lg:rounded-lg bg-gradient-to-b from-[#10494c]/35 via-[#121212] to-[#121212] overflow-y-auto overflow-x-hidden no-scrollbar lg:scrollbar-auto"
+          className="fixed inset-x-0 top-0 pt-[var(--tm-mobile-header-h)] bottom-0 [@media(max-height:500px)]:top-0 [@media(max-height:500px)]:pt-[var(--tm-mobile-header-h)] z-20 lg:relative lg:pt-0 lg:flex-1 lg:min-w-0 lg:rounded-lg bg-[#121212] overflow-y-auto overflow-x-hidden no-scrollbar lg:scrollbar-auto"
         >
+          {/* Ambient Spotify-style Top Gradient Tint (Smoothly adapts when hovering Quick-Picks) */}
           <div
-            className={`max-w-[1600px] mx-auto px-3.5 sm:px-5 pt-3.5 sm:pt-5 ${
+            aria-hidden="true"
+            style={{
+              background: `linear-gradient(180deg, ${activeAmbientGlow} 0%, rgba(18,18,18,0.65) 220px, transparent 340px)`,
+            }}
+            className="pointer-events-none absolute inset-x-0 top-0 h-[340px] transition-[background] duration-500 ease-out"
+          />
+          <div
+            className={`relative z-10 max-w-[1600px] mx-auto px-3.5 sm:px-5 pt-3.5 sm:pt-5 ${
               hasBottomBanner ? 'pb-[calc(var(--tm-content-pb)+68px)]' : 'pb-[var(--tm-content-pb)]'
             } lg:pb-10 space-y-6 ${
               showLikedView ||
@@ -3438,7 +3874,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   className={`px-3.5 py-1.5 rounded-full text-xs shrink-0 transition-all cursor-pointer ${
                     selectedVibe === chip.id
                       ? 'bg-[#1ed760] text-black font-bold shadow-md'
-                      : 'bg-[#232323] text-white/70 font-semibold hover:bg-[#2a2a2a]'
+                      : 'bg-white/[0.10] text-white/90 font-semibold hover:bg-white/[0.18]'
                   }`}
                 >
                   {chip.label}
@@ -3759,41 +4195,414 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         )}
 
         {!activeQuery && (() => {
+          const GETTING_STARTED_TIPS = [
+            {
+              id: 'tip-taste',
+              title: '1. Personalize your feed',
+              subtitle: 'Pick your languages, favorite artists & moods for smarter mixes.',
+              ctaLabel: user ? 'Edit music taste' : 'Explore artists',
+              onAction: () => {
+                if (user) {
+                  setOnboardingMode('edit');
+                  setShowOnboardingModal(true);
+                } else {
+                  setExpandedShelf('artists');
+                }
+              },
+            },
+            {
+              id: 'tip-canvas',
+              title: '2. Watch Canvas loops',
+              subtitle: 'Play trending songs to see Spotify-style Canvas video art & live lyrics.',
+              ctaLabel: 'Play top hit',
+              onAction: () => {
+                const pick = recommendedForTodayTracks[0] || popularSongs[0];
+                if (pick) onPlayQueue(popularSongs.length > 0 ? popularSongs : [pick], 0, 'Trending songs');
+              },
+            },
+            {
+              id: 'tip-offline',
+              title: '3. Listen offline anywhere',
+              subtitle: 'Save tracks directly in the app for uninterrupted highway playback.',
+              ctaLabel: 'View downloads',
+              onAction: () => {
+                closeAllSubViews();
+                setShowDownloadedView(true);
+              },
+            },
+          ];
+          const activeTip =
+            GETTING_STARTED_TIPS[gettingStartedTipIdx % GETTING_STARTED_TIPS.length];
+
+          const handleQuickPickPlay = async (item: QuickPickItem) => {
+            if (item.kind === 'liked') {
+              if (likedSongs.length > 0) {
+                onPlayQueue(likedSongs, 0, 'Liked Songs');
+              } else if (popularSongs.length > 0) {
+                onPlayQueue(popularSongs, 0, 'Liked Songs');
+              }
+              return;
+            }
+            if (item.kind === 'track' && item.track) {
+              const pool = [item.track, ...recommendedForTodayTracks.filter((x) => x.id !== item.track!.id)];
+              onPlayQueue(pool, 0, 'Quick Picks');
+              return;
+            }
+            if (item.kind === 'playlist' && item.playlist) {
+              if (item.playlist.tracks.length > 0) {
+                onPlayQueue(item.playlist.tracks, 0, item.playlist.name);
+              } else {
+                closeAllSubViews();
+                setActivePlaylistId(item.playlist.id);
+              }
+              return;
+            }
+            if (item.kind === 'artist' && item.artist) {
+              const artistLower = item.artist.name.toLowerCase();
+              const localArtistTracks = [...followedArtistsTracks, ...popularSongs].filter((t) =>
+                (t.artist || '').toLowerCase().includes(artistLower)
+              );
+              if (localArtistTracks.length > 0) {
+                onPlayQueue(localArtistTracks, 0, item.artist.name, {
+                  artistScope: item.artist.name,
+                });
+                return;
+              }
+              const res = await searchMusicTracks(item.artist.name, 15).catch(() => ({ tracks: [] }));
+              if (res.tracks.length > 0) {
+                onPlayQueue(res.tracks, 0, item.artist.name, { artistScope: item.artist.name });
+              }
+              return;
+            }
+            if (item.kind === 'album' && item.album) {
+              if (item.album.tracks.length > 0) {
+                onPlayQueue(item.album.tracks, 0, item.album.name);
+                return;
+              }
+              if (item.album.id) {
+                openAlbumDetails(item.album.id);
+              }
+              return;
+            }
+            if (item.kind === 'mix' && item.query) {
+              const res = await searchMusicTracks(item.query, 12).catch(() => ({ tracks: [] }));
+              if (res.tracks.length > 0) {
+                onPlayQueue(res.tracks, 0, item.title);
+              }
+            }
+          };
+
+          const handleQuickPickOpen = (item: QuickPickItem) => {
+            if (item.kind === 'liked') {
+              closeAllSubViews();
+              setShowLikedView(true);
+              return;
+            }
+            if (item.kind === 'playlist' && item.playlist) {
+              closeAllSubViews();
+              setActivePlaylistId(item.playlist.id);
+              return;
+            }
+            if (item.kind === 'artist' && item.artist) {
+              openArtistProfile(item.artist.id);
+              return;
+            }
+            if (item.kind === 'album' && item.album) {
+              if (item.album.id) {
+                openAlbumDetails(item.album.id);
+                return;
+              }
+              void handleQuickPickPlay(item);
+              return;
+            }
+            void handleQuickPickPlay(item);
+          };
+
           const quickPicksSection = (
-            <section key="sec-quick" className="space-y-2.5">
-              <div className="grid grid-cols-2 gap-2">
-                {featuredPlaylists.map((pl) => (
-                  <button
-                    key={pl.id}
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        const res = await searchMusicTracks(pl.title, 12);
-                        if (res.tracks.length > 0) {
-                          onPlayQueue(res.tracks, 0, pl.label);
-                        }
-                      } catch {
-                        // Do not fall back to freetouse/local tracks
-                      }
-                    }}
-                    className="h-12 sm:h-14 rounded overflow-hidden bg-white/10 hover:bg-white/20 flex items-center gap-2.5 sm:gap-3 text-left transition-colors group cursor-pointer pr-2"
-                  >
+            <section
+              key="sec-quick"
+              aria-label="Quick picks"
+              onMouseLeave={() => setHoveredQuickPickAmbient(null)}
+              className="space-y-2.5"
+            >
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                {quickPickItems.map((item) => {
+                  const isActivePick =
+                    item.kind === 'track' && item.track && currentTrackId === item.track.id;
+                  const itemAmbient = quickPickPalettes[item.id] || item.ambientColor;
+                  return (
                     <div
-                      className={`w-12 h-12 sm:w-14 sm:h-14 shrink-0 bg-gradient-to-br ${pl.gradient} flex items-center justify-center`}
+                      key={item.id}
+                      role="button"
+                      tabIndex={0}
+                      onMouseEnter={() => setHoveredQuickPickAmbient(itemAmbient)}
+                      onFocus={() => setHoveredQuickPickAmbient(itemAmbient)}
+                      onClick={() => handleQuickPickOpen(item)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleQuickPickOpen(item);
+                        }
+                      }}
+                      className="h-12 sm:h-12 rounded-[4px] overflow-hidden bg-white/[0.08] hover:bg-white/[0.17] flex items-center gap-2.5 text-left transition-colors duration-200 group cursor-pointer relative pr-2"
                     >
-                      <Music className="w-5 h-5 text-white/90" />
+                      <div
+                        className={`w-12 h-12 shrink-0 overflow-hidden flex items-center justify-center ${
+                          item.gradient ? `bg-gradient-to-br ${item.gradient}` : 'bg-[#282828]'
+                        }`}
+                      >
+                        {item.kind === 'liked' ? (
+                          <Heart className="w-5 h-5 text-white fill-white drop-shadow" />
+                        ) : item.coverUrl ? (
+                          <img
+                            src={item.coverUrl}
+                            alt={item.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Music className="w-5 h-5 text-white/90" />
+                        )}
+                      </div>
+                      <span
+                        className={`font-bold text-xs sm:text-[13px] line-clamp-2 leading-tight flex-1 min-w-0 pr-0 sm:pr-7 ${
+                          isActivePick ? 'text-[#1ed760]' : 'text-white'
+                        }`}
+                      >
+                        {item.title}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Play ${item.title}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (isActivePick && isPlaying) {
+                            window.dispatchEvent(new CustomEvent('travel-moods-toggle-play'));
+                          } else {
+                            void handleQuickPickPlay(item);
+                          }
+                        }}
+                        className={`hidden sm:flex w-8 h-8 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-105 text-black items-center justify-center shadow-[0_6px_16px_rgba(0,0,0,0.45)] transition-all duration-150 shrink-0 absolute right-2 ${
+                          isActivePick
+                            ? 'opacity-100 scale-100'
+                            : 'opacity-0 scale-90 group-hover:opacity-100 group-hover:scale-100 group-focus-within:opacity-100 group-focus-within:scale-100'
+                        }`}
+                      >
+                        {isActivePick && isPlaying ? (
+                          <Pause className="w-3.5 h-3.5 fill-current" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                        )}
+                      </button>
                     </div>
-                    <span className="font-bold text-xs sm:text-sm text-white line-clamp-2 leading-tight flex-1">
-                      {pl.title}
-                    </span>
-                    <span className="hidden sm:flex w-8 h-8 rounded-full bg-[#1ed760] text-black items-center justify-center shadow-lg opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                  );
+                })}
+              </div>
+            </section>
+          );
+
+          const gettingStartedAndRecommendedSection = (
+            <section
+              key="sec-getting-started-recommended"
+              className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start"
+            >
+              {/* Left: Getting Started Tips Card */}
+              <div className="xl:col-span-5 min-w-0 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+                    Getting started
+                  </h2>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-label="Previous tip"
+                      onClick={() =>
+                        setGettingStartedTipIdx(
+                          (i) => (i - 1 + GETTING_STARTED_TIPS.length) % GETTING_STARTED_TIPS.length
+                        )
+                      }
+                      className="w-7 h-7 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] text-[#b3b3b3] hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Next tip"
+                      onClick={() =>
+                        setGettingStartedTipIdx((i) => (i + 1) % GETTING_STARTED_TIPS.length)
+                      }
+                      className="w-7 h-7 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] text-[#b3b3b3] hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="relative rounded-lg bg-gradient-to-br from-[#006d7d] via-[#005160] to-[#003948] p-5 min-h-[214px] flex flex-col justify-between overflow-hidden shadow-lg">
+                  {/* Decorative Spotify-style side video card emblem */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none hidden sm:flex items-center justify-center absolute -right-5 top-1/2 -translate-y-1/2 w-28 h-28 rounded-xl bg-[#002834]/85 border border-white/10 shadow-xl"
+                  >
+                    <span className="w-9 h-9 rounded-full bg-white text-[#003948] flex items-center justify-center shadow">
                       <Play className="w-4 h-4 fill-current ml-0.5" />
                     </span>
+                  </div>
+
+                  <div className="relative z-10 pr-2 sm:pr-20 space-y-2">
+                    <h3 className="text-2xl sm:text-[26px] font-black text-white leading-[1.15] tracking-tight">
+                      {activeTip.title}
+                    </h3>
+                    <p className="text-sm font-medium text-[#8fe3f2] leading-snug">
+                      {activeTip.subtitle}
+                    </p>
+                  </div>
+
+                  <div className="relative z-10 flex items-center gap-3 pt-4 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={activeTip.onAction}
+                      className="px-4 py-2 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-[1.03] active:scale-95 text-black text-xs font-bold cursor-pointer transition-all shadow"
+                    >
+                      {activeTip.ctaLabel}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setGettingStartedTipIdx((i) => (i + 1) % GETTING_STARTED_TIPS.length)
+                      }
+                      className="px-3 py-1.5 rounded-full text-xs font-bold text-[#8fe3f2] hover:text-white cursor-pointer transition-colors"
+                    >
+                      Show more tips
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right: Recommended for Today (Inspired by your recent activity) */}
+              <div className="xl:col-span-7 min-w-0 space-y-3">
+                <div className="flex items-end justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-medium text-[#b3b3b3] truncate">
+                      Inspired by your recent activity
+                    </p>
+                    <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+                      Recommended for today
+                    </h2>
+                  </div>
+                  {recommendedForTodayTracks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setExpandedShelf('recommended')}
+                      className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer shrink-0 pb-0.5"
+                    >
+                      Show all
+                    </button>
+                  )}
+                </div>
+
+                {isLoading && recommendedForTodayTracks.length === 0 ? (
+                  renderSkeletonGrid(4)
+                ) : (
+                  <div className="flex gap-3 sm:gap-3.5 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
+                    {recommendedForTodayTracks.slice(0, 10).map((t, idx) => {
+                      const isActive = currentTrackId === t.id;
+                      return (
+                        <button
+                          key={`rec-today-${t.id}-${idx}`}
+                          type="button"
+                          onClick={() =>
+                            onPlayQueue(recommendedForTodayTracks, idx, 'Recommended for today')
+                          }
+                          className={`w-[138px] sm:w-[162px] shrink-0 p-0 sm:p-2.5 rounded-lg text-left transition-colors group cursor-pointer ${
+                            isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
+                          }`}
+                        >
+                          <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
+                            <img
+                              src={t.coverUrl || '/pwa-512x512.png'}
+                              alt={t.title}
+                              loading="lazy"
+                              className="w-full h-full object-cover"
+                            />
+                            <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-150">
+                              <Play className="w-4 h-4 fill-current ml-0.5" />
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {isActive && (
+                              <Volume2 className="w-3.5 h-3.5 text-[#1ed760] shrink-0" aria-label="Playing" />
+                            )}
+                            <h3 className="font-semibold text-sm text-white truncate flex-1">{t.title}</h3>
+                          </div>
+                          <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </section>
+          );
+
+          const albumsFeaturingLikedSection = albumsFeaturingLikedSongs.length > 0 ? (
+            <section key="sec-liked-albums" className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+                  Albums featuring songs you like
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setExpandedShelf('liked-albums')}
+                  className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer shrink-0"
+                >
+                  Show all
+                </button>
+              </div>
+              <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
+                {albumsFeaturingLikedSongs.map((alb) => (
+                  <button
+                    key={`liked-alb-${alb.id || alb.name}`}
+                    type="button"
+                    onClick={async () => {
+                      if (alb.id) {
+                        openAlbumDetails(alb.id);
+                        return;
+                      }
+                      const res = await searchMusicTracks(alb.name, 6).catch(() => ({
+                        albums: [] as CatalogAlbum[],
+                      }));
+                      if (res.albums && res.albums[0]?.id) {
+                        openAlbumDetails(res.albums[0].id);
+                        return;
+                      }
+                      if (alb.tracks.length > 0) {
+                        onPlayQueue(alb.tracks, 0, alb.name);
+                      }
+                    }}
+                    className="w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                  >
+                    <div className="relative w-full aspect-square rounded-md overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
+                      <img
+                        src={alb.coverUrl || '/pwa-512x512.png'}
+                        alt={alb.name}
+                        loading="lazy"
+                        className="w-full h-full object-cover"
+                      />
+                      <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-150">
+                        <Play className="w-4 h-4 fill-current ml-0.5" />
+                      </span>
+                    </div>
+                    <h3 className="font-semibold text-sm text-white truncate">{alb.name}</h3>
+                    <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                      {alb.year ? `${alb.year} • ` : ''}
+                      {alb.artist}
+                    </p>
                   </button>
                 ))}
               </div>
             </section>
-          );
+          ) : null;
 
           const trendingSongsSection = (
             <section key="sec-trending" className="space-y-3">
@@ -3910,111 +4719,37 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             </section>
           ) : null;
 
-          return (
-          <>
-        {quickPicksSection}
-
-        {/* Personalized Shelves (Logged-in / Followed Artists / Onboarding) */}
-        {followedArtistsTracks.length > 0 && (
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="min-w-0">
-                <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
-                  From artists you follow
-                </h2>
-                <p className="text-xs text-[#b3b3b3] truncate">
-                  {likedArtists.slice(0, 3).map((a) => a.name).join(', ')}
-                </p>
-              </div>
-              {likedArtists.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setExpandedShelf('artists')}
-                  className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer shrink-0"
-                >
-                  Artists
-                </button>
-              )}
-            </div>
-            <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
-              {followedArtistsTracks.map((t, idx) => {
-                const isActive = currentTrackId === t.id;
-                return (
+          const fromArtistsYouFollowSection = followedArtistsTracks.length > 0 ? (
+            <section key="sec-followed-artists" className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="min-w-0">
+                  <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+                    From artists you follow
+                  </h2>
+                  <p className="text-xs text-[#b3b3b3] truncate">
+                    {likedArtists.slice(0, 3).map((a) => a.name).join(', ')}
+                  </p>
+                </div>
+                {likedArtists.length > 0 && (
                   <button
-                    key={`fol-art-trk-${t.id}-${idx}`}
                     type="button"
-                    onClick={() =>
-                      onPlayQueue(followedArtistsTracks, idx, 'From artists you follow')
-                    }
-                    className={`w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg text-left transition-colors group cursor-pointer ${
-                      isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
-                    }`}
+                    onClick={() => setExpandedShelf('artists')}
+                    className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer shrink-0"
                   >
-                    <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
-                      <img
-                        src={t.coverUrl || '/pwa-512x512.png'}
-                        alt={t.title}
-                        loading="lazy"
-                        className="w-full h-full object-cover"
-                      />
-                      <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
-                        <Play className="w-4 h-4 fill-current ml-0.5" />
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      {isActive && (
-                        <Volume2 className="w-3.5 h-3.5 text-[#1ed760] shrink-0" aria-label="Playing" />
-                      )}
-                      <h3 className="font-semibold text-sm text-white truncate flex-1">{t.title}</h3>
-                    </div>
-                    <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
+                    Artists
                   </button>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
-        {(madeForYouTracks.length > 0 || personalizedLoading) && (
-          <section className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
-                  Made for you
-                </h2>
-                <p className="text-xs text-[#b3b3b3] truncate">
-                  {[
-                    ...userPreferences.preferredLanguages.slice(0, 2).map((l) => l.charAt(0).toUpperCase() + l.slice(1)),
-                    ...userPreferences.preferredMoods.slice(0, 2).map((m) => m.charAt(0).toUpperCase() + m.slice(1)),
-                  ]
-                    .filter(Boolean)
-                    .join(' • ') || 'Personalized mix'}
-                </p>
+                )}
               </div>
-              {user && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOnboardingMode('edit');
-                    setShowOnboardingModal(true);
-                  }}
-                  className="text-xs font-bold text-[#1ed760] hover:underline cursor-pointer shrink-0"
-                >
-                  Edit taste
-                </button>
-              )}
-            </div>
-            {personalizedLoading && madeForYouTracks.length === 0 ? (
-              renderSkeletonGrid(6)
-            ) : (
               <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
-                {madeForYouTracks.map((t, idx) => {
+                {followedArtistsTracks.map((t, idx) => {
                   const isActive = currentTrackId === t.id;
                   return (
                     <button
-                      key={`mfy-trk-${t.id}-${idx}`}
+                      key={`fol-art-trk-${t.id}-${idx}`}
                       type="button"
-                      onClick={() => onPlayQueue(madeForYouTracks, idx, 'Made for you')}
+                      onClick={() =>
+                        onPlayQueue(followedArtistsTracks, idx, 'From artists you follow')
+                      }
                       className={`w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg text-left transition-colors group cursor-pointer ${
                         isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
                       }`}
@@ -4041,187 +4776,290 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   );
                 })}
               </div>
-            )}
-          </section>
-        )}
+            </section>
+          ) : null;
 
-        {/* 2. Trending songs Horizontal Shelf */}
-        {trendingSongsSection}
-        {!user && popularArtistsSection}
-
-        {/* 3. Albums & Collections Horizontal Shelf */}
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
-              Albums &amp; Collections
-            </h2>
-            {(topAlbums.length > 0 || albumGrid.length > 0) && (
-              <button
-                type="button"
-                onClick={() => setExpandedShelf('albums')}
-                className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
-              >
-                Show all
-              </button>
-            )}
-          </div>
-
-          {isLoading ? (
-            renderSkeletonGrid(4)
-          ) : topAlbums.length > 0 ? (
-            <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
-              {topAlbums.map((alb) => (
-                <button
-                  key={alb.id}
-                  type="button"
-                  onClick={() => openAlbumDetails(alb.id)}
-                  className="w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
-                >
-                  <div className="relative w-full aspect-square rounded-md overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
-                    <img
-                      src={alb.coverUrl || '/pwa-512x512.png'}
-                      alt={alb.name}
-                      loading="lazy"
-                      className="w-full h-full object-cover"
-                    />
-                    <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
-                      <Play className="w-4 h-4 fill-current ml-0.5" />
-                    </span>
-                  </div>
-                  <h3 className="font-semibold text-sm text-white truncate">{alb.name}</h3>
-                  <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
-                    {alb.year ? `${alb.year} • ` : ''}
-                    {alb.artist}
+          const madeForYouSection = (madeForYouTracks.length > 0 || personalizedLoading) ? (
+            <section key="sec-made-for-you" className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+                    Made for you
+                  </h2>
+                  <p className="text-xs text-[#b3b3b3] truncate">
+                    {[
+                      ...userPreferences.preferredLanguages.slice(0, 2).map((l) => l.charAt(0).toUpperCase() + l.slice(1)),
+                      ...userPreferences.preferredMoods.slice(0, 2).map((m) => m.charAt(0).toUpperCase() + m.slice(1)),
+                    ]
+                      .filter(Boolean)
+                      .join(' • ') || 'Personalized mix'}
                   </p>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
-              {albumGrid.map((alb) => (
-                <button
-                  key={alb.name}
-                  type="button"
-                  onClick={() => onPlayQueue(alb.tracks, 0, alb.name)}
-                  className="w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
-                >
-                  <div className="relative w-full aspect-square rounded-md overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
-                    <img
-                      src={alb.coverUrl}
-                      alt={alb.name}
-                      loading="lazy"
-                      className="w-full h-full object-cover"
-                    />
-                    <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
-                      <Play className="w-4 h-4 fill-current ml-0.5" />
-                    </span>
-                  </div>
-                  <h3 className="font-semibold text-sm text-white truncate">{alb.name}</h3>
-                  <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
-                    {alb.tracks.length} {alb.tracks.length === 1 ? 'track' : 'tracks'}
-                  </p>
-                </button>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {user && popularArtistsSection}
-
-        {/* 6. Radio & Charts Horizontal Shelf */}
-        <section className="space-y-3">
-          <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Radio &amp; Charts</h2>
-          <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
-            {[
-              { title: 'Hindi Radio', subtitle: 'Non-stop Bollywood hits', query: 'hindi radio hits', gradient: 'from-amber-700 to-slate-900' },
-              { title: 'Top 50 Bollywood', subtitle: 'Daily chart toppers', query: 'top 50 bollywood', gradient: 'from-rose-700 to-slate-900' },
-              { title: 'Viral Charts', subtitle: 'Trending across India', query: 'viral hindi hits', gradient: 'from-violet-700 to-slate-900' },
-            ].map((ch) => (
-              <button
-                key={ch.title}
-                type="button"
-                onClick={async () => {
-                  const res = await searchMusicTracks(ch.query, 15);
-                  if (res.tracks.length > 0) onPlayQueue(res.tracks, 0, ch.title);
-                }}
-                className="w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
-              >
-                <div
-                  className={`relative w-full aspect-square rounded-md bg-gradient-to-br ${ch.gradient} mb-2.5 shadow-lg flex flex-col items-center justify-center p-3`}
-                >
-                  <Radio className="w-9 h-9 text-white/90 mb-1" />
-                  <span className="text-[10px] font-bold tracking-widest uppercase text-white/80">
-                    LIVE RADIO
-                  </span>
-                  <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
-                    <Play className="w-4 h-4 fill-current ml-0.5" />
-                  </span>
                 </div>
-                <h3 className="font-semibold text-sm text-white truncate">{ch.title}</h3>
-                <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{ch.subtitle}</p>
-              </button>
-            ))}
-          </div>
-        </section>
-
-        {/* 4. Recent Songs Horizontal Shelf */}
-        <section className="space-y-3 pb-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Recent Songs</h2>
-            {recentSongs.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setExpandedShelf('recent')}
-                className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
-              >
-                Show all
-              </button>
-            )}
-          </div>
-
-          {isLoading ? (
-            renderSkeletonGrid(8)
-          ) : (
-            <div className="flex gap-2.5 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
-              {recentSongs.slice(0, recentLimit).map((t, idx) => {
-                const isActive = currentTrackId === t.id;
-                return (
+                {user && (
                   <button
-                    key={t.id}
                     type="button"
-                    onClick={() =>
-                      onPlayQueue(recentSongs, idx, t.audioUrl ? 'bgradio' : 'xali')
-                    }
-                    className={`w-[104px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg text-left transition-colors group cursor-pointer ${
-                      isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
-                    }`}
+                    onClick={() => {
+                      setOnboardingMode('edit');
+                      setShowOnboardingModal(true);
+                    }}
+                    className="text-xs font-bold text-[#1ed760] hover:underline cursor-pointer shrink-0"
                   >
-                    <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
-                      <img
-                        src={t.coverUrl}
-                        alt={t.title}
-                        loading="lazy"
-                        className="w-full h-full object-cover"
-                      />
+                    Edit taste
+                  </button>
+                )}
+              </div>
+              {personalizedLoading && madeForYouTracks.length === 0 ? (
+                renderSkeletonGrid(6)
+              ) : (
+                <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
+                  {madeForYouTracks.map((t, idx) => {
+                    const isActive = currentTrackId === t.id;
+                    return (
+                      <button
+                        key={`mfy-trk-${t.id}-${idx}`}
+                        type="button"
+                        onClick={() => onPlayQueue(madeForYouTracks, idx, 'Made for you')}
+                        className={`w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg text-left transition-colors group cursor-pointer ${
+                          isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
+                        }`}
+                      >
+                        <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
+                          <img
+                            src={t.coverUrl || '/pwa-512x512.png'}
+                            alt={t.title}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
+                            <Play className="w-4 h-4 fill-current ml-0.5" />
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {isActive && (
+                            <Volume2 className="w-3.5 h-3.5 text-[#1ed760] shrink-0" aria-label="Playing" />
+                          )}
+                          <h3 className="font-semibold text-sm text-white truncate flex-1">{t.title}</h3>
+                        </div>
+                        <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          ) : null;
+
+          const hasFrequentRecents = playedHistory.length >= 4;
+
+          const albumsAndCollectionsSection = (
+            <section key="sec-albums-collections" className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+                  Albums &amp; Collections
+                </h2>
+                {(topAlbums.length > 0 || albumGrid.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedShelf('albums')}
+                    className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
+                  >
+                    Show all
+                  </button>
+                )}
+              </div>
+
+              {isLoading ? (
+                renderSkeletonGrid(4)
+              ) : topAlbums.length > 0 ? (
+                <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
+                  {topAlbums.map((alb) => (
+                    <button
+                      key={alb.id}
+                      type="button"
+                      onClick={() => openAlbumDetails(alb.id)}
+                      className="w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                    >
+                      <div className="relative w-full aspect-square rounded-md overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
+                        <img
+                          src={alb.coverUrl || '/pwa-512x512.png'}
+                          alt={alb.name}
+                          loading="lazy"
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
+                          <Play className="w-4 h-4 fill-current ml-0.5" />
+                        </span>
+                      </div>
+                      <h3 className="font-semibold text-sm text-white truncate">{alb.name}</h3>
+                      <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                        {alb.year ? `${alb.year} • ` : ''}
+                        {alb.artist}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
+                  {albumGrid.map((alb) => (
+                    <button
+                      key={alb.name}
+                      type="button"
+                      onClick={() => onPlayQueue(alb.tracks, 0, alb.name)}
+                      className="w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                    >
+                      <div className="relative w-full aspect-square rounded-md overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
+                        <img
+                          src={alb.coverUrl}
+                          alt={alb.name}
+                          loading="lazy"
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
+                          <Play className="w-4 h-4 fill-current ml-0.5" />
+                        </span>
+                      </div>
+                      <h3 className="font-semibold text-sm text-white truncate">{alb.name}</h3>
+                      <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                        {alb.tracks.length} {alb.tracks.length === 1 ? 'track' : 'tracks'}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          );
+
+          const radioAndChartsSection = (
+            <section key="sec-radio-charts" className="space-y-3">
+              <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Radio &amp; Charts</h2>
+              <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
+                {[
+                  { title: 'Hindi Radio', subtitle: 'Non-stop Bollywood hits', query: 'hindi radio hits', gradient: 'from-amber-700 to-slate-900' },
+                  { title: 'Top 50 Bollywood', subtitle: 'Daily chart toppers', query: 'top 50 bollywood', gradient: 'from-rose-700 to-slate-900' },
+                  { title: 'Viral Charts', subtitle: 'Trending across India', query: 'viral hindi hits', gradient: 'from-violet-700 to-slate-900' },
+                ].map((ch) => (
+                  <button
+                    key={ch.title}
+                    type="button"
+                    onClick={async () => {
+                      const res = await searchMusicTracks(ch.query, 15);
+                      if (res.tracks.length > 0) onPlayQueue(res.tracks, 0, ch.title);
+                    }}
+                    className="w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                  >
+                    <div
+                      className={`relative w-full aspect-square rounded-md bg-gradient-to-br ${ch.gradient} mb-2.5 shadow-lg flex flex-col items-center justify-center p-3`}
+                    >
+                      <Radio className="w-9 h-9 text-white/90 mb-1" />
+                      <span className="text-[10px] font-bold tracking-widest uppercase text-white/80">
+                        LIVE RADIO
+                      </span>
                       <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
                         <Play className="w-4 h-4 fill-current ml-0.5" />
                       </span>
                     </div>
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      {isActive && (
-                        <Volume2 className="w-3.5 h-3.5 text-[#1ed760] shrink-0" aria-label="Playing" />
-                      )}
-                      <h3 className="font-semibold text-sm text-white truncate flex-1">
-                        {t.title}
-                      </h3>
-                    </div>
-                    <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
+                    <h3 className="font-semibold text-sm text-white truncate">{ch.title}</h3>
+                    <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{ch.subtitle}</p>
                   </button>
-                );
-              })}
-            </div>
-          )}
-        </section>
+                ))}
+              </div>
+            </section>
+          );
+
+          const recentSongsSection = (
+            <section key="sec-recent-songs" className="space-y-3 pb-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Recent Songs</h2>
+                {recentSongs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedShelf('recent')}
+                    className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
+                  >
+                    Show all
+                  </button>
+                )}
+              </div>
+
+              {isLoading ? (
+                renderSkeletonGrid(8)
+              ) : (
+                <div className="flex gap-2.5 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
+                  {recentSongs.slice(0, recentLimit).map((t, idx) => {
+                    const isActive = currentTrackId === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() =>
+                          onPlayQueue(recentSongs, idx, t.audioUrl ? 'bgradio' : 'xali')
+                        }
+                        className={`w-[104px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg text-left transition-colors group cursor-pointer ${
+                          isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
+                        }`}
+                      >
+                        <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
+                          <img
+                            src={t.coverUrl}
+                            alt={t.title}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
+                            <Play className="w-4 h-4 fill-current ml-0.5" />
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {isActive && (
+                            <Volume2 className="w-3.5 h-3.5 text-[#1ed760] shrink-0" aria-label="Playing" />
+                          )}
+                          <h3 className="font-semibold text-sm text-white truncate flex-1">
+                            {t.title}
+                          </h3>
+                        </div>
+                        <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          );
+
+          return (
+          <>
+        {/* Row 2: 2x4 Dynamic Quick-Picks Grid */}
+        {quickPicksSection}
+
+        {/* Row 3: Getting Started + Recommended for Today (Inspired by your recent activity) */}
+        {gettingStartedAndRecommendedSection}
+
+        {/* Row 4: Albums featuring songs you like */}
+        {albumsFeaturingLikedSection}
+
+        {/* Row 5: From artists you follow */}
+        {fromArtistsYouFollowSection}
+
+        {/* Dynamic Activity Shelves Below */}
+        {hasFrequentRecents ? (
+          <>
+            {madeForYouSection}
+            {recentSongsSection}
+            {trendingSongsSection}
+            {popularArtistsSection}
+            {albumsAndCollectionsSection}
+            {radioAndChartsSection}
+          </>
+        ) : (
+          <>
+            {madeForYouSection}
+            {trendingSongsSection}
+            {popularArtistsSection}
+            {albumsAndCollectionsSection}
+            {radioAndChartsSection}
+            {recentSongsSection}
+          </>
+        )}
           </>
           );
         })()}
@@ -4372,23 +5210,35 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             />
           </div>
           <aside
-            style={{ width: rightSidebarWidth }}
+            data-npv-root="true"
+            style={{
+              width: rightSidebarWidth,
+              background: `linear-gradient(180deg, ${rightCoverPalette.ambientRgba} 0%, #121212 36%, #121212 100%)`,
+            }}
             className={`hidden xl:flex shrink-0 bg-[#121212] rounded-lg flex-col overflow-y-auto p-3.5 gap-3.5 text-white ${
-              resizingSide === 'right' ? '' : 'transition-[width] duration-150'
+              resizingSide === 'right' ? '' : 'transition-[width,background] duration-500'
             }`}
           >
             <div className="relative w-full aspect-[4/4.7] shrink-0 rounded-xl overflow-hidden bg-[#1f1f1f] shadow-2xl group">
-              <CanvasVideoArt
-                track={activeTrack}
-                isVisible={!rightSidebarCollapsed && isXlViewport && !isNowPlayingOpen}
-                isPlaying={isPlaying}
-                alt={activeTrack.title}
-                onClick={() => onOpenNowPlaying?.()}
-                className="w-full h-full object-cover cursor-pointer group-hover:scale-105 transition-transform duration-500"
+              <div className="w-full h-full brightness-[0.80] group-hover:brightness-100 transition-all duration-300">
+                <CanvasVideoArt
+                  track={activeTrack}
+                  isVisible={!rightSidebarCollapsed && isXlViewport && !isNowPlayingOpen}
+                  isPlaying={isPlaying}
+                  alt={activeTrack.title}
+                  onClick={() => onOpenNowPlaying?.()}
+                  className="w-full h-full object-cover cursor-pointer group-hover:scale-[1.03] transition-transform duration-500"
+                />
+              </div>
+
+              {/* Subtle Dark Dimming Veil (smoothly lifts on hover so artwork/Canvas becomes brighter) */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-black/25 group-hover:bg-black/0 transition-all duration-300"
               />
 
-              {/* Top Overlay Header (Collapse + Album Title + Expand) */}
-              <div className="absolute top-0 inset-x-0 p-3 bg-gradient-to-b from-black/75 via-black/35 to-transparent flex items-center justify-between gap-2">
+              {/* Top Overlay Header (Hover-revealed Collapse + Album Title + Hover-revealed Actions) */}
+              <div className="absolute top-0 inset-x-0 p-3 bg-gradient-to-b from-black/70 via-black/30 to-transparent flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <button
                     type="button"
@@ -4397,7 +5247,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       userClosedRightSidebarRef.current = true;
                       setRightSidebarCollapsed(true);
                     }}
-                    className="p-1 rounded bg-black/35 hover:bg-black/60 text-white cursor-pointer shrink-0"
+                    className="p-1 rounded bg-black/40 hover:bg-black/65 text-white cursor-pointer shrink-0 opacity-0 -translate-x-2 group-hover:opacity-100 group-hover:translate-x-0 focus-visible:opacity-100 focus-visible:translate-x-0 transition-all duration-200"
                     title="Hide Now Playing View"
                   >
                     <PanelRightClose className="w-4 h-4" />
@@ -4411,7 +5261,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     type="button"
                     aria-label="Track options"
                     onClick={() => onOpenNowPlaying?.()}
-                    className="p-1.5 rounded-full bg-black/35 hover:bg-black/60 text-white/90 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                    className="p-1.5 rounded-full bg-black/40 hover:bg-black/65 text-white/90 hover:text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-200 cursor-pointer"
                     title="More options"
                   >
                     <MoreHorizontal className="w-4 h-4" />
@@ -4420,7 +5270,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     type="button"
                     aria-label="Expand Now Playing"
                     onClick={() => onOpenNowPlaying?.()}
-                    className="p-1.5 rounded-full bg-black/35 hover:bg-black/60 text-white cursor-pointer shrink-0"
+                    className="p-1.5 rounded-full bg-black/40 hover:bg-black/65 text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-200 cursor-pointer shrink-0"
                     title="Expand Now Playing"
                   >
                     <Maximize2 className="w-3.5 h-3.5" />
@@ -4464,7 +5314,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         window.setTimeout(() => setPlaylistToast(null), 2000);
                       }
                     }}
-                    className="w-6 h-6 flex items-center justify-center text-white/85 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity duration-200 cursor-pointer"
+                    className="w-6 h-6 flex items-center justify-center text-white/85 hover:text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-200 cursor-pointer"
                     title="Share"
                   >
                     <Share className="w-[18px] h-[18px]" />
@@ -4489,8 +5339,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               </div>
             </div>
 
-            {/* Lyrics Preview Card */}
-            <div className="shrink-0 rounded-xl bg-[#581c1c]/80 p-3.5 space-y-2.5">
+            {/* Adaptive-Tint Lyrics Preview Card */}
+            <div
+              style={{ backgroundColor: rightCoverPalette.lyricsBg }}
+              className="shrink-0 rounded-xl p-3.5 space-y-2.5 transition-colors duration-500 border border-white/5 shadow-lg"
+            >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-white">Lyrics preview</span>
                 <div className="flex items-center gap-1.5">
@@ -4540,13 +5393,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                             onClick={() =>
                               window.dispatchEvent(new CustomEvent('travel-moods-seek-to', { detail: line.time }))
                             }
-                            className={`block w-full text-left text-sm font-bold leading-snug transition-colors cursor-pointer ${
-                              isActive
-                                ? 'text-white'
-                                : isPast
-                                ? 'text-white/45 hover:text-white/75'
-                                : 'text-white/75 hover:text-white'
-                            }`}
+                            style={{
+                              color: isActive ? '#ffffff' : rightCoverPalette.lyricsInactiveHex,
+                              opacity: isPast ? 0.6 : 1,
+                            }}
+                            className="block w-full text-left text-sm font-bold leading-snug transition-colors cursor-pointer hover:opacity-100"
                           >
                             {romanizeLyrics ? romanizeLyricsText(line.text) : line.text}
                           </button>
@@ -4560,16 +5411,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   {rightLyricsLines.slice(0, 5).map((line, i) => (
                     <p
                       key={i}
-                      className={`text-sm font-bold leading-snug ${
-                        i === 0 ? 'text-white' : 'text-white/75'
-                      }`}
+                      style={{ color: i === 0 ? '#ffffff' : rightCoverPalette.lyricsInactiveHex }}
+                      className="text-sm font-bold leading-snug"
                     >
                       {romanizeLyrics ? romanizeLyricsText(line) : line}
                     </p>
                   ))}
                 </div>
               ) : (
-                <p className="text-sm font-bold text-white/90 leading-relaxed line-clamp-4">
+                <p
+                  style={{ color: rightCoverPalette.lyricsInactiveHex }}
+                  className="text-sm font-bold leading-relaxed line-clamp-4"
+                >
                   {activeTrack.lyricsSnippet || 'Tap "Show lyrics" to view live synced lyrics in full screen.'}
                 </p>
               )}
@@ -7191,9 +8044,80 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   ? 'Albums & Collections'
                   : expandedShelf === 'artists'
                   ? 'Popular artists'
+                  : expandedShelf === 'recommended'
+                  ? 'Recommended for today'
+                  : expandedShelf === 'liked-albums'
+                  ? 'Albums featuring songs you like'
                   : 'Recents'}
               </h2>
             </div>
+
+            {expandedShelf === 'recommended' && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
+                {recommendedForTodayTracks.map((t, idx) => {
+                  const isActive = currentTrackId === t.id;
+                  return (
+                    <button
+                      key={`exp-rec-${t.id}-${idx}`}
+                      type="button"
+                      onClick={() =>
+                        onPlayQueue(recommendedForTodayTracks, idx, 'Recommended for today')
+                      }
+                      className={`p-3 rounded-lg text-left transition-colors group cursor-pointer ${
+                        isActive ? 'bg-[#1c251e] ring-1 ring-[#1ed760]/45' : 'hover:bg-[#1f1f1f]'
+                      }`}
+                    >
+                      <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
+                        <img src={t.coverUrl} alt={t.title} loading="lazy" className="w-full h-full object-cover" />
+                        <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 group-hover:opacity-100 transition-opacity">
+                          <Play className="w-4 h-4 fill-current ml-0.5" />
+                        </span>
+                      </div>
+                      <h3 className="font-semibold text-sm text-white truncate">{t.title}</h3>
+                      <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {expandedShelf === 'liked-albums' && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
+                {albumsFeaturingLikedSongs.map((alb) => (
+                  <button
+                    key={`exp-la-${alb.id || alb.name}`}
+                    type="button"
+                    onClick={async () => {
+                      setExpandedShelf(null);
+                      if (alb.id) {
+                        openAlbumDetails(alb.id);
+                        return;
+                      }
+                      const res = await searchMusicTracks(alb.name, 6).catch(() => ({
+                        albums: [] as CatalogAlbum[],
+                      }));
+                      if (res.albums && res.albums[0]?.id) {
+                        openAlbumDetails(res.albums[0].id);
+                        return;
+                      }
+                      if (alb.tracks.length > 0) {
+                        onPlayQueue(alb.tracks, 0, alb.name);
+                      }
+                    }}
+                    className="p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                  >
+                    <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
+                      <img src={alb.coverUrl} alt={alb.name} loading="lazy" className="w-full h-full object-cover" />
+                      <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 group-hover:opacity-100 transition-opacity">
+                        <Play className="w-4 h-4 fill-current ml-0.5" />
+                      </span>
+                    </div>
+                    <h3 className="font-semibold text-sm text-white truncate">{alb.name}</h3>
+                    <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{alb.artist}</p>
+                  </button>
+                ))}
+              </div>
+            )}
 
             {expandedShelf === 'popular' && (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
