@@ -618,28 +618,48 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [addRecLimit, setAddRecLimit] = useState(8);
   const [extraRecSongs, setExtraRecSongs] = useState<Track[]>([]);
   const [loadingMoreRecs, setLoadingMoreRecs] = useState(false);
-  const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(true);
+  const RIGHT_PANEL_SEEN_KEY = 'travel_moods_right_panel_seen';
+  const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(RIGHT_PANEL_SEEN_KEY) !== '1';
+    } catch {
+      return true;
+    }
+  });
   const userClosedRightSidebarRef = React.useRef(false);
   const prevIsPlayingForRightRef = React.useRef(isPlaying);
-  const prevTrackIdForRightRef = React.useRef<string | undefined>(activeTrack?.id);
+  const prevTrackIdForRightRef = React.useRef<string | undefined>(undefined);
   const [isXlViewport, setIsXlViewport] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 1280px)').matches : true
   );
 
+  const openRightSidebar = useCallback(() => {
+    userClosedRightSidebarRef.current = false;
+    setRightSidebarCollapsed(false);
+    try {
+      localStorage.setItem(RIGHT_PANEL_SEEN_KEY, '1');
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
   useEffect(() => {
+    const validTrack = Boolean(activeTrack?.id && activeTrack.id !== 'placeholder');
     const startedPlaying = !prevIsPlayingForRightRef.current && isPlaying;
     const switchedTrackWhilePlaying =
-      isPlaying &&
-      Boolean(activeTrack?.id && activeTrack.id !== 'placeholder') &&
-      prevTrackIdForRightRef.current !== activeTrack?.id;
+      isPlaying && validTrack && prevTrackIdForRightRef.current !== activeTrack?.id;
+    const restoredTrackOnOpen =
+      validTrack &&
+      prevTrackIdForRightRef.current !== activeTrack?.id &&
+      !userClosedRightSidebarRef.current;
+
     prevIsPlayingForRightRef.current = isPlaying;
     prevTrackIdForRightRef.current = activeTrack?.id;
 
-    if (startedPlaying || switchedTrackWhilePlaying) {
-      userClosedRightSidebarRef.current = false;
-      setRightSidebarCollapsed(false);
+    if (startedPlaying || switchedTrackWhilePlaying || restoredTrackOnOpen) {
+      openRightSidebar();
     }
-  }, [isPlaying, activeTrack?.id]);
+  }, [isPlaying, activeTrack?.id, openRightSidebar]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -2951,7 +2971,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             <button
               type="button"
               aria-label="Open Now Playing panel"
-              onClick={() => setRightSidebarCollapsed(false)}
+              onClick={openRightSidebar}
               className="hidden xl:flex w-8 h-8 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer"
               title="Show Now Playing View"
             >
@@ -4258,10 +4278,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               <button
                 type="button"
                 aria-label="Show Now Playing view"
-                onClick={() => {
-                  userClosedRightSidebarRef.current = false;
-                  setRightSidebarCollapsed(false);
-                }}
+                onClick={openRightSidebar}
                 className="w-7 h-full rounded-lg bg-[#121212]/90 hover:bg-[#1f1f1f] flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
                 title="Show Now Playing view"
               >
