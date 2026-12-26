@@ -170,6 +170,7 @@ import {
 } from '../utils/shareUtils';
 import { fetchLyricsCached } from '../utils/lyricsCache';
 import { CanvasVideoArt } from './CanvasVideoArt';
+import { MiniMarqueeText } from './MiniMarqueeText';
 
 const xaliSeedTracks: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
   id: `xali-${idx}`,
@@ -5388,19 +5389,25 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               data-npv-title-row="true"
               className="px-4 pt-1 pb-2 flex items-center justify-between gap-2.5 shrink-0 group/titlerow"
             >
-              <div className="min-w-0 flex-1">
-                <h3
+              <div className="min-w-0 flex-1 overflow-hidden">
+                <MiniMarqueeText
+                  as="h3"
+                  text={activeTrack.title}
+                  trackKey={`npv-${activeTrack.id}-title`}
+                  isPlaying={isPlaying}
+                  alwaysScroll
                   title={activeTrack.title}
-                  className="text-[22px] font-black text-[#FFFFFF] truncate leading-tight tracking-tight"
-                >
-                  {activeTrack.title}
-                </h3>
-                <p
+                  className="text-[22px] font-black text-[#FFFFFF] leading-tight tracking-tight"
+                />
+                <MiniMarqueeText
+                  as="p"
+                  text={activeTrack.artist}
+                  trackKey={`npv-${activeTrack.id}-artist`}
+                  isPlaying={isPlaying}
+                  alwaysScroll
                   title={activeTrack.artist}
-                  className="text-[13px] font-medium text-[#B3B3B3] truncate mt-0.5"
-                >
-                  {activeTrack.artist}
-                </p>
+                  className="text-[13px] font-medium text-[#B3B3B3] mt-0.5"
+                />
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
