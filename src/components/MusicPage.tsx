@@ -10701,6 +10701,34 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         setCustomPlaylists((prev) => [created, ...prev]);
                         setSharedPlaylistView(null);
                         setActivePlaylistId(created.id);
+                      }
+                    }}
+                    className="px-4 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Save to My Library
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {sharedPlaylistView.loading ? (
+              <div className="py-12 text-center text-sm text-[#b3b3b3]">
+                Loading shared playlist tracks...
+              </div>
+            ) : sharedPlaylistView.tracks.length === 0 ? (
+              <div className="p-6 rounded-xl bg-white/5 border border-white/10 text-center text-xs text-[#b3b3b3]">
+                This shared playlist has no tracks yet.
+              </div>
+            ) : (
+              <div className="space-y-1">
+                {sharedPlaylistView.tracks.map((t, idx) => (
+                  <div
+                    key={`sh-${t.id}-${idx}`}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() =>
+                      onPlayQueue(sharedPlaylistView.tracks, idx, sharedPlaylistView.name)
+                    }
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
