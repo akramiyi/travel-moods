@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { TRACK_LIST } from '../data/cyberData';
 import { MiniMarqueeText } from './MiniMarqueeText';
 import { ArtistLinks } from './ArtistLinks';
+import { useCoverPalette } from '../utils/coverColor';
 import { buildProxyStreamUrl, fetchSongSuggestions, searchMusicTracks } from '../utils/musicApi';
 import {
   recordArtistLike,
@@ -658,6 +659,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   const baseTrack = currentPlaylist[currentTrackIndex] || currentPlaylist[0] || PLACEHOLDER_TRACK;
   const currentTrack = activeAudioOverride || baseTrack;
+  const miniCoverPalette = useCoverPalette(
+    currentTrack?.id && currentTrack.id !== 'placeholder' ? currentTrack.coverUrl : undefined,
+    currentTrack ? `${currentTrack.title || ''}-${currentTrack.artist || ''}` : 'travel-moods'
+  );
   const isNativeAudioTrack = Boolean(currentTrack?.audioUrl || currentTrack?.stream_url);
 
   useEffect(() => {
@@ -5150,7 +5155,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             setMiniSwipeOffset(0);
             miniSwipeRef.current = null;
           }}
-          className="lg:hidden fixed left-[max(0.5rem,var(--tm-safe-left))] right-[max(0.5rem,var(--tm-safe-right))] bottom-[var(--tm-mini-bottom)] z-40 h-[var(--tm-mini-h)] rounded-lg bg-[#3f1616]/95 backdrop-blur-md px-2.5 flex items-center gap-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.6)] overflow-hidden text-white touch-pan-y"
+          style={{ backgroundColor: miniCoverPalette.ambientHex }}
+          className="lg:hidden fixed left-[max(0.5rem,var(--tm-safe-left))] right-[max(0.5rem,var(--tm-safe-right))] bottom-[var(--tm-mini-bottom)] z-40 h-[var(--tm-mini-h)] rounded-lg bg-gradient-to-r from-black/15 via-transparent to-black/25 backdrop-blur-md px-2.5 flex items-center gap-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.6)] overflow-hidden text-white touch-pan-y transition-colors duration-500"
         >
           <div
             role="button"

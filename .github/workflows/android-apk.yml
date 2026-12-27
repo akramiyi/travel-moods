@@ -28,7 +28,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Setup Java 21 (required by Capacitor Android)
         uses: actions/setup-java@v4
@@ -55,8 +55,9 @@ jobs:
         env:
           CAPACITOR_SERVER_URL: ${{ vars.VITE_APP_URL || 'https://travel-moods.pages.dev' }}
         run: |
-          npx cap sync android || (echo "cap sync failed, copying dist assets directly" && mkdir -p android/app/src/main/assets/public && cp -r dist/* android/app/src/main/assets/public/)
+          npx cap sync android
           rm -rf android/app/src/main/assets/public/updates
+          test -f android/app/src/main/assets/capacitor.config.json && cat android/app/src/main/assets/capacitor.config.json
           test -f android/app/src/main/assets/capacitor.plugins.json && cat android/app/src/main/assets/capacitor.plugins.json
 
       - name: Prepare gradlew (LF + executable)

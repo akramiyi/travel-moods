@@ -19,6 +19,7 @@
     "@capawesome/capacitor-live-update": "^9.1.0",
     "@capgo/capacitor-media-session": "^9.0.1",
     "@capgo/capacitor-native-audio": "^9.0.1",
+    "@fontsource-variable/plus-jakarta-sans": "^6.0.1",
     "@google/genai": "^2.4.0",
     "@supabase/supabase-js": "^2.120.1",
     "@tailwindcss/vite": "^4.1.14",

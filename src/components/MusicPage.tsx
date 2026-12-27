@@ -8248,17 +8248,17 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
             return (
               <div className="relative min-h-full text-white">
-                {/* Sticky Compact Spotify Header when Scrolled Past Hero */}
+                {/* Sticky Compact Spotify Header when Scrolled Past Hero (Safe-area aware on Android) */}
                 <div
                   data-artist-sticky-header="true"
                   style={{
                     backgroundColor: artistCoverPalette.ambientHex || '#202024',
                     backgroundImage: 'linear-gradient(rgba(0,0,0,0.45), rgba(0,0,0,0.45))',
                   }}
-                  className={`sticky top-0 z-30 h-16 px-4 sm:px-6 flex items-center gap-3.5 transition-opacity duration-200 ${
+                  className={`sticky top-0 z-30 min-h-[calc(60px+var(--tm-safe-top))] lg:min-h-16 lg:h-16 -mb-[calc(60px+var(--tm-safe-top))] lg:-mb-16 pt-[max(0.45rem,var(--tm-safe-top))] pb-2 lg:py-0 px-4 sm:px-6 flex items-center gap-3.5 transition-opacity duration-200 ${
                     showStickyHeader
                       ? 'opacity-100 pointer-events-auto shadow-[0_8px_24px_rgba(0,0,0,0.55)]'
-                      : 'opacity-0 pointer-events-none -mb-16'
+                      : 'opacity-0 pointer-events-none'
                   }`}
                 >
                   <button
@@ -8295,7 +8295,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 <div
                   data-artist-hero="true"
                   style={{ backgroundColor: artistCoverPalette.ambientHex || '#282828' }}
-                  className="relative w-full min-h-[260px] sm:min-h-[330px] md:h-[360px] overflow-hidden flex flex-col justify-between"
+                  className="relative w-full min-h-[300px] sm:min-h-[330px] md:h-[360px] overflow-hidden flex flex-col justify-between"
                 >
                   {/* Atmospheric Blur Fill + Full-Bleed Portrait */}
                   <img
@@ -8313,7 +8313,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       e.currentTarget.onerror = null;
                       e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(selectedArtist.name)}&background=282828&color=fff&size=512`;
                     }}
-                    className="absolute inset-0 w-full h-full object-cover object-[50%_20%] pointer-events-none select-none"
+                    className="absolute inset-0 w-full h-full object-cover object-[50%_22%] pointer-events-none select-none"
                   />
                   {/* Dual Scrim Gradients for Crisp Text Contrast */}
                   <div
@@ -8619,6 +8619,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                                       artistRefs={t.artistRefs}
                                       onOpenArtist={openArtistProfileFromLink}
                                     />
+                                    {t.playCount && t.playCount > 0 ? (
+                                      <span className="sm:hidden"> • {formatCompactCount(t.playCount)}</span>
+                                    ) : null}
                                   </p>
                                 </div>
 
@@ -8737,13 +8740,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           })}
                         </div>
                         {((artistHasMore && selectedArtist.topSongs.length > 0) || artistVisibleCount > 5) && (
-                          <div className="flex items-center gap-5 px-3 pt-2">
+                          <div className="flex items-center justify-center sm:justify-start gap-4 px-3 pt-2.5">
                             {artistHasMore && selectedArtist.topSongs.length > 0 && (
                               <button
                                 type="button"
                                 onClick={handleLoadMoreArtistSongs}
                                 disabled={artistLoadingMore}
-                                className="text-xs sm:text-sm font-bold text-[#b3b3b3] hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                                className="rounded-full border border-white/30 hover:border-white px-5 py-1.5 sm:border-0 sm:px-0 sm:py-0 text-xs sm:text-sm font-bold text-white sm:text-[#b3b3b3] sm:hover:text-white transition-colors cursor-pointer disabled:opacity-50"
                               >
                                 {artistLoadingMore ? 'Loading...' : 'See more'}
                               </button>
@@ -8752,7 +8755,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setArtistVisibleCount(5)}
-                                className="text-xs sm:text-sm font-bold text-[#b3b3b3] hover:text-white transition-colors cursor-pointer"
+                                className="rounded-full border border-white/25 hover:border-white px-5 py-1.5 sm:border-0 sm:px-0 sm:py-0 text-xs sm:text-sm font-bold text-[#b3b3b3] hover:text-white transition-colors cursor-pointer"
                               >
                                 Show less
                               </button>

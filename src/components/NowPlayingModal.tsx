@@ -35,6 +35,8 @@ import { CanvasVideoArt } from './CanvasVideoArt';
 import { romanizeLyricsText } from '../utils/romanizeLyrics';
 import { ScrubSeekSlider } from './ScrubSeekSlider';
 import { ArtistLinks } from './ArtistLinks';
+import { MiniMarqueeText } from './MiniMarqueeText';
+import { useCoverPalette } from '../utils/coverColor';
 
 interface SyncedLine {
   time: number;
@@ -55,62 +57,6 @@ function parseLrc(lrcText: string): SyncedLine[] {
     if (text) lines.push({ time, text });
   }
   return lines.sort((a, b) => a.time - b.time);
-}
-
-const FALLBACK_PALETTES = [
-  'rgb(19, 78, 74)',
-  'rgb(88, 28, 135)',
-  'rgb(127, 29, 29)',
-  'rgb(30, 58, 138)',
-  'rgb(120, 53, 15)',
-];
-
-function extractDominantColor(url: string, seed: string): Promise<string> {
-  return new Promise((resolve) => {
-    const fallbackIndex =
-      Math.abs(seed.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0)) %
-      FALLBACK_PALETTES.length;
-    const fallback = FALLBACK_PALETTES[fallbackIndex];
-
-    if (!url || url.startsWith('/')) {
-      resolve(fallback);
-      return;
-    }
-
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      try {
-        const canvas = document.createElement('canvas');
-        canvas.width = 16;
-        canvas.height = 16;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return resolve(fallback);
-        ctx.drawImage(img, 0, 0, 16, 16);
-        const data = ctx.getImageData(0, 0, 16, 16).data;
-        let r = 0;
-        let g = 0;
-        let b = 0;
-        let count = 0;
-        for (let i = 0; i < data.length; i += 4) {
-          r += data[i];
-          g += data[i + 1];
-          b += data[i + 2];
-          count++;
-        }
-        if (count === 0) return resolve(fallback);
-        // Darken slightly so white text always pops
-        const dr = Math.max(18, Math.floor((r / count) * 0.55));
-        const dg = Math.max(18, Math.floor((g / count) * 0.55));
-        const db = Math.max(24, Math.floor((b / count) * 0.55));
-        resolve(`rgb(${dr}, ${dg}, ${db})`);
-      } catch {
-        resolve(fallback);
-      }
-    };
-    img.onerror = () => resolve(fallback);
-    img.src = url;
-  });
 }
 
 function formatClock(sec: number): string {
@@ -187,7 +133,10 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   onToggleLike,
   onOpenQueue,
 }) => {
-  const [bgColor, setBgColor] = useState('rgb(19, 78, 74)');
+  const coverPalette = useCoverPalette(
+    track.id && track.id !== 'placeholder' ? track.coverUrl : undefined,
+    `${track.title || ''}-${track.artist || ''}`
+  );
   const [syncedLines, setSyncedLines] = useState<SyncedLine[]>([]);
   const [plainLyrics, setPlainLyrics] = useState<string | null>(null);
   const [lyricsLoading, setLyricsLoading] = useState(false);
@@ -213,11 +162,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const lyricsContainerRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
   const touchStartXRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    extractDominantColor(track.coverUrl, track.title).then(setBgColor);
-  }, [isOpen, track.coverUrl, track.title]);
 
   useEffect(() => {
     setSyncedLines([]);
@@ -355,7 +299,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     <div
       className="fixed inset-0 z-50 overflow-y-auto overscroll-none text-white transition-colors duration-700"
       style={{
-        background: `linear-gradient(180deg, ${bgColor} 0%, #090d16 65%, #05070c 100%)`,
+        background: `linear-gradient(180deg, ${coverPalette.primaryHex} 0%, ${coverPalette.ambientHex} 42%, #0a0d14 100%)`,
       }}
     >
       <div className="max-w-lg mx-auto min-h-[100dvh] flex flex-col justify-between px-5 pt-[max(1rem,var(--tm-safe-top))] pb-[max(1.5rem,var(--tm-safe-bottom))] gap-3 sm:gap-4">
@@ -485,15 +429,31 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
 
         {/* Title, Artist & Like Button */}
         <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <h2 className="text-xl sm:text-2xl font-black truncate">{track.title}</h2>
-            <p className="text-sm text-white/75 truncate">
+          <div className="min-w-0 flex-1 overflow-hidden">
+            <MiniMarqueeText
+              as="h2"
+              text={track.title}
+              trackKey={`npm-${track.id}-title`}
+              isPlaying={isPlaying}
+              alwaysScroll
+              title={track.title}
+              className="text-xl sm:text-2xl font-black text-white leading-tight"
+            />
+            <MiniMarqueeText
+              as="p"
+              text={track.artist}
+              trackKey={`npm-${track.id}-artist`}
+              isPlaying={isPlaying}
+              alwaysScroll
+              title={track.artist}
+              className="text-sm text-white/80 mt-0.5"
+            >
               <ArtistLinks
                 artist={track.artist}
                 artistRefs={track.artistRefs}
                 onAfterNavigate={onClose}
               />
-            </p>
+            </MiniMarqueeText>
           </div>
           <button
             type="button"
@@ -780,102 +740,145 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           </div>
         )}
 
-        {/* Lyrics Poster Style Card (Only when Show Lyrics is ON) */}
-        {showLyrics && (
-        <div className="rounded-2xl bg-black/35 border border-white/15 p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-emerald-400" />
-              <span className="text-xs font-mono uppercase tracking-wider text-white/80">
-                Lyrics preview
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={toggleRomanizeLyrics}
-                className={`text-xs font-mono px-2.5 py-1 rounded-full cursor-pointer transition-colors ${
-                  romanizeLyrics
-                    ? 'bg-emerald-500 text-black font-bold'
-                    : 'bg-white/10 hover:bg-white/20 text-white'
-                }`}
-                title="Romanize Hindi/Devanagari lyrics to Hinglish"
-              >
-                {romanizeLyrics ? 'Hinglish ON' : 'Hinglish'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowFullLyrics((p) => !p)}
-                className="text-xs font-mono px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 cursor-pointer"
-              >
-                {showFullLyrics ? 'Compact' : 'Expand'}
-              </button>
-            </div>
-          </div>
-
-          {lyricsLoading ? (
-            <p className="text-xs text-white/60 py-4 text-center">Loading synced lyrics...</p>
-          ) : syncedLines.length > 0 ? (
-            <div
-              ref={lyricsContainerRef}
-              className={`relative space-y-2.5 overflow-y-auto overflow-x-hidden no-scrollbar pr-1 ${
-                showFullLyrics
-                  ? 'fixed inset-0 z-50 bg-black/55 backdrop-blur-xl p-6 pt-16 pb-20 text-center'
-                  : 'max-h-56'
-              }`}
-            >
-              {showFullLyrics && (
+        {/* Adaptive Cover-Colored Spotify Lyrics Preview / Expand Card */}
+        {(showLyrics || syncedLines.length > 0 || Boolean(plainLyrics) || lyricsLoading) && (
+          <div
+            onClick={() => {
+              if (!showLyrics) setShowLyrics(true);
+            }}
+            style={{ backgroundColor: coverPalette.lyricsBg }}
+            className={`rounded-2xl border border-white/15 p-4 space-y-3 shadow-xl transition-colors duration-500 ${
+              !showLyrics ? 'cursor-pointer hover:brightness-110' : ''
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-white/90" />
+                <span className="text-xs font-bold tracking-wide text-white">
+                  Lyrics preview
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                 <button
                   type="button"
-                  onClick={() => setShowFullLyrics(false)}
-                  className="fixed top-4 right-4 z-50 px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-xs font-mono text-white cursor-pointer"
+                  onClick={toggleRomanizeLyrics}
+                  className={`text-xs font-bold px-2.5 py-1 rounded-full cursor-pointer transition-colors ${
+                    romanizeLyrics
+                      ? 'bg-white text-black'
+                      : 'bg-black/25 hover:bg-black/40 text-white'
+                  }`}
+                  title="Romanize Hindi/Devanagari lyrics to Hinglish"
                 >
-                  Close Poster
+                  Ab
                 </button>
-              )}
-              {syncedLines.map((line, idx) => {
-                const isActive = idx === activeLineIdx;
-                const dist = activeLineIdx >= 0 ? Math.abs(idx - activeLineIdx) : 2;
-                const opacityClass = isActive
-                  ? 'opacity-100 scale-[1.04]'
-                  : dist === 1
-                  ? 'opacity-65 hover:opacity-90'
-                  : 'opacity-35 hover:opacity-70';
-                return (
-                  <button
-                    key={`${line.time}-${idx}`}
-                    ref={isActive ? activeLineRef : null}
-                    type="button"
-                    onClick={() => onSeekSeconds(line.time)}
-                    className={`block w-full text-left origin-left transition-all duration-500 ease-out cursor-pointer ${opacityClass} ${
-                      isActive
-                        ? showFullLyrics
-                          ? 'text-2xl sm:text-3xl font-black text-white'
-                          : 'text-lg sm:text-xl font-bold text-white'
-                        : showFullLyrics
-                        ? 'text-base sm:text-lg text-white/80'
-                        : 'text-sm text-white/80'
-                    }`}
-                  >
-                    {romanizeLyrics ? romanizeLyricsText(line.text) : line.text}
-                  </button>
-                );
-              })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!showLyrics) {
+                      setShowLyrics(true);
+                      setShowFullLyrics(true);
+                    } else {
+                      setShowFullLyrics((p) => !p);
+                    }
+                  }}
+                  className="text-xs font-bold px-3 py-1 rounded-full bg-white text-black hover:scale-105 cursor-pointer transition-transform"
+                >
+                  {showFullLyrics ? 'Compact' : 'Show lyrics'}
+                </button>
+              </div>
             </div>
-          ) : plainLyrics ? (
-            <pre
-              className={`whitespace-pre-wrap font-sans text-sm text-white/80 overflow-y-auto ${
-                showFullLyrics ? 'max-h-96' : 'max-h-48'
-              }`}
-            >
-              {romanizeLyrics ? romanizeLyricsText(plainLyrics) : plainLyrics}
-            </pre>
-          ) : (
-            <p className="text-xs text-white/50 py-3 text-center">
-              No synced lyrics available for this track.
-            </p>
-          )}
-        </div>
+
+            {showLyrics && (
+              lyricsLoading ? (
+                <p className="text-xs text-white/75 py-4 text-center">Loading synced lyrics...</p>
+              ) : syncedLines.length > 0 ? (
+                <div
+                  ref={lyricsContainerRef}
+                  className={`relative space-y-2.5 overflow-y-auto overflow-x-hidden no-scrollbar pr-1 ${
+                    showFullLyrics
+                      ? 'fixed inset-0 z-50 bg-black/65 backdrop-blur-xl p-6 pt-16 pb-20 text-center'
+                      : 'max-h-56'
+                  }`}
+                >
+                  {showFullLyrics && (
+                    <button
+                      type="button"
+                      onClick={() => setShowFullLyrics(false)}
+                      className="fixed top-4 right-4 z-50 px-3.5 py-1.5 rounded-full bg-white text-black text-xs font-bold cursor-pointer shadow-lg"
+                    >
+                      Close
+                    </button>
+                  )}
+                  {syncedLines.map((line, idx) => {
+                    const isActive = idx === activeLineIdx;
+                    const dist = activeLineIdx >= 0 ? Math.abs(idx - activeLineIdx) : 2;
+                    const opacityClass = isActive
+                      ? 'opacity-100 scale-[1.04]'
+                      : dist === 1
+                      ? 'opacity-70 hover:opacity-95'
+                      : 'opacity-40 hover:opacity-75';
+                    return (
+                      <button
+                        key={`${line.time}-${idx}`}
+                        ref={isActive ? activeLineRef : null}
+                        type="button"
+                        onClick={() => onSeekSeconds(line.time)}
+                        className={`block w-full text-left origin-left transition-all duration-500 ease-out cursor-pointer ${opacityClass} ${
+                          isActive
+                            ? showFullLyrics
+                              ? 'text-2xl sm:text-3xl font-black text-white'
+                              : 'text-lg sm:text-xl font-bold text-white'
+                            : showFullLyrics
+                            ? 'text-base sm:text-lg text-white/80'
+                            : 'text-sm text-white/80'
+                        }`}
+                      >
+                        {romanizeLyrics ? romanizeLyricsText(line.text) : line.text}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : plainLyrics ? (
+                <pre
+                  className={`whitespace-pre-wrap font-sans text-sm text-white/85 overflow-y-auto ${
+                    showFullLyrics ? 'max-h-96' : 'max-h-48'
+                  }`}
+                >
+                  {romanizeLyrics ? romanizeLyricsText(plainLyrics) : plainLyrics}
+                </pre>
+              ) : (
+                <p className="text-xs text-white/70 py-3 text-center">
+                  No synced lyrics available for this track.
+                </p>
+              )
+            )}
+
+            {!showLyrics && (
+              <div className="space-y-1">
+                {lyricsLoading ? (
+                  <p className="text-xs text-white/75">Loading lyrics...</p>
+                ) : syncedLines.length > 0 ? (
+                  (() => {
+                    const startIdx = Math.max(0, activeLineIdx >= 0 ? activeLineIdx : 0);
+                    return syncedLines.slice(startIdx, startIdx + 2).map((line, i) => (
+                      <p
+                        key={`preview-${line.time}-${i}`}
+                        className={`truncate leading-snug ${
+                          i === 0 ? 'text-sm sm:text-base font-bold text-white' : 'text-xs sm:text-sm font-medium text-white/75'
+                        }`}
+                      >
+                        {romanizeLyrics ? romanizeLyricsText(line.text) : line.text}
+                      </p>
+                    ));
+                  })()
+                ) : plainLyrics ? (
+                  <p className="text-sm font-semibold text-white line-clamp-2">
+                    {romanizeLyrics ? romanizeLyricsText(plainLyrics) : plainLyrics}
+                  </p>
+                ) : null}
+              </div>
+            )}
+          </div>
         )}
       </div>
     </div>
