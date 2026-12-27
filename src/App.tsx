@@ -231,6 +231,30 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const onOpenArtist = (e: Event) => {
+      if (activeTab === 'music') return;
+      const detail = (e as CustomEvent<{ id?: string; name?: string }>).detail;
+      const slug = detail?.name
+        ? detail.name
+            .toLowerCase()
+            .trim()
+            .replace(/&/g, 'and')
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+        : '';
+      const target = detail?.id || slug;
+      if (!target) return;
+      const nextPath = `/artist/${encodeURIComponent(target)}`;
+      if (typeof window !== 'undefined' && window.location.pathname !== nextPath) {
+        window.history.pushState({ tmGuard: true }, '', nextPath);
+      }
+      setActiveTab('music');
+    };
+    window.addEventListener('travel-moods-open-artist', onOpenArtist);
+    return () => window.removeEventListener('travel-moods-open-artist', onOpenArtist);
+  }, [activeTab]);
+
+  useEffect(() => {
     wallpapersRef.current = wallpapers;
   }, [wallpapers]);
 

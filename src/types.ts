@@ -1,3 +1,8 @@
+export interface TrackArtistRef {
+  id: string;
+  name: string;
+}
+
 export interface Track {
   id: string;
   track_id?: string;
@@ -7,11 +12,13 @@ export interface Track {
   rawAudioUrl?: string;
   title: string;
   artist: string;
+  artistRefs?: TrackArtistRef[];
   album: string;
   year: string;
   duration: string;
   coverUrl: string;
   lyricsSnippet?: string;
+  playCount?: number;
   language?: string;
   source?: 'youtube' | 'jamendo' | 'freetouse' | 'itunes-preview';
   isPreview?: boolean;

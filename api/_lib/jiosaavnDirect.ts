@@ -76,15 +76,38 @@ export async function generateDirectAudioUrl(encryptedMediaUrl?: string, is320?:
   return null;
 }
 
+function pickArtistRefs(item: any): Array<{ id: string; name: string }> {
+  const primary = item?.more_info?.artistMap?.primary_artists;
+  const fallback = item?.more_info?.artistMap?.artists;
+  const list = Array.isArray(primary) && primary.length > 0 ? primary : Array.isArray(fallback) ? fallback : [];
+  const seen = new Set<string>();
+  const refs: Array<{ id: string; name: string }> = [];
+  for (const a of list) {
+    const id = String(a?.id || '').trim();
+    const name = decodeHtml(a?.name || '').trim();
+    const low = name.toLowerCase();
+    if (!id || !name || seen.has(low)) continue;
+    seen.add(low);
+    refs.push({ id, name });
+    if (refs.length >= 6) break;
+  }
+  return refs;
+}
+
 function mapDirectSong(item: any, resolvedUrl?: string) {
   const id = String(item?.id || '');
   const stream = resolvedUrl || '';
+  const artistRefs = pickArtistRefs(item);
+  const rawPlayCount = String(
+    item?.play_count ?? item?.more_info?.play_count ?? item?.playCount ?? '0'
+  ).replace(/,/g, '');
   return {
     id,
     track_id: id,
     youtubeId: id,
     title: decodeHtml(item?.title || item?.song || 'Unknown Track'),
     artist: pickArtistNames(item),
+    ...(artistRefs.length > 0 ? { artistRefs } : {}),
     album: decodeHtml(item?.more_info?.album || item?.album || 'Single'),
     year: item?.year ? String(item.year) : '',
     duration: formatSec(item?.more_info?.duration || item?.duration),
@@ -93,7 +116,7 @@ function mapDirectSong(item: any, resolvedUrl?: string) {
     stream_url: stream,
     audioUrl: stream || '',
     lyricsSnippet: '',
-    playCount: Number(item?.play_count || 0) || 0,
+    playCount: Number(rawPlayCount) || 0,
     language: String(item?.language || '').toLowerCase(),
   };
 }

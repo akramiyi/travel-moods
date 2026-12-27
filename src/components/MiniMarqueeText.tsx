@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 
 interface MiniMarqueeTextProps {
   text: string;
+  children?: React.ReactNode;
   trackKey: string;
   isPlaying: boolean;
   alwaysScroll?: boolean;
@@ -12,7 +13,16 @@ interface MiniMarqueeTextProps {
 
 /** Smoothly bounces horizontally overflowing track titles or artist lines when needed. */
 export const MiniMarqueeText: React.FC<MiniMarqueeTextProps> = React.memo(
-  ({ text, trackKey, isPlaying, alwaysScroll = false, as: Tag = 'div', title, className = '' }) => {
+  ({
+    text,
+    children,
+    trackKey,
+    isPlaying,
+    alwaysScroll = false,
+    as: Tag = 'div',
+    title,
+    className = '',
+  }) => {
     const wrapRef = useRef<HTMLDivElement | null>(null);
     const measureRef = useRef<HTMLSpanElement | null>(null);
     const [overflowPx, setOverflowPx] = useState(0);
@@ -66,10 +76,10 @@ export const MiniMarqueeText: React.FC<MiniMarqueeTextProps> = React.memo(
               } as React.CSSProperties
             }
           >
-            {text}
+            {children ?? text}
           </span>
         ) : (
-          <span className="block truncate">{text}</span>
+          <span className="block truncate">{children ?? text}</span>
         )}
       </Tag>
     );

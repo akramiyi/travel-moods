@@ -112,12 +112,23 @@ function mapThirdPartySong(item: any) {
     (typeof item?.downloadUrl === 'string' ? item.downloadUrl : '') ||
     '';
 
+  const primaryArtistsRaw = Array.isArray(item?.artists?.primary)
+    ? item.artists.primary
+    : Array.isArray(item?.more_info?.artistMap?.primary_artists)
+    ? item.more_info.artistMap.primary_artists
+    : [];
+  const artistRefs = primaryArtistsRaw
+    .filter((a: any) => a?.id && a?.name)
+    .slice(0, 6)
+    .map((a: any) => ({ id: String(a.id), name: decodeHtml(a.name) }));
+
   return {
     id: songId,
     track_id: songId,
     youtubeId: songId,
     title: decodeHtml(item?.title || item?.song || item?.name || 'Unknown Track'),
     artist: decodeHtml(primaryArtist),
+    ...(artistRefs.length > 0 ? { artistRefs } : {}),
     album: decodeHtml(item?.album?.name || item?.album || 'Single'),
     year: item?.year ? String(item.year) : '',
     duration: formatSec(item?.duration),
@@ -253,8 +264,7 @@ export async function handleSearchRequest(req: Request, env: EdgeEnv = {}): Prom
 
   const ranked = Array.from(best.values())
     .sort((a, b) => scoreTrackRelevance(b, query) - scoreTrackRelevance(a, query))
-    .slice(0, limit)
-    .map(({ playCount: _pc, ...rest }) => rest);
+    .slice(0, limit);
 
   // Deduplicate albums by normalized name + primary artist so movie results stay crisp
   const seenAlbIds = new Set<string>();
@@ -465,7 +475,7 @@ export async function handleTracksRequest(req: Request, env: EdgeEnv = {}): Prom
     const query = tag === 'trending' ? `trending ${lang}` : `new releases ${lang}`;
     const rawTracks = await searchSongsDirect(query, limit);
     return jsonResponse({
-      tracks: rawTracks.slice(0, limit).map(({ playCount: _pc, language: _lg, ...rest }) => rest),
+      tracks: rawTracks.slice(0, limit).map(({ language: _lg, ...rest }) => rest),
       provider: 'jiosaavn-direct',
       hasJamendoKey: Boolean(getEnv(env, 'JAMENDO_CLIENT_ID')),
     });

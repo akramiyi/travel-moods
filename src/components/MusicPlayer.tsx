@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { TRACK_LIST } from '../data/cyberData';
 import { MiniMarqueeText } from './MiniMarqueeText';
+import { ArtistLinks } from './ArtistLinks';
 import { buildProxyStreamUrl, fetchSongSuggestions, searchMusicTracks } from '../utils/musicApi';
 import {
   recordArtistLike,
@@ -4343,7 +4344,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                               <div className="min-w-0">
                                 <h4 className="font-semibold text-xs truncate">{t.title}</h4>
                                 <p className="text-[11px] text-slate-400 font-mono truncate">
-                                  {t.artist}
+                                  <ArtistLinks artist={t.artist} artistRefs={t.artistRefs} />
                                 </p>
                               </div>
                             </div>
@@ -4605,8 +4606,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
               {/* Title + Artist + Desktop Seekbar */}
               <div className="flex-1 flex flex-col justify-center min-w-0">
-                <button
-                  type="button"
+                <div
+                  role="button"
+                  tabIndex={0}
                   aria-label="Open Now Playing"
                   className="relative text-left w-full cursor-pointer"
                   onClick={(e) => {
@@ -4614,6 +4616,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                     setShowExplore(false);
                     setShowTracklist(false);
                     setShowNowPlaying(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setShowExplore(false);
+                      setShowTracklist(false);
+                      setShowNowPlaying(true);
+                    }
                   }}
                   title="Open Now Playing"
                 >
@@ -4623,9 +4633,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                     </h3>
                   </div>
                   <p className="text-[11px] sm:text-xs text-white/75 truncate leading-snug">
-                    {currentTrack.artist}
+                    <ArtistLinks
+                      artist={currentTrack.artist}
+                      artistRefs={currentTrack.artistRefs}
+                      onAfterNavigate={() => {
+                        setShowExplore(false);
+                        setShowTracklist(false);
+                      }}
+                    />
                   </p>
-                </button>
+                </div>
 
                 {/* Desktop / Landscape inline seekbar */}
                 <div className="hidden sm:flex [@media(max-height:500px)]:flex flex-col gap-0.5 mt-1">
@@ -4846,16 +4863,28 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 className="w-full h-full object-cover"
               />
             </button>
-            <button
-              type="button"
+            <div
+              role="button"
+              tabIndex={0}
               onClick={() => setShowNowPlaying(true)}
-              className="min-w-0 text-left cursor-pointer group"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setShowNowPlaying(true);
+                }
+              }}
+              className="min-w-0 text-left cursor-pointer"
             >
-              <p className="text-[13px] font-semibold text-white truncate group-hover:underline">
+              <p className="text-[13px] font-semibold text-white truncate hover:underline">
                 {currentTrack.title}
               </p>
-              <p className="text-[11px] text-[#b3b3b3] truncate mt-0.5">{currentTrack.artist}</p>
-            </button>
+              <p className="text-[11px] text-[#b3b3b3] truncate mt-0.5">
+                <ArtistLinks
+                  artist={currentTrack.artist}
+                  artistRefs={currentTrack.artistRefs}
+                />
+              </p>
+            </div>
             <div className="relative group/likebtn shrink-0">
               <button
                 type="button"
@@ -5123,11 +5152,18 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           }}
           className="lg:hidden fixed left-[max(0.5rem,var(--tm-safe-left))] right-[max(0.5rem,var(--tm-safe-right))] bottom-[var(--tm-mini-bottom)] z-40 h-[var(--tm-mini-h)] rounded-lg bg-[#3f1616]/95 backdrop-blur-md px-2.5 flex items-center gap-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.6)] overflow-hidden text-white touch-pan-y"
         >
-          <button
-            type="button"
+          <div
+            role="button"
+            tabIndex={0}
             onClick={() => {
               if (Date.now() - lastMiniSwipeAtRef.current < 300) return;
               setShowNowPlaying(true);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setShowNowPlaying(true);
+              }
             }}
             className="flex items-center gap-2.5 flex-1 min-w-0 h-full text-left cursor-pointer"
           >
@@ -5157,10 +5193,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   trackKey={`${currentTrack.id}-artist`}
                   isPlaying={isPlaying}
                   className="text-[11px] text-[#c7c7c7] leading-tight mt-0.5"
-                />
+                >
+                  <ArtistLinks
+                    artist={currentTrack.artist}
+                    artistRefs={currentTrack.artistRefs}
+                  />
+                </MiniMarqueeText>
               </div>
             </div>
-          </button>
+          </div>
 
           {renderBarDownloadButton('mini')}
 

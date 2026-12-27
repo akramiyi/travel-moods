@@ -34,6 +34,7 @@ import { fetchLyricsCached } from '../utils/lyricsCache';
 import { CanvasVideoArt } from './CanvasVideoArt';
 import { romanizeLyricsText } from '../utils/romanizeLyrics';
 import { ScrubSeekSlider } from './ScrubSeekSlider';
+import { ArtistLinks } from './ArtistLinks';
 
 interface SyncedLine {
   time: number;
@@ -486,7 +487,13 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
             <h2 className="text-xl sm:text-2xl font-black truncate">{track.title}</h2>
-            <p className="text-sm text-white/75 truncate">{track.artist}</p>
+            <p className="text-sm text-white/75 truncate">
+              <ArtistLinks
+                artist={track.artist}
+                artistRefs={track.artistRefs}
+                onAfterNavigate={onClose}
+              />
+            </p>
           </div>
           <button
             type="button"

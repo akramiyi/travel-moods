@@ -173,6 +173,7 @@ import {
 import { fetchLyricsCached } from '../utils/lyricsCache';
 import { CanvasVideoArt } from './CanvasVideoArt';
 import { MiniMarqueeText } from './MiniMarqueeText';
+import { ArtistLinks, registerKnownArtistRefs, slugifyArtistName } from './ArtistLinks';
 
 const xaliSeedTracks: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
   id: `xali-${idx}`,
@@ -880,6 +881,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [savingPlaylistDetails, setSavingPlaylistDetails] = useState(false);
   const [openTrackMenuId, setOpenTrackMenuId] = useState<string | null>(null);
   const [openNpvMenu, setOpenNpvMenu] = useState<string | null>(null);
+  useEffect(() => {
+    if (!openTrackMenuId) return;
+    const close = () => setOpenTrackMenuId(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [openTrackMenuId]);
   useEffect(() => {
     if (!openNpvMenu) return;
     const close = () => setOpenNpvMenu(null);
@@ -1996,32 +2010,116 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       },
     ];
     setTopArtists(CURATED_ARTISTS);
+    registerKnownArtistRefs(CURATED_ARTISTS);
     fetchCatalogAlbums('hindi top', 8).then((albs) => {
       setTopAlbums(albs);
     });
   }, []);
 
-  const openArtistProfile = async (artistId: string) => {
+  const openArtistProfile = async (artistIdOrSlug: string, fallbackName?: string) => {
+    const rawKey = decodeURIComponent(String(artistIdOrSlug || '')).trim();
+    if (!rawKey && !fallbackName) return;
     closeAllSubViews();
     setDetailLoading(true);
-    setArtistVisibleCount(10);
+    setArtistVisibleCount(5);
     setArtistHasMore(true);
     artistSearchPageRef.current = 0;
-    const [data] = await Promise.all([
-      fetchArtistDetails(artistId),
-      user?.id ? isArtistFollowedInDb(user.id, artistId) : Promise.resolve(false),
-    ]);
-    if (user?.id) {
+
+    const lookupHint = (fallbackName || rawKey.replace(/-/g, ' ')).trim();
+    const combinedKnown = [...topArtists, ...likedArtists];
+    const directKnown = combinedKnown.find(
+      (a) =>
+        a.id === rawKey ||
+        (lookupHint && a.name.trim().toLowerCase() === lookupHint.toLowerCase())
+    );
+    const resolvedId = directKnown?.id || rawKey;
+
+    let data: ArtistProfileData | null = null;
+    if (resolvedId) {
+      data = await fetchArtistDetails(resolvedId).catch(() => null);
+    }
+
+    const isMissingOrEmpty =
+      !data ||
+      ((!data.topSongs || data.topSongs.length === 0) &&
+        (!data.name || data.name === 'Artist'));
+
+    if (isMissingOrEmpty && lookupHint) {
+      const catalogHits = await fetchCatalogArtists(lookupHint, 6).catch(
+        () => [] as CatalogArtist[]
+      );
+      const lowerHint = lookupHint.toLowerCase();
+      const bestHit =
+        catalogHits.find((a) => a.name.trim().toLowerCase() === lowerHint) ||
+        catalogHits[0];
+      if (bestHit?.id && bestHit.id !== resolvedId) {
+        data = await fetchArtistDetails(bestHit.id).catch(() => null);
+      }
+      if (!data || !data.topSongs || data.topSongs.length === 0) {
+        const sr = await searchMusicTracks(lookupHint, 15).catch(() => ({
+          tracks: [] as Track[],
+          albums: [] as CatalogAlbum[],
+          artists: [] as SearchArtistItem[],
+        }));
+        const matchedTracks = sr.tracks.filter((tr) =>
+          (tr.artist || '').toLowerCase().includes(lowerHint)
+        );
+        const fallbackTracks =
+          matchedTracks.length > 0 ? matchedTracks : sr.tracks.slice(0, 10);
+        const cover =
+          bestHit?.coverUrl ||
+          sr.artists?.[0]?.coverUrl ||
+          fallbackTracks[0]?.coverUrl ||
+          '';
+        data = {
+          id: bestHit?.id || resolvedId || slugifyArtistName(lookupHint),
+          name: bestHit?.name || sr.artists?.[0]?.name || lookupHint,
+          coverUrl: cover,
+          topSongs: fallbackTracks,
+          topAlbums: sr.albums?.slice(0, 8) || [],
+        };
+      }
+    }
+
+    if (data) {
+      registerKnownArtistRefs([
+        { id: data.id, name: data.name },
+        ...(data.topSongs || []).flatMap((t) => t.artistRefs || []),
+      ]);
+    }
+    if (user?.id && data?.id) {
+      await isArtistFollowedInDb(user.id, data.id).catch(() => false);
       setLikedArtists(readLocalFollowedArtists());
     }
     setSelectedArtist(data);
     setDetailLoading(false);
   };
 
+  const openArtistProfileRef = React.useRef(openArtistProfile);
+  openArtistProfileRef.current = openArtistProfile;
+
+  const openArtistProfileFromLink = useCallback(
+    (artistName: string, artistId?: string) => {
+      void openArtistProfileRef.current(artistId || artistName, artistName);
+    },
+    []
+  );
+
+  useEffect(() => {
+    const onOpenArtist = (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: string; name?: string }>).detail;
+      const target = detail?.id || detail?.name;
+      if (!target) return;
+      void openArtistProfileRef.current(target, detail?.name);
+    };
+    window.addEventListener('travel-moods-open-artist', onOpenArtist);
+    return () => window.removeEventListener('travel-moods-open-artist', onOpenArtist);
+  }, []);
+
   const handleLoadMoreArtistSongs = async () => {
     if (!selectedArtist || artistLoadingMore) return;
-    if (selectedArtist.topSongs.length >= artistVisibleCount + 10) {
-      setArtistVisibleCount((c) => c + 10);
+    if (selectedArtist.topSongs.length >= artistVisibleCount + 5) {
+      setArtistVisibleCount((c) => c + 5);
       return;
     }
     setArtistLoadingMore(true);
@@ -2726,6 +2824,28 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     feedbackMaps,
     userPreferences.preferredLanguages,
     isTrackAllowedByLanguages,
+  ]);
+
+  useEffect(() => {
+    registerKnownArtistRefs([
+      ...topArtists,
+      ...likedArtists,
+      ...apiTracks.flatMap((t) => t.artistRefs || []),
+      ...recommendedForTodayTracks.flatMap((t) => t.artistRefs || []),
+      ...followedArtistsTracks.flatMap((t) => t.artistRefs || []),
+      ...madeForYouTracks.flatMap((t) => t.artistRefs || []),
+      ...(searchResults || []).flatMap((t) => t.artistRefs || []),
+      ...searchArtists,
+    ]);
+  }, [
+    topArtists,
+    likedArtists,
+    apiTracks,
+    recommendedForTodayTracks,
+    followedArtistsTracks,
+    madeForYouTracks,
+    searchResults,
+    searchArtists,
   ]);
 
   const albumsFeaturingLikedSongs = useMemo(() => {
@@ -3676,7 +3796,15 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                               <p className={`text-sm font-semibold truncate ${isCurrent ? 'text-[#1ed760]' : 'text-white'}`}>
                                 {t.title}
                               </p>
-                              <p className="text-xs text-[#b3b3b3] truncate">Song • {t.artist}</p>
+                              <p className="text-xs text-[#b3b3b3] truncate">
+                                Song •{' '}
+                                <ArtistLinks
+                                  artist={t.artist}
+                                  artistRefs={t.artistRefs}
+                                  onOpenArtist={openArtistProfileFromLink}
+                                  onAfterNavigate={() => setShowSearchDropdown(false)}
+                                />
+                              </p>
                             </div>
                             <button
                               type="button"
@@ -4591,7 +4719,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                                 {top.title}
                               </h3>
                               <p className="text-xs sm:text-sm text-[#b3b3b3] mt-1 truncate">
-                                <span className="text-white/90 font-medium">Song</span> • {top.artist}
+                                <span className="text-white/90 font-medium">Song</span> •{' '}
+                                <ArtistLinks
+                                  artist={top.artist}
+                                  artistRefs={top.artistRefs}
+                                  onOpenArtist={openArtistProfileFromLink}
+                                />
                               </p>
                             </div>
                             <div className="absolute bottom-5 right-5 flex items-center gap-2">
@@ -4642,7 +4775,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                                 <p className={`text-sm font-semibold truncate ${isActive ? 'text-[#1ed760]' : 'text-white'}`}>
                                   {t.title}
                                 </p>
-                                <p className="text-xs text-[#b3b3b3] truncate">{t.artist}</p>
+                                <p className="text-xs text-[#b3b3b3] truncate">
+                                  <ArtistLinks
+                                    artist={t.artist}
+                                    artistRefs={t.artistRefs}
+                                    onOpenArtist={openArtistProfileFromLink}
+                                  />
+                                </p>
                               </div>
                               <button
                                 type="button"
@@ -4687,10 +4826,17 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     <h2 className="text-xl font-bold text-white tracking-tight">Movies &amp; Albums</h2>
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
                       {searchAlbums.map((alb) => (
-                        <button
+                        <div
                           key={`sr-alb-${alb.id}`}
-                          type="button"
+                          role="button"
+                          tabIndex={0}
                           onClick={() => openAlbumDetails(alb.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              openAlbumDetails(alb.id);
+                            }
+                          }}
                           className="p-3 rounded-lg bg-[#181818] hover:bg-[#282828] text-left transition-colors group cursor-pointer"
                         >
                           <div className="relative w-full aspect-square rounded-md overflow-hidden mb-3 bg-[#282828] shadow-lg">
@@ -4706,9 +4852,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           <p className="text-sm font-semibold text-white truncate">{alb.name}</p>
                           <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
                             {alb.year ? `${alb.year} • ` : ''}
-                            {alb.artist || 'Album'}
+                            {alb.artist ? (
+                              <ArtistLinks
+                                artist={alb.artist}
+                                onOpenArtist={openArtistProfileFromLink}
+                              />
+                            ) : (
+                              'Album'
+                            )}
                           </p>
-                        </button>
+                        </div>
                       ))}
                     </div>
                   </div>
@@ -4775,7 +4928,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                                 {t.title}
                               </p>
                               <p className="text-xs text-[#b3b3b3] truncate">
-                                {t.artist} {t.album ? `• ${t.album}` : ''}
+                                <ArtistLinks
+                                  artist={t.artist}
+                                  artistRefs={t.artistRefs}
+                                  onOpenArtist={openArtistProfileFromLink}
+                                />{' '}
+                                {t.album ? `• ${t.album}` : ''}
                               </p>
                             </div>
                             <button
@@ -5132,12 +5290,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     {recommendedForTodayTracks.slice(0, 10).map((t, idx) => {
                       const isActive = currentTrackId === t.id;
                       return (
-                        <button
+                        <div
                           key={`rec-today-${t.id}-${idx}`}
-                          type="button"
+                          role="button"
+                          tabIndex={0}
                           onClick={() =>
                             onPlayQueue(recommendedForTodayTracks, idx, 'Recommended for today')
                           }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onPlayQueue(recommendedForTodayTracks, idx, 'Recommended for today');
+                            }
+                          }}
                           className={`w-[144px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2 rounded-lg text-left transition-colors group cursor-pointer ${
                             isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
                           }`}
@@ -5159,8 +5324,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                             )}
                             <h3 className="font-bold text-sm text-white truncate flex-1">{t.title}</h3>
                           </div>
-                          <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
-                        </button>
+                          <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                            <ArtistLinks
+                              artist={t.artist}
+                              artistRefs={t.artistRefs}
+                              onOpenArtist={openArtistProfileFromLink}
+                            />
+                          </p>
+                        </div>
                       );
                     })}
                   </div>
@@ -5185,9 +5356,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               </div>
               <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
                 {albumsFeaturingLikedSongs.map((alb) => (
-                  <button
+                  <div
                     key={`liked-alb-${alb.id || alb.name}`}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={async () => {
                       if (alb.id) {
                         openAlbumDetails(alb.id);
@@ -5202,6 +5374,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       }
                       if (alb.tracks.length > 0) {
                         onPlayQueue(alb.tracks, 0, alb.name);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.currentTarget.click();
                       }
                     }}
                     className="w-[144px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2.5 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
@@ -5220,9 +5398,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     <h3 className="font-bold text-sm text-white truncate">{alb.name}</h3>
                     <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
                       {alb.year ? `${alb.year} • ` : ''}
-                      {alb.artist}
+                      {alb.artist ? (
+                        <ArtistLinks
+                          artist={alb.artist}
+                          onOpenArtist={openArtistProfileFromLink}
+                        />
+                      ) : null}
                     </p>
-                  </button>
+                  </div>
                 ))}
               </div>
             </section>
@@ -5286,7 +5469,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                             {t.title}
                           </h3>
                         </div>
-                        <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
+                        <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                          <ArtistLinks
+                            artist={t.artist}
+                            artistRefs={t.artistRefs}
+                            onOpenArtist={openArtistProfileFromLink}
+                          />
+                        </p>
                       </div>
                     );
                   })}
@@ -5368,12 +5557,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 {followedArtistsTracks.map((t, idx) => {
                   const isActive = currentTrackId === t.id;
                   return (
-                    <button
+                    <div
                       key={`fol-art-trk-${t.id}-${idx}`}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() =>
                         onPlayQueue(followedArtistsTracks, idx, 'From artists you follow')
                       }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onPlayQueue(followedArtistsTracks, idx, 'From artists you follow');
+                        }
+                      }}
                       className={`w-[144px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2.5 rounded-lg text-left transition-colors group cursor-pointer ${
                         isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
                       }`}
@@ -5395,8 +5591,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         )}
                         <h3 className="font-bold text-sm text-white truncate flex-1">{t.title}</h3>
                       </div>
-                      <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
-                    </button>
+                      <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                        <ArtistLinks
+                          artist={t.artist}
+                          artistRefs={t.artistRefs}
+                          onOpenArtist={openArtistProfileFromLink}
+                        />
+                      </p>
+                    </div>
                   );
                 })}
               </div>
@@ -5439,10 +5641,17 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   {madeForYouTracks.map((t, idx) => {
                     const isActive = currentTrackId === t.id;
                     return (
-                      <button
+                      <div
                         key={`mfy-trk-${t.id}-${idx}`}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => onPlayQueue(madeForYouTracks, idx, 'Made for you')}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onPlayQueue(madeForYouTracks, idx, 'Made for you');
+                          }
+                        }}
                         className={`w-[144px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2.5 rounded-lg text-left transition-colors group cursor-pointer ${
                           isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
                         }`}
@@ -5464,8 +5673,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           )}
                           <h3 className="font-bold text-sm text-white truncate flex-1">{t.title}</h3>
                         </div>
-                        <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
-                      </button>
+                        <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                          <ArtistLinks
+                            artist={t.artist}
+                            artistRefs={t.artistRefs}
+                            onOpenArtist={openArtistProfileFromLink}
+                          />
+                        </p>
+                      </div>
                     );
                   })}
                 </div>
@@ -5497,10 +5712,17 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               ) : topAlbums.length > 0 ? (
                 <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
                   {topAlbums.map((alb) => (
-                    <button
+                    <div
                       key={alb.id}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() => openAlbumDetails(alb.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openAlbumDetails(alb.id);
+                        }
+                      }}
                       className="w-[144px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2.5 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
                     >
                       <div className="relative w-full aspect-square rounded-md overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
@@ -5517,9 +5739,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       <h3 className="font-bold text-sm text-white truncate">{alb.name}</h3>
                       <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
                         {alb.year ? `${alb.year} • ` : ''}
-                        {alb.artist}
+                        {alb.artist ? (
+                          <ArtistLinks
+                            artist={alb.artist}
+                            onOpenArtist={openArtistProfileFromLink}
+                          />
+                        ) : null}
                       </p>
-                    </button>
+                    </div>
                   ))}
                 </div>
               ) : (
@@ -5612,12 +5839,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   {recentSongs.slice(0, recentLimit).map((t, idx) => {
                     const isActive = currentTrackId === t.id;
                     return (
-                      <button
+                      <div
                         key={t.id}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() =>
                           onPlayQueue(recentSongs, idx, t.audioUrl ? 'bgradio' : 'xali')
                         }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onPlayQueue(recentSongs, idx, t.audioUrl ? 'bgradio' : 'xali');
+                          }
+                        }}
                         className={`w-[116px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2.5 rounded-lg text-left transition-colors group cursor-pointer ${
                           isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
                         }`}
@@ -5641,8 +5875,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                             {t.title}
                           </h3>
                         </div>
-                        <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
-                      </button>
+                        <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                          <ArtistLinks
+                            artist={t.artist}
+                            artistRefs={t.artistRefs}
+                            onOpenArtist={openArtistProfileFromLink}
+                          />
+                        </p>
+                      </div>
                     );
                   })}
                 </div>
@@ -6069,7 +6309,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   alwaysScroll
                   title={activeTrack.artist}
                   className="text-[13px] font-medium text-[#B3B3B3] mt-0.5"
-                />
+                >
+                  <ArtistLinks
+                    artist={activeTrack.artist}
+                    artistRefs={activeTrack.artistRefs}
+                    onOpenArtist={openArtistProfileFromLink}
+                  />
+                </MiniMarqueeText>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <div className="relative group/sharebtn">
@@ -6314,16 +6560,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
               const handleOpenPrimaryArtist = async () => {
                 if (matchedArtist) {
-                  openArtistProfile(matchedArtist.id);
+                  openArtistProfile(matchedArtist.id, matchedArtist.name);
                   return;
                 }
-                const res = await searchMusicTracks(primaryArtist, 4).catch(() => ({
-                  artists: [] as SearchArtistItem[],
-                }));
-                const hit = res.artists?.[0];
-                if (hit?.id) {
-                  openArtistProfile(hit.id);
-                }
+                await openArtistProfile(resolvedArtistId, primaryArtist);
               };
 
               const handleFollowPrimary = async () => {
@@ -6377,13 +6617,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     </div>
                     <div className="p-3.5 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void handleOpenPrimaryArtist()}
-                          className="text-sm font-bold text-white truncate hover:underline cursor-pointer text-left min-w-0"
-                        >
-                          {primaryArtist}
-                        </button>
+                        <ArtistLinks
+                          artist={primaryArtist}
+                          artistRefs={
+                            matchedArtist?.id
+                              ? [
+                                  { id: matchedArtist.id, name: primaryArtist },
+                                  ...(activeTrack.artistRefs || []),
+                                ]
+                              : activeTrack.artistRefs
+                          }
+                          onOpenArtist={openArtistProfileFromLink}
+                          className="text-sm font-bold text-white truncate min-w-0 block"
+                        />
                         <button
                           type="button"
                           onClick={() => void handleFollowPrimary()}
@@ -6448,9 +6694,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                               key={`npv-${qMenuKey}`}
                               className="relative flex items-center gap-1 p-1.5 -mx-1.5 rounded-md hover:bg-white/[0.14] transition-colors duration-150 group/qitem"
                             >
-                              <button
-                                type="button"
+                              <div
+                                role="button"
+                                tabIndex={0}
                                 onClick={playQueued}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    playQueued();
+                                  }
+                                }}
                                 className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
                               >
                                 <div className="relative w-10 h-10 rounded overflow-hidden shrink-0 bg-[#282828]">
@@ -6469,10 +6722,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                                     {queuedTrack.title}
                                   </p>
                                   <p className="text-[11px] text-[#B3B3B3] truncate">
-                                    {queuedTrack.artist}
+                                    <ArtistLinks
+                                      artist={queuedTrack.artist}
+                                      artistRefs={queuedTrack.artistRefs}
+                                      onOpenArtist={openArtistProfileFromLink}
+                                    />
                                   </p>
                                 </div>
-                              </button>
+                              </div>
 
                               <div className="relative group/qmore shrink-0">
                                 <button
@@ -6566,7 +6823,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                             className="flex items-center justify-between gap-2"
                           >
                             <div className="min-w-0">
-                              <p className="text-xs font-bold text-white truncate">{artistName}</p>
+                              <p className="text-xs font-bold text-white truncate">
+                                <ArtistLinks
+                                  artist={artistName}
+                                  artistRefs={activeTrack.artistRefs}
+                                  onOpenArtist={openArtistProfileFromLink}
+                                />
+                              </p>
                               <p className="text-[11px] text-[#B3B3B3]">
                                 {i === 0 ? 'Main Artist' : 'Featured Artist'}
                               </p>
@@ -6731,10 +6994,17 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         <h4 className="text-xs font-bold uppercase tracking-wider text-white/60">Songs</h4>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                           {searchResults.map((t, idx) => (
-                            <button
+                            <div
                               key={`sr-${t.id}-${idx}`}
-                              type="button"
+                              role="button"
+                              tabIndex={0}
                               onClick={() => onPlayQueue([t], 0, `Search: ${activeQuery}`)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  onPlayQueue([t], 0, `Search: ${activeQuery}`);
+                                }
+                              }}
                               className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 flex items-center gap-3 text-left cursor-pointer"
                             >
                               <img
@@ -6744,10 +7014,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                               />
                               <div className="min-w-0 flex-1">
                                 <p className="text-xs sm:text-sm font-bold text-white truncate">{t.title}</p>
-                                <p className="text-[11px] text-slate-400 truncate">{t.artist}</p>
+                                <p className="text-[11px] text-slate-400 truncate">
+                                  <ArtistLinks
+                                    artist={t.artist}
+                                    artistRefs={t.artistRefs}
+                                    onOpenArtist={openArtistProfileFromLink}
+                                  />
+                                </p>
                               </div>
                               <Play className="w-4 h-4 text-white/70 shrink-0" />
-                            </button>
+                            </div>
                           ))}
                         </div>
                       </div>
@@ -7778,12 +8054,20 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 </div>
                 <div className="space-y-1">
                   {selectedCollection.tracks.map((t, idx) => (
-                    <button
+                    <div
                       key={`${t.id}-${idx}`}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() => {
                         onPlayQueue(selectedCollection.tracks, idx, selectedCollection.name);
                         setSelectedCollection(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onPlayQueue(selectedCollection.tracks, idx, selectedCollection.name);
+                          setSelectedCollection(null);
+                        }
                       }}
                       className="w-full flex items-center gap-3 p-2.5 rounded-md hover:bg-white/10 text-left cursor-pointer"
                     >
@@ -7795,10 +8079,17 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       />
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-semibold text-white truncate">{t.title}</p>
-                        <p className="text-xs text-[#b3b3b3] truncate">{t.artist}</p>
+                        <p className="text-xs text-[#b3b3b3] truncate">
+                          <ArtistLinks
+                            artist={t.artist}
+                            artistRefs={t.artistRefs}
+                            onOpenArtist={openArtistProfileFromLink}
+                            onAfterNavigate={() => setSelectedCollection(null)}
+                          />
+                        </p>
                       </div>
                       <span className="text-xs font-mono text-[#b3b3b3]">{t.duration}</span>
-                    </button>
+                    </div>
                   ))}
                 </div>
               </>
@@ -7868,51 +8159,223 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     </div>
                   </div>
                 </div>
-                <div className="space-y-1">
-                  {selectedArtist.topSongs.slice(0, artistVisibleCount).map((t, idx) => {
-                    const isActive = currentTrackId === t.id;
-                    return (
-                      <button
-                        key={`${t.id}-${idx}`}
-                        type="button"
-                        onClick={() => {
-                          onPlayQueue(selectedArtist.topSongs, idx, selectedArtist.name, {
-                            artistScope: selectedArtist.name,
-                          });
-                        }}
-                        className={`w-full flex items-center gap-3 p-2.5 rounded-md hover:bg-white/10 text-left cursor-pointer transition-colors ${
-                          isActive ? 'bg-white/10' : ''
-                        }`}
-                      >
-                        <span className={`w-5 text-xs font-mono text-right ${isActive ? 'text-[#1ed760]' : 'text-[#b3b3b3]'}`}>
-                          {idx + 1}
-                        </span>
-                        <img
-                          src={t.coverUrl || '/pwa-512x512.png'}
-                          alt={t.title}
-                          className="w-10 h-10 rounded object-cover"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className={`text-sm font-semibold truncate ${isActive ? 'text-[#1ed760]' : 'text-white'}`}>
-                            {t.title}
-                          </p>
-                          <p className="text-xs text-[#b3b3b3] truncate">{t.artist || t.album}</p>
+                <div className="space-y-3">
+                  <h4 className="text-xl font-bold text-white tracking-tight pt-1">Popular</h4>
+                  <div className="space-y-0.5">
+                    {selectedArtist.topSongs.slice(0, artistVisibleCount).map((t, idx) => {
+                      const isActive = currentTrackId === t.id;
+                      const isLiked = likedSongs.some((x) => isSameTrack(x, t));
+                      const artMenuKey = `art-${t.track_id || t.id}-${idx}`;
+                      const isMenuOpen = openTrackMenuId === artMenuKey;
+                      const playRow = () => {
+                        onPlayQueue(selectedArtist.topSongs, idx, selectedArtist.name, {
+                          artistScope: selectedArtist.name,
+                        });
+                      };
+                      return (
+                        <div
+                          key={`${t.id}-${idx}`}
+                          role="button"
+                          tabIndex={0}
+                          onClick={playRow}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              playRow();
+                            }
+                          }}
+                          className={`relative w-full grid grid-cols-[24px_40px_minmax(0,1fr)_auto] sm:grid-cols-[28px_40px_minmax(0,1fr)_110px_132px] items-center gap-3 px-2.5 py-2 rounded-md hover:bg-white/10 text-left cursor-pointer transition-colors group/artrow ${
+                            isActive ? 'bg-white/10' : ''
+                          }`}
+                        >
+                          <div className="w-6 flex items-center justify-center shrink-0">
+                            <span
+                              className={`text-sm font-medium tabular-nums group-hover/artrow:hidden ${
+                                isActive ? 'text-[#1ed760]' : 'text-[#b3b3b3]'
+                              }`}
+                            >
+                              {idx + 1}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={isActive && isPlaying ? `Pause ${t.title}` : `Play ${t.title}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (isActive) {
+                                  window.dispatchEvent(new CustomEvent('travel-moods-toggle-play'));
+                                } else {
+                                  playRow();
+                                }
+                              }}
+                              className="hidden group-hover/artrow:flex items-center justify-center text-white cursor-pointer"
+                            >
+                              {isActive && isPlaying ? (
+                                <Pause className="w-3.5 h-3.5 fill-current" />
+                              ) : (
+                                <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                              )}
+                            </button>
+                          </div>
+
+                          <img
+                            src={t.coverUrl || '/pwa-512x512.png'}
+                            alt={t.title}
+                            className="w-10 h-10 rounded object-cover bg-[#282828] shrink-0"
+                          />
+
+                          <div className="min-w-0">
+                            <p
+                              className={`text-sm font-semibold truncate ${
+                                isActive ? 'text-[#1ed760]' : 'text-white'
+                              }`}
+                            >
+                              {t.title}
+                            </p>
+                            <p className="text-xs text-[#b3b3b3] truncate">
+                              <ArtistLinks
+                                artist={t.artist || selectedArtist.name}
+                                artistRefs={t.artistRefs}
+                                onOpenArtist={openArtistProfileFromLink}
+                              />
+                            </p>
+                          </div>
+
+                          <span className="hidden sm:block text-right text-sm text-[#b3b3b3] tabular-nums truncate">
+                            {t.playCount && t.playCount > 0 ? t.playCount.toLocaleString('en-US') : '—'}
+                          </span>
+
+                          <div className="flex items-center justify-end gap-2.5 shrink-0">
+                            <button
+                              type="button"
+                              aria-label={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleLikeFromRow(t);
+                              }}
+                              className={`w-5 h-5 rounded-full flex items-center justify-center cursor-pointer transition-[opacity,color,transform] duration-150 hover:duration-[50ms] ease-[cubic-bezier(0.3,0,0,1)] hover:scale-[1.04] active:scale-95 ${
+                                isLiked
+                                  ? 'bg-[#1ed760] text-black opacity-100'
+                                  : 'border border-white/40 text-[#b3b3b3] hover:text-white hover:border-white opacity-0 group-hover/artrow:opacity-100 focus-visible:opacity-100'
+                              }`}
+                              title={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+                            >
+                              {isLiked ? (
+                                <Check className="w-3 h-3 stroke-[3]" />
+                              ) : (
+                                <Plus className="w-3 h-3" />
+                              )}
+                            </button>
+
+                            <span className="text-xs text-[#b3b3b3] tabular-nums w-10 text-right">
+                              {t.duration && t.duration !== '0:00' ? t.duration : '--:--'}
+                            </span>
+
+                            <button
+                              type="button"
+                              aria-label={`More options for ${t.title}`}
+                              aria-expanded={isMenuOpen}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenTrackMenuId(isMenuOpen ? null : artMenuKey);
+                              }}
+                              className={`p-1 rounded-full text-[#b3b3b3] hover:text-white hover:scale-[1.04] cursor-pointer transition-[opacity,color,transform] duration-150 hover:duration-[50ms] ease-[cubic-bezier(0.3,0,0,1)] ${
+                                isMenuOpen
+                                  ? 'opacity-100 text-white'
+                                  : 'opacity-70 sm:opacity-0 group-hover/artrow:opacity-100 focus-visible:opacity-100'
+                              }`}
+                              title="More options"
+                            >
+                              <MoreHorizontal className="w-4 h-4" />
+                            </button>
+                          </div>
+
+                          {isMenuOpen && (
+                            <div
+                              role="menu"
+                              onClick={(e) => e.stopPropagation()}
+                              className="absolute right-3 top-11 z-50 w-52 rounded-lg bg-[#282828] border border-white/10 shadow-2xl p-1 text-white text-xs"
+                            >
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenTrackMenuId(null);
+                                  toggleLikeFromRow(t);
+                                }}
+                                className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                              >
+                                <Heart className={`w-3.5 h-3.5 ${isLiked ? 'text-[#1ed760] fill-current' : ''}`} />
+                                <span>{isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenTrackMenuId(null);
+                                  handleSaveTrackToFirstPlaylist(t);
+                                }}
+                                className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                              >
+                                <ListPlus className="w-3.5 h-3.5" />
+                                <span>Add to My Playlist</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={async () => {
+                                  setOpenTrackMenuId(null);
+                                  const res = await searchMusicTracks(t.artist || t.title, 12);
+                                  if (res.tracks.length > 0) {
+                                    onPlayQueue(res.tracks, 0, `${t.title} Radio`);
+                                  }
+                                }}
+                                className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                              >
+                                <Radio className="w-3.5 h-3.5" />
+                                <span>Go to song radio</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={async () => {
+                                  setOpenTrackMenuId(null);
+                                  const ok = await copyShareLink(buildSongShareUrl(t, username || undefined));
+                                  setPlaylistToast(ok ? 'Song link copied!' : 'Copy failed');
+                                  window.setTimeout(() => setPlaylistToast(null), 1800);
+                                }}
+                                className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Copy song link</span>
+                              </button>
+                            </div>
+                          )}
                         </div>
-                        <span className="text-xs font-mono text-[#b3b3b3]">{t.duration}</span>
-                      </button>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
-                {artistHasMore && selectedArtist.topSongs.length > 0 && (
-                  <div className="flex justify-center pt-2">
-                    <button
-                      type="button"
-                      onClick={handleLoadMoreArtistSongs}
-                      disabled={artistLoadingMore}
-                      className="px-5 py-2 rounded-full border border-white/25 hover:border-white text-xs font-bold text-white hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-50"
-                    >
-                      {artistLoadingMore ? 'Loading...' : 'Load more'}
-                    </button>
+                {((artistHasMore && selectedArtist.topSongs.length > 0) || artistVisibleCount > 5) && (
+                  <div className="flex items-center gap-4 pt-1">
+                    {artistHasMore && selectedArtist.topSongs.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleLoadMoreArtistSongs}
+                        disabled={artistLoadingMore}
+                        className="text-xs font-bold text-[#b3b3b3] hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {artistLoadingMore ? 'Loading...' : 'See more'}
+                      </button>
+                    )}
+                    {artistVisibleCount > 5 && (
+                      <button
+                        type="button"
+                        onClick={() => setArtistVisibleCount(5)}
+                        className="text-xs font-bold text-[#b3b3b3] hover:text-white transition-colors cursor-pointer"
+                      >
+                        Show less
+                      </button>
+                    )}
                   </div>
                 )}
                 {selectedArtist.topAlbums && selectedArtist.topAlbums.length > 0 && (
@@ -8220,10 +8683,17 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                                     </p>
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                                       {u.recent_tracks.map((rt, rIdx) => (
-                                        <button
+                                        <div
                                           key={`${rt.id}-${rIdx}`}
-                                          type="button"
+                                          role="button"
+                                          tabIndex={0}
                                           onClick={() => onPlayQueue(u.recent_tracks, rIdx, 'bgradio')}
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter' || e.key === ' ') {
+                                              e.preventDefault();
+                                              onPlayQueue(u.recent_tracks, rIdx, 'bgradio');
+                                            }
+                                          }}
                                           className="flex items-center gap-2.5 p-1.5 rounded-md bg-white/5 hover:bg-white/10 text-left cursor-pointer"
                                         >
                                           <img
@@ -8233,9 +8703,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                                           />
                                           <div className="min-w-0 flex-1">
                                             <p className="text-xs font-semibold text-white truncate">{rt.title}</p>
-                                            <p className="text-[10px] text-[#b3b3b3] truncate">{rt.artist}</p>
+                                            <p className="text-[10px] text-[#b3b3b3] truncate">
+                                              <ArtistLinks
+                                                artist={rt.artist}
+                                                artistRefs={rt.artistRefs}
+                                                onOpenArtist={openArtistProfileFromLink}
+                                                onAfterNavigate={() => setShowAdminUsersView(false)}
+                                              />
+                                            </p>
                                           </div>
-                                        </button>
+                                        </div>
                                       ))}
                                     </div>
                                   </div>
@@ -8614,7 +9091,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         {publicProfile.currentTrack.title}
                       </p>
                       <p className="text-xs text-[#b3b3b3] truncate">
-                        {publicProfile.currentTrack.artist}
+                        <ArtistLinks
+                          artist={publicProfile.currentTrack.artist}
+                          artistRefs={publicProfile.currentTrack.artistRefs}
+                          onOpenArtist={openArtistProfileFromLink}
+                          onAfterNavigate={() => setPublicProfile(null)}
+                        />
                       </p>
                     </div>
                     <button
@@ -8768,9 +9250,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           isActive ? 'bg-white/10' : ''
                         }`}
                       >
-                        <button
-                          type="button"
+                        <div
+                          role="button"
+                          tabIndex={0}
                           onClick={() => onPlayQueue(qTracks, idx, 'Downloaded')}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onPlayQueue(qTracks, idx, 'Downloaded');
+                            }
+                          }}
                           className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
                         >
                           <span className="w-6 text-xs font-mono text-[#b3b3b3] text-right shrink-0">
@@ -8786,11 +9275,15 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                               {ot.title}
                             </p>
                             <p className="text-xs text-[#b3b3b3] truncate">
-                              {ot.artist}
+                              <ArtistLinks
+                                artist={ot.artist}
+                                onOpenArtist={openArtistProfileFromLink}
+                                onAfterNavigate={() => setShowDownloadedView(false)}
+                              />
                               {ot.fileSize ? ` • ${(ot.fileSize / (1024 * 1024)).toFixed(1)} MB` : ''}
                             </p>
                           </div>
-                        </button>
+                        </div>
                         <button
                           type="button"
                           aria-label={`Remove ${ot.title} offline download`}
@@ -8867,10 +9360,17 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 {likedSongs.map((t, idx) => {
                   const isActive = currentTrackId === t.id;
                   return (
-                    <button
+                    <div
                       key={`liked-${t.id}-${idx}`}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() => onPlayQueue(likedSongs, idx, 'Liked Songs')}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onPlayQueue(likedSongs, idx, 'Liked Songs');
+                        }
+                      }}
                       className={`w-full flex items-center gap-3 p-2.5 rounded-md hover:bg-white/10 text-left cursor-pointer transition-colors ${
                         isActive ? 'bg-white/10' : ''
                       }`}
@@ -8887,12 +9387,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         <p className={`text-sm font-semibold truncate ${isActive ? 'text-[#1ed760]' : 'text-white'}`}>
                           {t.title}
                         </p>
-                        <p className="text-xs text-[#b3b3b3] truncate">{t.artist}</p>
+                        <p className="text-xs text-[#b3b3b3] truncate">
+                          <ArtistLinks
+                            artist={t.artist}
+                            artistRefs={t.artistRefs}
+                            onOpenArtist={openArtistProfileFromLink}
+                            onAfterNavigate={() => setShowLikedView(false)}
+                          />
+                        </p>
                       </div>
                       <span className="text-xs font-mono text-[#b3b3b3] shrink-0">
                         {t.duration || ''}
                       </span>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -8936,12 +9443,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 {recommendedForTodayTracks.map((t, idx) => {
                   const isActive = currentTrackId === t.id;
                   return (
-                    <button
+                    <div
                       key={`exp-rec-${t.id}-${idx}`}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() =>
                         onPlayQueue(recommendedForTodayTracks, idx, 'Recommended for today')
                       }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onPlayQueue(recommendedForTodayTracks, idx, 'Recommended for today');
+                        }
+                      }}
                       className={`p-3 rounded-lg text-left transition-colors group cursor-pointer ${
                         isActive ? 'bg-[#1c251e] ring-1 ring-[#1ed760]/45' : 'hover:bg-[#1f1f1f]'
                       }`}
@@ -8953,8 +9467,15 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         </span>
                       </div>
                       <h3 className="font-semibold text-sm text-white truncate">{t.title}</h3>
-                      <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
-                    </button>
+                      <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                        <ArtistLinks
+                          artist={t.artist}
+                          artistRefs={t.artistRefs}
+                          onOpenArtist={openArtistProfileFromLink}
+                          onAfterNavigate={() => setExpandedShelf(null)}
+                        />
+                      </p>
+                    </div>
                   );
                 })}
               </div>
@@ -8963,9 +9484,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             {expandedShelf === 'liked-albums' && (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
                 {albumsFeaturingLikedSongs.map((alb) => (
-                  <button
+                  <div
                     key={`exp-la-${alb.id || alb.name}`}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={async () => {
                       setExpandedShelf(null);
                       if (alb.id) {
@@ -8983,6 +9505,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         onPlayQueue(alb.tracks, 0, alb.name);
                       }
                     }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.currentTarget.click();
+                      }
+                    }}
                     className="p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
                   >
                     <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
@@ -8992,8 +9520,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       </span>
                     </div>
                     <h3 className="font-semibold text-sm text-white truncate">{alb.name}</h3>
-                    <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{alb.artist}</p>
-                  </button>
+                    <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                      {alb.artist ? (
+                        <ArtistLinks
+                          artist={alb.artist}
+                          onOpenArtist={openArtistProfileFromLink}
+                          onAfterNavigate={() => setExpandedShelf(null)}
+                        />
+                      ) : null}
+                    </p>
+                  </div>
                 ))}
               </div>
             )}
@@ -9003,12 +9539,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 {popularSongs.map((t, idx) => {
                   const isActive = currentTrackId === t.id;
                   return (
-                    <button
+                    <div
                       key={`exp-pop-${t.id}-${idx}`}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() =>
                         onPlayQueue(popularSongs, idx, apiTracks.length > 0 ? 'bgradio' : 'default')
                       }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onPlayQueue(popularSongs, idx, apiTracks.length > 0 ? 'bgradio' : 'default');
+                        }
+                      }}
                       className={`p-3 rounded-lg text-left transition-colors group cursor-pointer ${
                         isActive ? 'bg-[#1c251e] ring-1 ring-[#1ed760]/45' : 'hover:bg-[#1f1f1f]'
                       }`}
@@ -9027,8 +9570,15 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           {t.title}
                         </h3>
                       </div>
-                      <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
-                    </button>
+                      <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                        <ArtistLinks
+                          artist={t.artist}
+                          artistRefs={t.artistRefs}
+                          onOpenArtist={openArtistProfileFromLink}
+                          onAfterNavigate={() => setExpandedShelf(null)}
+                        />
+                      </p>
+                    </div>
                   );
                 })}
               </div>
@@ -9038,12 +9588,20 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
                 {topAlbums.length > 0
                   ? topAlbums.map((alb) => (
-                      <button
+                      <div
                         key={`exp-alb-${alb.id}`}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => {
                           setExpandedShelf(null);
                           openAlbumDetails(alb.id);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setExpandedShelf(null);
+                            openAlbumDetails(alb.id);
+                          }
                         }}
                         className="p-3 rounded-lg hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
                       >
@@ -9059,8 +9617,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           </span>
                         </div>
                         <h3 className="font-semibold text-sm text-white truncate">{alb.name}</h3>
-                        <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{alb.artist}</p>
-                      </button>
+                        <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                          {alb.artist ? (
+                            <ArtistLinks
+                              artist={alb.artist}
+                              onOpenArtist={openArtistProfileFromLink}
+                              onAfterNavigate={() => setExpandedShelf(null)}
+                            />
+                          ) : null}
+                        </p>
+                      </div>
                     ))
                   : albumGrid.map((alb) => (
                       <button
@@ -9264,19 +9830,32 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                                   </span>
                                 </button>
 
-                                <button
-                                  type="button"
+                                <div
+                                  role="button"
+                                  tabIndex={0}
                                   onClick={() => onPlayQueue(recentSongs, idx, t.audioUrl ? 'bgradio' : 'xali')}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      onPlayQueue(recentSongs, idx, t.audioUrl ? 'bgradio' : 'xali');
+                                    }
+                                  }}
                                   className="min-w-0 flex-1 text-left cursor-pointer"
                                 >
                                   <p className={`text-sm font-semibold truncate ${isActive ? 'text-[#1ed760]' : 'text-white'}`}>
                                     {t.title}
                                   </p>
                                   <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
-                                    Song • {t.artist}
+                                    Song •{' '}
+                                    <ArtistLinks
+                                      artist={t.artist}
+                                      artistRefs={t.artistRefs}
+                                      onOpenArtist={openArtistProfileFromLink}
+                                      onAfterNavigate={() => setExpandedShelf(null)}
+                                    />
                                     {timeLabel ? ` • ${timeLabel}` : ''}
                                   </p>
-                                </button>
+                                </div>
 
                                 <div className="flex items-center gap-2 shrink-0">
                                   <button
@@ -9389,12 +9968,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             ) : (
               <div className="space-y-1">
                 {sharedPlaylistView.tracks.map((t, idx) => (
-                  <button
+                  <div
                     key={`sh-${t.id}-${idx}`}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() =>
                       onPlayQueue(sharedPlaylistView.tracks, idx, sharedPlaylistView.name)
                     }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onPlayQueue(sharedPlaylistView.tracks, idx, sharedPlaylistView.name);
+                      }
+                    }}
                     className="w-full flex items-center gap-3 p-2.5 rounded-md hover:bg-white/10 text-left cursor-pointer"
                   >
                     <span className="w-5 text-xs font-mono text-[#b3b3b3] text-right">
@@ -9407,9 +9993,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     />
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-white truncate">{t.title}</p>
-                      <p className="text-xs text-[#b3b3b3] truncate">{t.artist}</p>
+                      <p className="text-xs text-[#b3b3b3] truncate">
+                        <ArtistLinks
+                          artist={t.artist}
+                          artistRefs={t.artistRefs}
+                          onOpenArtist={openArtistProfileFromLink}
+                          onAfterNavigate={() => setSharedPlaylistView(null)}
+                        />
+                      </p>
                     </div>
-                  </button>
+                  </div>
                 ))}
               </div>
             )}
@@ -9638,9 +10231,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         <Play className="w-3.5 h-3.5 fill-current hidden group-hover:block text-white" />
                       </button>
 
-                      <button
-                        type="button"
+                      <div
+                        role="button"
+                        tabIndex={0}
                         onClick={() => onPlayQueue(activeCustomPlaylist.tracks, idx, activeCustomPlaylist.name)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onPlayQueue(activeCustomPlaylist.tracks, idx, activeCustomPlaylist.name);
+                          }
+                        }}
                         className="flex items-center gap-3 min-w-0 text-left cursor-pointer"
                       >
                         <img
@@ -9650,9 +10250,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         />
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-semibold text-white truncate">{t.title}</p>
-                          <p className="text-xs text-[#b3b3b3] truncate">{t.artist}</p>
+                          <p className="text-xs text-[#b3b3b3] truncate">
+                            <ArtistLinks
+                              artist={t.artist}
+                              artistRefs={t.artistRefs}
+                              onOpenArtist={openArtistProfileFromLink}
+                              onAfterNavigate={() => setActivePlaylistId(null)}
+                            />
+                          </p>
                         </div>
-                      </button>
+                      </div>
 
                       <span className="hidden sm:block text-xs text-[#b3b3b3] truncate">
                         {t.album || 'Single'}
@@ -9840,7 +10447,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       />
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-semibold text-white truncate">{t.title}</p>
-                        <p className="text-xs text-[#b3b3b3] truncate">{t.artist}</p>
+                        <p className="text-xs text-[#b3b3b3] truncate">
+                          <ArtistLinks
+                            artist={t.artist}
+                            artistRefs={t.artistRefs}
+                            onOpenArtist={openArtistProfileFromLink}
+                            onAfterNavigate={() => setActivePlaylistId(null)}
+                          />
+                        </p>
                       </div>
                       <button
                         type="button"
@@ -9930,7 +10544,17 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       />
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-semibold text-white truncate">{t.title}</p>
-                        <p className="text-[11px] text-[#b3b3b3] truncate">{t.artist}</p>
+                        <p className="text-[11px] text-[#b3b3b3] truncate">
+                          <ArtistLinks
+                            artist={t.artist}
+                            artistRefs={t.artistRefs}
+                            onOpenArtist={openArtistProfileFromLink}
+                            onAfterNavigate={() => {
+                              setShowAddToPlaylist(false);
+                              setActivePlaylistId(null);
+                            }}
+                          />
+                        </p>
                       </div>
                       <button
                         type="button"
@@ -10153,629 +10777,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 <div className="min-w-0 flex-1">
                   <p className="text-[15px] font-bold text-white leading-snug">Collaborative playlist</p>
                   <p className="text-xs text-[#b3b3b3]">Create a playlist together with friends</p>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setShowCreateSheet(false);
-                  if (!requireAuth('Please sign up or sign in to import playlists.')) return;
-                  setImportPlaylistName('');
-                  setImportRawText('');
-                  setImportStatusMsg(null);
-                  setShowImportModal(true);
-                }}
-                className="w-full flex items-center gap-3.5 p-2 rounded-xl hover:bg-white/10 active:bg-white/15 text-left cursor-pointer transition-colors [-webkit-tap-highlight-color:transparent]"
-              >
-                <span className="w-12 h-12 rounded-full bg-[#3e3e3e] flex items-center justify-center shrink-0">
-                  <Upload className="w-5 h-5 text-white" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[15px] font-bold text-white leading-snug">Blend / Import playlist</p>
-                  <p className="text-xs text-[#b3b3b3]">Combine or import Travel Moods JSON &amp; song lists</p>
-                </div>
-              </button>
-            </div>
-
-            <div className="hidden lg:flex justify-end pr-1">
-              <button
-                type="button"
-                aria-label="Close create sheet"
-                onClick={() => setShowCreateSheet(false)}
-                className="w-12 h-12 rounded-full bg-white text-black shadow-2xl flex items-center justify-center cursor-pointer active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent]"
-              >
-                <X className="w-6 h-6 stroke-[2.3]" />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Playlist JSON / Song List Import Modal */}
-      {showImportModal && (
-        <div
-          onClick={() => setShowImportModal(false)}
-          className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
-        >
-          <form
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (!requireAuth('Please sign up or sign in to import playlists.')) return;
-              if (!importRawText.trim() || importingPlaylist) return;
-              setImportingPlaylist(true);
-              setImportStatusMsg('Parsing & resolving tracks...');
-              try {
-                const parsed = parsePlaylistImportInput(
-                  importRawText,
-                  importPlaylistName.trim() || 'Imported Mix'
-                );
-                const finalName = importPlaylistName.trim() || parsed.name;
-                const { resolved, unresolved } =
-                  parsed.textQueries.length > 0
-                    ? await resolveImportedQueries(parsed.textQueries)
-                    : { resolved: [], unresolved: [] };
-                const combined = [...parsed.tracks, ...resolved];
-                if (combined.length === 0) {
-                  setImportStatusMsg('No playable tracks found in input.');
-                  setImportingPlaylist(false);
-                  return;
-                }
-                let created: CustomPlaylist | null = await createPlaylistInDb(user!.id, finalName);
-                if (!created) {
-                  created = { id: `pl-${Date.now()}`, name: finalName, description: parsed.description, tracks: [] };
-                }
-                created.tracks = combined;
-                for (const trk of combined) {
-                  void addTrackToPlaylistInDb(user!.id, created.id, trk);
-                }
-                setCustomPlaylists((prev) => {
-                  const next = [created!, ...prev];
-                  try {
-                    localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(next));
-                  } catch {
-                    // Ignore
-                  }
-                  return next;
-                });
-                setShowImportModal(false);
-                setActivePlaylistId(created.id);
-                const msg =
-                  unresolved.length > 0
-                    ? `Imported ${combined.length} tracks (${unresolved.length} unmatched)`
-                    : `Imported ${combined.length} tracks into "${finalName}"!`;
-                setPlaylistToast(msg);
-                window.setTimeout(() => setPlaylistToast(null), 3200);
-              } catch {
-                setImportStatusMsg('Import failed — check JSON format or song titles.');
-              } finally {
-                setImportingPlaylist(false);
-              }
-            }}
-            className="w-full max-w-md rounded-2xl bg-[#181818] border border-white/15 p-5 space-y-4 shadow-2xl"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-white">Import Playlist</h3>
-              <button
-                type="button"
-                onClick={() => setShowImportModal(false)}
-                className="p-1.5 rounded-full hover:bg-white/10 text-white/70 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="space-y-2">
-              <input
-                type="text"
-                value={importPlaylistName}
-                onChange={(e) => setImportPlaylistName(e.target.value)}
-                placeholder="Playlist name (optional for JSON)"
-                className="w-full rounded-lg bg-[#242424] border border-white/15 px-3 py-2 text-sm text-white placeholder:text-white/40 focus:outline-none focus:border-[#1ed760]"
-              />
-              <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer">
-                <Upload className="w-3.5 h-3.5" />
-                <span>Load .json or .txt file</span>
-                <input
-                  type="file"
-                  accept=".json,.txt"
-                  className="hidden"
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    const text = await file.text();
-                    setImportRawText(text);
-                    if (!importPlaylistName) {
-                      setImportPlaylistName(file.name.replace(/\.(json|txt)$/i, ''));
-                    }
-                  }}
-                />
-              </label>
-              <textarea
-                rows={6}
-                value={importRawText}
-                onChange={(e) => setImportRawText(e.target.value)}
-                placeholder={"Paste exported Travel Moods JSON OR one song per line:\nKesariya - Arijit Singh\nTum Hi Ho\nApna Bana Le"}
-                className="w-full rounded-lg bg-[#242424] border border-white/15 p-3 text-xs font-mono text-white placeholder:text-white/40 focus:outline-none focus:border-[#1ed760]"
-              />
-            </div>
-            {importStatusMsg && (
-              <p className="text-xs font-mono text-emerald-300">{importStatusMsg}</p>
-            )}
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowImportModal(false)}
-                className="px-4 py-2 rounded-full border border-white/20 text-xs font-bold text-white hover:bg-white/10 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={importingPlaylist || !importRawText.trim()}
-                className="px-5 py-2 rounded-full bg-[#1ed760] hover:brightness-110 disabled:opacity-50 text-black text-xs font-bold cursor-pointer"
-              >
-                {importingPlaylist ? 'Importing...' : 'Import'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Pic-3 Style "Give your playlist a name" Modal */}
-      {showNamePrompt && (
-        <div
-          onClick={() => setShowNamePrompt(false)}
-          className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-md flex items-center justify-center p-6"
-        >
-          <form
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
-              const name = newPlaylistName.trim();
-              if (!name) return;
-              setShowNamePrompt(false);
-              setNewPlaylistName('');
-              let created: CustomPlaylist | null = await createPlaylistInDb(user!.id, name);
-              if (!created) created = { id: `pl-${Date.now()}`, name, tracks: [] };
-              setCustomPlaylists((prev) => {
-                const next = [created!, ...prev];
-                try {
-                  localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(next));
-                } catch {
-                  // Ignore
-                }
-                return next;
-              });
-              setActivePlaylistId(created.id);
-            }}
-            className="w-full max-w-sm text-center space-y-6"
-          >
-            <h3 className="text-xl font-bold text-white">Give your playlist a name</h3>
-            <input
-              type="text"
-              autoFocus
-              value={newPlaylistName}
-              onChange={(e) => setNewPlaylistName(e.target.value)}
-              className="w-full bg-transparent border-b-2 border-white/40 focus:border-white text-center text-2xl font-bold text-white py-2 focus:outline-none"
-            />
-            <div className="flex items-center justify-center gap-4">
-              <button
-                type="button"
-                onClick={() => setShowNamePrompt(false)}
-                className="px-6 py-2.5 rounded-full border border-white/30 text-sm font-bold text-white hover:bg-white/10 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-7 py-2.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black text-sm font-bold cursor-pointer"
-              >
-                Create
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {user && (
-        <OnboardingModal
-          isOpen={showOnboardingModal}
-          userId={user.id}
-          mode={onboardingMode}
-          initialPreferences={userPreferences}
-          initialFollowedArtists={likedArtists.map((a) => ({
-            id: a.id,
-            name: a.name,
-            coverUrl: a.coverUrl || '',
-            role: a.role || 'Artist',
-          }))}
-          onClose={() => {
-            if (onboardingMode === 'onboarding' && user?.id) {
-              onboardingDismissedSessionRef.current = user.id;
-            }
-            setShowOnboardingModal(false);
-          }}
-          onComplete={({ preferences, followedArtists }) => {
-            setUserPreferences(preferences);
-            setLikedArtists(followedArtists);
-            setShowOnboardingModal(false);
-            void loadInitialMusic(selectedVibe, preferences.preferredLanguages);
-            void refreshPersonalizedShelves(preferences, followedArtists, true, true);
-            const primaryLang = preferences.preferredLanguages[0] || 'hindi';
-            fetchCatalogAlbums(`${primaryLang} top`, 8).then((albs) => {
-              if (albs.length > 0) setTopAlbums(albs);
-            });
-            setPlaylistToast('Your music taste has been personalized!');
-            window.setTimeout(() => setPlaylistToast(null), 2400);
-          }}
-        />
-      )}
-
-      {/* Spotify-Style White Bottom Cookie Notice Bar (First Visit, Before Preview Banner) */}
-      {showCookieBanner && (
-        <div
-          role="region"
-          aria-label="Cookie notice"
-          className={`fixed inset-x-0 z-50 bg-white text-[#121212] border-t border-black/10 shadow-[0_-8px_30px_rgba(0,0,0,0.45)] px-4 sm:px-6 py-3 sm:py-3.5 ${
-            hasActiveTrack
-              ? 'bottom-[calc(var(--tm-nav-h)+var(--tm-safe-bottom)+64px)] lg:bottom-[76px]'
-              : 'bottom-[calc(var(--tm-nav-h)+var(--tm-safe-bottom))] lg:bottom-0'
-          }`}
-        >
-          <div className="max-w-[1600px] mx-auto flex items-start sm:items-center justify-between gap-4">
-            <p className="text-[12px] sm:text-[13px] leading-snug text-[#1f1f1f]">
-              We and{' '}
-              <button
-                type="button"
-                onClick={() => setLegalModalTab('partners')}
-                className="font-bold text-black underline underline-offset-2 hover:text-[#1aa34a] cursor-pointer"
-              >
-                our partners
-              </button>{' '}
-              use cookies and browser storage to personalize your experience, keep your library and playback queue working, and improve app reliability. By using our website and services, you agree to our use of cookies as described in our{' '}
-              <button
-                type="button"
-                onClick={() => setLegalModalTab('cookies')}
-                className="font-bold text-black underline underline-offset-2 hover:text-[#1aa34a] cursor-pointer"
-              >
-                Cookie Policy.
-              </button>
-            </p>
-            <button
-              type="button"
-              aria-label="Close cookie banner"
-              onClick={dismissCookieBanner}
-              className="w-8 h-8 -mr-1 rounded-full flex items-center justify-center text-[#3f3f3f] hover:text-black hover:bg-black/10 shrink-0 cursor-pointer transition-colors"
-              title="Close cookie notice"
-            >
-              <X className="w-4 h-4 stroke-[2.2]" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Working "Our Partners" & "Cookie Policy" Modal */}
-      {legalModalTab && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={legalModalTab === 'partners' ? 'Service Partners' : 'Cookie Policy'}
-          onClick={() => setLegalModalTab(null)}
-          className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-2xl bg-[#181818] border border-white/10 text-white shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
-          >
-            <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-full bg-[#1ed760]/15 text-[#1ed760] flex items-center justify-center shrink-0">
-                  {legalModalTab === 'partners' ? (
-                    <Shield className="w-4 h-4" />
-                  ) : (
-                    <Cookie className="w-4 h-4" />
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-base font-bold text-white leading-tight">
-                    {legalModalTab === 'partners'
-                      ? 'Service & Streaming Partners'
-                      : 'Cookie & Storage Policy'}
-                  </h3>
-                  <p className="text-xs text-[#b3b3b3]">Travel Moods — Personal Music Player</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                aria-label="Close modal"
-                onClick={() => setLegalModalTab(null)}
-                className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/15 flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="px-5 pt-3 flex items-center gap-2 border-b border-white/10 pb-3">
-              <button
-                type="button"
-                onClick={() => setLegalModalTab('cookies')}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
-                  legalModalTab === 'cookies'
-                    ? 'bg-[#1ed760] text-black'
-                    : 'bg-[#242424] text-[#b3b3b3] hover:text-white'
-                }`}
-              >
-                Cookie Policy
-              </button>
-              <button
-                type="button"
-                onClick={() => setLegalModalTab('partners')}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
-                  legalModalTab === 'partners'
-                    ? 'bg-[#1ed760] text-black'
-                    : 'bg-[#242424] text-[#b3b3b3] hover:text-white'
-                }`}
-              >
-                Our Partners
-              </button>
-            </div>
-
-            <div className="p-5 space-y-3 overflow-y-auto text-sm text-[#d4d4d4]">
-              {legalModalTab === 'cookies' ? (
-                <>
-                  <p className="text-xs text-[#b3b3b3] leading-relaxed">
-                    Travel Moods uses browser cookies and local storage strictly to power audio playback, account sessions, offline caching, and your taste preferences. No third-party ad networks are used.
-                  </p>
-                  <div className="rounded-xl bg-[#222222] p-3.5 space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-white text-xs sm:text-sm">
-                        Strictly Necessary Storage
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-[#1ed760]/15 text-[#1ed760] text-[10px] font-bold">
-                        Always Active
-                      </span>
-                    </div>
-                    <p className="text-xs text-[#a7a7a7] leading-relaxed">
-                      Maintains optional Supabase authentication sessions, active playback queue, volume/repeat mode, and cookie notice state.
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl bg-[#222222] p-3.5 flex items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <p className="font-bold text-white text-xs sm:text-sm">
-                        Personalization &amp; Listening Taste
-                      </p>
-                      <p className="text-xs text-[#a7a7a7] leading-relaxed">
-                        Saves preferred languages, moods, followed artists, and recently played tracks locally for better recommendations.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={personalizationStorageEnabled}
-                      aria-label="Toggle personalization storage"
-                      onClick={() => {
-                        const next = !personalizationStorageEnabled;
-                        setPersonalizationStorageEnabled(next);
-                        try {
-                          localStorage.setItem('tm_pref_personalization_storage', next ? '1' : '0');
-                        } catch {
-                          // Ignore
-                        }
-                      }}
-                      className={`w-10 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer ${
-                        personalizationStorageEnabled ? 'bg-[#1ed760]' : 'bg-white/20'
-                      }`}
-                    >
-                      <span
-                        className={`block w-5 h-5 rounded-full bg-white transition-transform ${
-                          personalizationStorageEnabled ? 'translate-x-4' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  <div className="rounded-xl bg-[#222222] p-3.5 flex items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <p className="font-bold text-white text-xs sm:text-sm">
-                        Performance &amp; Catalog Caching
-                      </p>
-                      <p className="text-xs text-[#a7a7a7] leading-relaxed">
-                        Temporarily caches recommendations, canvas video URLs, and lyrics so transitions stay fast and reliable.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={analyticsStorageEnabled}
-                      aria-label="Toggle performance caching"
-                      onClick={() => {
-                        const next = !analyticsStorageEnabled;
-                        setAnalyticsStorageEnabled(next);
-                        try {
-                          localStorage.setItem('tm_pref_analytics_storage', next ? '1' : '0');
-                        } catch {
-                          // Ignore
-                        }
-                      }}
-                      className={`w-10 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer ${
-                        analyticsStorageEnabled ? 'bg-[#1ed760]' : 'bg-white/20'
-                      }`}
-                    >
-                      <span
-                        className={`block w-5 h-5 rounded-full bg-white transition-transform ${
-                          analyticsStorageEnabled ? 'translate-x-4' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <p className="text-xs text-[#b3b3b3] leading-relaxed">
-                    Travel Moods connects only to the services required for audio streaming, lyrics, optional cloud sync, and hosting:
-                  </p>
-                  {[
-                    {
-                      name: 'JioSaavn Audio & Cover CDN',
-                      domain: 'aac.saavncdn.com / c.saavncdn.com',
-                      desc: 'Delivers 320kbps audio streams, HD artwork, search catalog, and artist metadata.',
-                    },
-                    {
-                      name: 'Supabase Authentication & Database',
-                      domain: 'supabase.co',
-                      desc: 'Handles optional user login/OAuth sessions, saved playlists, public profiles, and artist follows.',
-                    },
-                    {
-                      name: 'LRCLIB Synced Lyrics',
-                      domain: 'lrclib.net',
-                      desc: 'Provides time-synced LRC and plain song lyrics for Now Playing view.',
-                    },
-                    {
-                      name: 'iTunes Visual Metadata Lookup',
-                      domain: 'itunes.apple.com',
-                      desc: 'Optional fallback lookup for looping track preview visuals when available.',
-                    },
-                    {
-                      name: 'Cloudflare Pages & GitHub',
-                      domain: 'github.com/akramiyi/travel-moods',
-                      desc: 'Hosts web application assets, serverless /api/music routes, and Android APK releases.',
-                    },
-                  ].map((partner) => (
-                    <div
-                      key={partner.name}
-                      className="rounded-xl bg-[#222222] p-3.5 space-y-1 border border-white/5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="font-bold text-white text-xs sm:text-sm">{partner.name}</p>
-                        <span className="text-[11px] font-mono text-[#1ed760] truncate">
-                          {partner.domain}
-                        </span>
-                      </div>
-                      <p className="text-xs text-[#a7a7a7] leading-relaxed">{partner.desc}</p>
-                    </div>
-                  ))}
-                </>
-              )}
-            </div>
-
-            <div className="px-5 py-3.5 border-t border-white/10 bg-[#141414] flex flex-wrap items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setLegalModalTab(null)}
-                className="px-4 py-2 rounded-full border border-white/20 hover:border-white text-xs font-bold text-white cursor-pointer"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPersonalizationStorageEnabled(true);
-                  setAnalyticsStorageEnabled(true);
-                  try {
-                    localStorage.setItem('tm_pref_personalization_storage', '1');
-                    localStorage.setItem('tm_pref_analytics_storage', '1');
-                  } catch {
-                    // Ignore
-                  }
-                  dismissCookieBanner();
-                  setLegalModalTab(null);
-                }}
-                className="px-5 py-2 rounded-full bg-[#1ed760] hover:brightness-110 text-black text-xs font-bold cursor-pointer"
-              >
-                Accept &amp; Continue
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Spotify-Style Sticky Preview Banner (Logged-Out Users Only, When No Track Active & Cookie Notice Closed) */}
-      {showLoggedOutPreview && (
-        <>
-          <div
-            role="region"
-            aria-label="Preview of Travel Moods"
-            className="hidden lg:flex fixed bottom-2 inset-x-2 z-40 h-[66px] rounded-md px-6 items-center justify-between gap-4 bg-gradient-to-r from-[#af2896] via-[#6c5ce7] to-[#509bf5] shadow-[0_10px_32px_rgba(0,0,0,0.65)] text-white"
-          >
-            <div className="min-w-0">
-              <p className="text-sm font-extrabold leading-tight">Preview of Travel Moods</p>
-              <p className="text-xs sm:text-sm font-medium text-white/95 truncate">
-                Sign up to get unlimited ad-free 320kbps songs, offline downloads &amp; synced lyrics. No credit card needed.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onOpenAuth?.('signup')}
-              className="px-7 py-2.5 rounded-full bg-white hover:scale-105 active:scale-95 text-black text-sm font-bold shrink-0 cursor-pointer transition-transform shadow-md"
-            >
-              Sign up for free
-            </button>
-          </div>
-
-          <div
-            role="region"
-            aria-label="Preview of Travel Moods"
-            className="lg:hidden fixed inset-x-2 bottom-[calc(var(--tm-nav-h)+var(--tm-safe-bottom)+6px)] z-40 rounded-lg px-3.5 py-2 flex items-center justify-between gap-3 bg-gradient-to-r from-[#af2896] via-[#6c5ce7] to-[#509bf5] shadow-2xl text-white"
-          >
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-extrabold leading-tight truncate">
-                Preview of Travel Moods
-              </p>
-              <p className="text-[11px] text-white/90 line-clamp-1">
-                Sign up to get unlimited ad-free 320kbps songs, offline downloads &amp; synced lyrics.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onOpenAuth?.('signup')}
-              className="px-3.5 py-1.5 rounded-full bg-white active:scale-95 text-black text-xs font-bold shrink-0 cursor-pointer transition-transform"
-            >
-              Sign up for free
-            </button>
-          </div>
-        </>
-      )}
-
-      {/* Spotify-Style Fixed 5-Tab Bottom Navigation Bar (Mobile Only) */}
-      {(() => {
-        const isHomeActive = bottomNav === 'home' && !hasMobileSubView && !activeQuery && !showCreateSheet;
-        const isSearchActive = bottomNav === 'search' && !hasMobileSubView && !showCreateSheet;
-        const isLibraryActive =
-          ((bottomNav === 'library' && !hasMobileSubView) ||
-            Boolean(activeCustomPlaylist || showLikedView || showDownloadedView)) &&
-          !showCreateSheet;
-        const isToolsActive =
-          showToolsView && !activeCustomPlaylist && !showLikedView && !showDownloadedView && !showCreateSheet;
-
-        const tabBtnClass = (active: boolean) =>
-          `min-h-[48px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-1.5 px-0.5 py-1.5 cursor-pointer touch-manipulation active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent] ${
-            active ? 'text-white' : 'text-[#A7A7A7] hover:text-white/85'
-          }`;
-        const labelClass = (active: boolean) =>
-          `text-[10px] leading-none tracking-[-0.01em] whitespace-nowrap ${
-            active ? 'font-bold' : 'font-medium'
-          }`;
-        const renderDot = (active: boolean) => (
-          <span
-            aria-hidden="true"
-            className={`mt-0.5 w-1 h-1 rounded-full transition-opacity duration-150 [@media(max-height:500px)]:hidden ${
-              active ? 'bg-white opacity-100' : 'opacity-0'
-            }`}
-          />
-        );
-
-        return (
-          <nav
-            aria-label="Music navigation"
-            className="lg:hidden fixed bottom-0 inset-x-0 z-50 min-h-[calc(56px+var(--tm-safe-bottom))] h-[calc(var(--tm-nav-h)+var(--tm-safe-bottom))] pb-[var(--tm-safe-bottom)] pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] bg-black/95 backdrop-blur-xl border-t border-white/[0.06] grid grid-cols-5 items-stretch select-none"
-          >
-            <button
-              type="button"
-              aria-current={isHomeActive ? 'page' : undefined}
-              onClick={handleGoHome}
               className={tabBtnClass(isHomeActive)}
             >
               <span className="relative flex flex-col items-center justify-center">
@@ -10909,7 +10910,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     : activeTrack.title}
                 </p>
                 <p className="text-xs text-white/70 truncate">
-                  {activeTrack.title} • {activeTrack.artist}
+                  {activeTrack.title} •{' '}
+                  <ArtistLinks
+                    artist={activeTrack.artist}
+                    artistRefs={activeTrack.artistRefs}
+                    onOpenArtist={openArtistProfileFromLink}
+                    onAfterNavigate={() => {
+                      setShowFullScreenLyrics(false);
+                      setShowFullScreenQueue(false);
+                    }}
+                  />
                 </p>
               </div>
             </div>
@@ -10994,9 +11004,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     .filter((t) => t.id !== activeTrack.id)
                     .slice(0, 8)
                     .map((qt, qi) => (
-                      <button
+                      <div
                         key={`fsq-${qt.track_id || qt.id}-${qi}`}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => {
                           if (upcomingQueue.length > 0) {
                             window.dispatchEvent(
@@ -11006,6 +11017,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                             onPlayQueue(recommendedForTodayTracks, qi, 'Up Next');
                           }
                           setShowFullScreenQueue(false);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            e.currentTarget.click();
+                          }
                         }}
                         className="w-full flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-white/10 text-left cursor-pointer transition-colors"
                       >
@@ -11017,9 +11034,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         />
                         <div className="min-w-0 flex-1">
                           <p className="text-xs font-bold text-white truncate">{qt.title}</p>
-                          <p className="text-[11px] text-[#B3B3B3] truncate">{qt.artist}</p>
+                          <p className="text-[11px] text-[#B3B3B3] truncate">
+                            <ArtistLinks
+                              artist={qt.artist}
+                              artistRefs={qt.artistRefs}
+                              onOpenArtist={openArtistProfileFromLink}
+                              onAfterNavigate={() => {
+                                setShowFullScreenLyrics(false);
+                                setShowFullScreenQueue(false);
+                              }}
+                            />
+                          </p>
                         </div>
-                      </button>
+                      </div>
                     ))}
                 </div>
               )}
@@ -11091,7 +11118,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="w-2 h-2 rounded-full bg-[#1ED760] shrink-0" />
               <p className="text-xs font-semibold text-white/85 truncate">
-                {activeTrack.title} — {activeTrack.artist}
+                {activeTrack.title} —{' '}
+                <ArtistLinks
+                  artist={activeTrack.artist}
+                  artistRefs={activeTrack.artistRefs}
+                  onOpenArtist={openArtistProfileFromLink}
+                  onAfterNavigate={() => {
+                    setShowFullScreenLyrics(false);
+                    setShowFullScreenQueue(false);
+                  }}
+                />
               </p>
             </div>
             <div className="flex items-center gap-3 shrink-0">
