@@ -564,11 +564,17 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [leftSidebarWidth, setLeftSidebarWidth] = useState<number>(() => {
     try {
       const v = Number(localStorage.getItem('travel_moods_left_width_v2'));
-      return Number.isFinite(v) && v >= 180 && v <= 420 ? v : 260;
+      return Number.isFinite(v) && v >= 240 && v <= 420 ? v : 300;
     } catch {
-      return 260;
+      return 300;
     }
   });
+  const [libraryExpanded, setLibraryExpanded] = useState(false);
+  const effectiveLeftSidebarWidth = sidebarCollapsed
+    ? 72
+    : libraryExpanded
+    ? 460
+    : leftSidebarWidth;
   const [rightSidebarWidth, setRightSidebarWidth] = useState<number | null>(() => {
     try {
       const raw = localStorage.getItem('travel_moods_right_width');
@@ -595,9 +601,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         const raw = ev.clientX - 8;
         if (raw < 130) {
           setSidebarCollapsed(true);
+          setLibraryExpanded(false);
         } else {
           setSidebarCollapsed(false);
-          const clamped = Math.max(180, Math.min(420, raw));
+          setLibraryExpanded(false);
+          const clamped = Math.max(240, Math.min(420, raw));
           setLeftSidebarWidth(clamped);
           try {
             localStorage.setItem('travel_moods_left_width_v2', String(clamped));
@@ -628,17 +636,39 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
   }, []);
-  const [libraryFilter, setLibraryFilter] = useState<'all' | 'playlists' | 'liked' | 'downloaded'>('all');
-  const [libraryMobileFilter, setLibraryMobileFilter] = useState<
-    'all' | 'playlists' | 'albums' | 'artists' | 'downloaded'
+  const [libraryFilter, setLibraryFilter] = useState<
+    'all' | 'playlists' | 'artists' | 'albums' | 'downloaded'
   >('all');
   const [librarySortBy, setLibrarySortBy] = useState<
     'recents' | 'recently_added' | 'alphabetical' | 'creator'
   >('recents');
-  const [libraryViewMode, setLibraryViewMode] = useState<'list' | 'grid'>('list');
+  const [libraryViewMode, setLibraryViewMode] = useState<
+    'compact-list' | 'list' | 'compact-grid' | 'grid'
+  >('list');
   const [showLibrarySortSheet, setShowLibrarySortSheet] = useState(false);
+  const [showDesktopSortMenu, setShowDesktopSortMenu] = useState(false);
+  const desktopSortMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const desktopLibSearchInputRef = React.useRef<HTMLInputElement | null>(null);
   const [librarySearchOpen, setLibrarySearchOpen] = useState(false);
   const [librarySearchText, setLibrarySearchText] = useState('');
+
+  useEffect(() => {
+    if (!showDesktopSortMenu) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (desktopSortMenuRef.current && !desktopSortMenuRef.current.contains(e.target as Node)) {
+        setShowDesktopSortMenu(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowDesktopSortMenu(false);
+    };
+    document.addEventListener('mousedown', onDocDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [showDesktopSortMenu]);
   const [showLikedView, setShowLikedView] = useState(false);
   const [showDownloadedView, setShowDownloadedView] = useState(false);
   const [offlineTracks, setOfflineTracks] = useState<NativeOfflineTrackItem[]>(() =>
@@ -830,7 +860,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   }`;
 
   useEffect(() => {
-    const leftPx = (sidebarCollapsed ? 72 : leftSidebarWidth) + 16;
+    const leftPx = effectiveLeftSidebarWidth + 16;
     const rightPx = showAddToPlaylist
       ? 296
       : !rightSidebarCollapsed && (hasActiveTrack || isDesktopRightViewport)
@@ -839,8 +869,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     document.documentElement.style.setProperty('--tm-left', `${leftPx}px`);
     document.documentElement.style.setProperty('--tm-right', `${rightPx}px`);
   }, [
-    sidebarCollapsed,
-    leftSidebarWidth,
+    effectiveLeftSidebarWidth,
     rightSidebarCollapsed,
     effectiveRightSidebarWidth,
     showAddToPlaylist,
@@ -1141,6 +1170,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setExpandedShelf(null);
     setShowCreateSheet(false);
     setShowLibrarySortSheet(false);
+    setShowDesktopSortMenu(false);
     setShowSearchDropdown(false);
   }, []);
 
@@ -2987,6 +3017,233 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       ? quickPickPalettes[quickPickItems[0].id] || quickPickItems[0].ambientColor
       : DEFAULT_LIKED_PALETTE.ambientRgba);
 
+  type LibEntry = {
+    key: string;
+    kind: 'liked' | 'downloaded' | 'playlist' | 'artist' | 'album';
+    title: string;
+    subtitle: string;
+    creator: string;
+    pinned?: boolean;
+    active?: boolean;
+    coverUrl?: string;
+    collageUrls?: string[];
+    onTap: () => void;
+    onDelete?: () => void;
+  };
+
+  const libraryOwnerName =
+    user?.user_metadata?.full_name || (username ? `@${username}` : 'Travel Moods');
+
+  const sortedLibraryEntries = (() => {
+    const rawEntries: LibEntry[] = [];
+    if (libraryFilter === 'all' || libraryFilter === 'playlists') {
+      if (user || likedSongs.length > 0) {
+        rawEntries.push({
+          key: 'lib-liked',
+          kind: 'liked',
+          title: 'Liked Songs',
+          subtitle: `Playlist • ${likedSongs.length} ${likedSongs.length === 1 ? 'song' : 'songs'}`,
+          creator: libraryOwnerName,
+          pinned: true,
+          active: showLikedView,
+          onTap: () => {
+            if (!requireAuth('Please sign up or sign in to view Liked Songs.')) return;
+            clearSearch();
+            setSelectedArtist(null);
+            setSelectedCollection(null);
+            setActivePlaylistId(null);
+            setExpandedShelf(null);
+            setShowDownloadedView(false);
+            setPublicProfile(null);
+            setShowLikedView(true);
+          },
+        });
+      }
+    }
+    if (
+      libraryFilter === 'downloaded' ||
+      ((libraryFilter === 'all' || libraryFilter === 'playlists') && offlineTracks.length > 0)
+    ) {
+      rawEntries.push({
+        key: 'lib-downloaded',
+        kind: 'downloaded',
+        title: 'Downloaded Songs',
+        subtitle: `Offline • ${offlineTracks.length} ${offlineTracks.length === 1 ? 'song' : 'songs'}`,
+        creator: 'Saved on device',
+        pinned: true,
+        active: showDownloadedView,
+        onTap: () => {
+          clearSearch();
+          setSelectedArtist(null);
+          setSelectedCollection(null);
+          setActivePlaylistId(null);
+          setExpandedShelf(null);
+          setShowLikedView(false);
+          setShowProfileView(false);
+          setPublicProfile(null);
+          setShowDownloadedView(true);
+        },
+      });
+    }
+    if (user && (libraryFilter === 'all' || libraryFilter === 'playlists')) {
+      const orderedPls =
+        librarySortBy === 'recently_added' ? [...customPlaylists].reverse() : customPlaylists;
+      for (const pl of orderedPls) {
+        const trackUrls = pl.tracks.map((t) => t.coverUrl).filter((u): u is string => Boolean(u));
+        rawEntries.push({
+          key: `lib-pl-${pl.id}`,
+          kind: 'playlist',
+          title: pl.name,
+          subtitle: `Playlist • ${libraryOwnerName} • ${pl.tracks.length} ${pl.tracks.length === 1 ? 'song' : 'songs'}`,
+          creator: libraryOwnerName,
+          active: activePlaylistId === pl.id,
+          coverUrl: pl.coverUrl || trackUrls[0],
+          collageUrls: !pl.coverUrl && trackUrls.length >= 4 ? trackUrls.slice(0, 4) : undefined,
+          onTap: () => {
+            clearSearch();
+            setShowLikedView(false);
+            setShowDownloadedView(false);
+            setExpandedShelf(null);
+            setSelectedArtist(null);
+            setSelectedCollection(null);
+            setPublicProfile(null);
+            setActivePlaylistId(pl.id);
+          },
+          onDelete: () => handleDeletePlaylist(pl.id),
+        });
+      }
+    }
+    if (libraryFilter === 'all' || libraryFilter === 'artists') {
+      const artistSource =
+        likedArtists.length > 0 ? likedArtists : libraryFilter === 'artists' ? topArtists : [];
+      const orderedArtists =
+        librarySortBy === 'recently_added' ? [...artistSource].reverse() : artistSource;
+      for (const art of orderedArtists) {
+        rawEntries.push({
+          key: `lib-art-${art.id}`,
+          kind: 'artist',
+          title: art.name,
+          subtitle: 'Artist',
+          creator: art.name,
+          active: selectedArtist?.id === art.id,
+          coverUrl: art.coverUrl,
+          onTap: () => {
+            clearSearch();
+            setShowLikedView(false);
+            setShowDownloadedView(false);
+            setActivePlaylistId(null);
+            setExpandedShelf(null);
+            setPublicProfile(null);
+            openArtistProfile(art.id);
+          },
+        });
+      }
+    }
+    if (libraryFilter === 'albums') {
+      const orderedAlbums = librarySortBy === 'recently_added' ? [...topAlbums].reverse() : topAlbums;
+      for (const alb of orderedAlbums) {
+        rawEntries.push({
+          key: `lib-alb-${alb.id}`,
+          kind: 'album',
+          title: alb.name,
+          subtitle: `Album • ${alb.artist || 'Various Artists'}`,
+          creator: alb.artist || 'Various Artists',
+          active: selectedCollection?.id === alb.id,
+          coverUrl: alb.coverUrl,
+          onTap: () => {
+            clearSearch();
+            setShowLikedView(false);
+            setShowDownloadedView(false);
+            setActivePlaylistId(null);
+            setExpandedShelf(null);
+            setPublicProfile(null);
+            openAlbumDetails(alb.id);
+          },
+        });
+      }
+    }
+
+    const qLower = librarySearchText.trim().toLowerCase();
+    const filtered = qLower
+      ? rawEntries.filter(
+          (item) =>
+            item.title.toLowerCase().includes(qLower) ||
+            item.subtitle.toLowerCase().includes(qLower) ||
+            item.creator.toLowerCase().includes(qLower)
+        )
+      : rawEntries;
+
+    return [...filtered].sort((a, b) => {
+      if (librarySortBy === 'alphabetical') return a.title.localeCompare(b.title);
+      if (librarySortBy === 'creator') {
+        return a.creator.localeCompare(b.creator) || a.title.localeCompare(b.title);
+      }
+      if (a.pinned && !b.pinned) return -1;
+      if (!a.pinned && b.pinned) return 1;
+      return 0;
+    });
+  })();
+
+  const librarySortLabelMap: Record<typeof librarySortBy, string> = {
+    recents: 'Recents',
+    recently_added: 'Recently Added',
+    alphabetical: 'Alphabetical',
+    creator: 'Creator',
+  };
+
+  const renderLibEntryThumb = (item: LibEntry, sizeClass: string, iconSizeClass = 'w-5 h-5') => {
+    if (item.kind === 'liked') {
+      return (
+        <div
+          className={`${sizeClass} rounded bg-gradient-to-br from-[#450af5] via-[#6e55f7] to-[#c4efd9] flex items-center justify-center shrink-0 shadow-md`}
+        >
+          <Heart className={`${iconSizeClass} text-white fill-white`} />
+        </div>
+      );
+    }
+    if (item.kind === 'downloaded') {
+      return (
+        <div
+          className={`${sizeClass} rounded bg-gradient-to-br from-[#006450] to-[#0c8a66] flex items-center justify-center shrink-0 shadow-md`}
+        >
+          <Download className={`${iconSizeClass} text-white`} />
+        </div>
+      );
+    }
+    if (item.collageUrls && item.collageUrls.length >= 4) {
+      return (
+        <div
+          className={`${sizeClass} rounded overflow-hidden grid grid-cols-2 grid-rows-2 shrink-0 bg-[#282828]`}
+        >
+          {item.collageUrls.map((u, i) => (
+            <img key={i} src={u} alt="" loading="lazy" className="w-full h-full object-cover" />
+          ))}
+        </div>
+      );
+    }
+    if (item.coverUrl) {
+      return (
+        <img
+          src={item.coverUrl}
+          alt={item.title}
+          loading="lazy"
+          className={`${sizeClass} ${
+            item.kind === 'artist' ? 'rounded-full' : 'rounded'
+          } object-cover shrink-0 bg-[#282828]`}
+        />
+      );
+    }
+    return (
+      <div
+        className={`${sizeClass} ${
+          item.kind === 'artist' ? 'rounded-full' : 'rounded'
+        } bg-[#282828] flex items-center justify-center shrink-0`}
+      >
+        <Music className={`${iconSizeClass} text-[#b3b3b3]`} />
+      </div>
+    );
+  };
+
   const renderSkeletonGrid = (count: number) => (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
       {Array.from({ length: count }).map((_, i) => (
@@ -3581,11 +3838,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         </div>
       </header>
 
-      {/* Desktop 3-Column Shell (#000000 outer frame, 8px panel gaps, resizable 260px | 1fr | 320px/xl:340px) */}
+      {/* Desktop 3-Column Shell (#000000 outer frame, 8px panel gaps, resizable 300px | 1fr | 280px) */}
       <div
         style={
           {
-            '--tm-left': `${(sidebarCollapsed ? 72 : leftSidebarWidth) + 16}px`,
+            '--tm-left': `${effectiveLeftSidebarWidth + 16}px`,
             '--tm-right':
               !rightSidebarCollapsed && (hasActiveTrack || isDesktopRightViewport)
                 ? `${effectiveRightSidebarWidth + 16}px`
@@ -3596,144 +3853,461 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           hasActiveTrack || hasBottomBanner ? 'lg:pb-[76px]' : 'lg:pb-2'
         }`}
       >
-        {/* Left "Your Library" Sidebar (260px default or 72px collapsed, #121212 rounded-lg overflow-hidden) */}
+        {/* Left "Your Library" Sidebar (300px default, 72px collapsed, 460px expanded, #121212 rounded-lg overflow-hidden) */}
         <aside
-          style={{ width: sidebarCollapsed ? 72 : leftSidebarWidth }}
+          style={{ width: effectiveLeftSidebarWidth }}
           className={`hidden lg:flex shrink-0 h-full bg-[#121212] rounded-lg flex-col overflow-hidden text-white ${
-            resizingSide === 'left' ? '' : 'transition-[width] duration-150'
+            resizingSide === 'left' ? '' : 'transition-[width] duration-200'
           }`}
         >
-          <div className={`h-12 shrink-0 flex items-center ${sidebarCollapsed ? 'px-3 justify-center' : 'px-3 justify-between gap-1.5'}`}>
+          {/* Header Row: Collapse/Icon + Your Library + Create Pill + Expand */}
+          <div
+            className={`h-14 shrink-0 flex items-center ${
+              sidebarCollapsed ? 'px-3 justify-center' : 'px-4 justify-between gap-2'
+            }`}
+          >
             <button
               type="button"
-              onClick={() => setSidebarCollapsed((p) => !p)}
-              className="flex items-center gap-2 min-w-0 text-[#b3b3b3] hover:text-white transition-colors cursor-pointer"
+              onClick={() => {
+                if (sidebarCollapsed) {
+                  setSidebarCollapsed(false);
+                } else {
+                  setSidebarCollapsed(true);
+                  setLibraryExpanded(false);
+                }
+              }}
+              className="flex items-center gap-2.5 min-w-0 text-[#b3b3b3] hover:text-white transition-colors cursor-pointer group/libhdr"
               title={sidebarCollapsed ? 'Expand Your Library' : 'Collapse Your Library'}
             >
               {sidebarCollapsed ? (
                 <PanelLeftOpen className="w-5 h-5" />
               ) : (
                 <>
-                  <LibraryBig className="w-5 h-5 shrink-0" />
-                  <span className="text-[13px] font-bold text-white whitespace-nowrap">Your Library</span>
+                  <PanelLeftClose className="w-4 h-4 shrink-0 text-[#b3b3b3] group-hover/libhdr:text-white transition-colors" />
+                  <span className="text-[15px] font-bold text-white whitespace-nowrap">
+                    Your Library
+                  </span>
                 </>
               )}
             </button>
             {!sidebarCollapsed && (
-              <div className="flex items-center gap-1 shrink-0">
-                {user && (
-                  <button
-                    type="button"
-                    aria-label="Import playlist"
-                    onClick={() => {
-                      if (!requireAuth('Please sign up or sign in to import playlists.')) return;
-                      setImportPlaylistName('');
-                      setImportRawText('');
-                      setImportStatusMsg(null);
-                      setShowImportModal(true);
-                    }}
-                    className="w-7 h-7 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
-                    title="Import Playlist (JSON / Song List)"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                  </button>
-                )}
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   aria-label="Create playlist"
                   onClick={() => {
                     if (!requireAuth('Please sign up or sign in to create a playlist.', 'signup')) return;
-                    setNewPlaylistName(`My playlist #${customPlaylists.length + 1}`);
-                    setShowNamePrompt(true);
+                    setShowCreateSheet(true);
                   }}
-                  className="px-2.5 h-8 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] flex items-center gap-1 text-[13px] font-semibold text-white whitespace-nowrap cursor-pointer transition-colors"
-                  title="Create playlist"
+                  className="px-3.5 h-8 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] flex items-center gap-1.5 text-[13px] font-bold text-white whitespace-nowrap cursor-pointer transition-colors"
+                  title="Create playlist or import"
                 >
                   <Plus className="w-4 h-4 shrink-0" />
                   <span>Create</span>
                 </button>
                 <button
                   type="button"
-                  aria-label="Collapse Your Library"
-                  onClick={() => setSidebarCollapsed(true)}
-                  className="w-7 h-7 rounded-full hover:bg-[#1f1f1f] flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
-                  title="Collapse"
+                  aria-label={libraryExpanded ? 'Shrink Your Library' : 'Expand Your Library'}
+                  onClick={() => setLibraryExpanded((prev) => !prev)}
+                  className={`w-8 h-8 rounded-full hover:bg-[#1f1f1f] flex items-center justify-center cursor-pointer transition-colors ${
+                    libraryExpanded ? 'text-[#1ed760]' : 'text-[#b3b3b3] hover:text-white'
+                  }`}
+                  title={libraryExpanded ? 'Show less' : 'Show more'}
                 >
-                  <PanelLeftClose className="w-4 h-4" />
+                  {libraryExpanded ? (
+                    <Minimize2 className="w-4 h-4" />
+                  ) : (
+                    <Maximize2 className="w-4 h-4" />
+                  )}
                 </button>
               </div>
             )}
           </div>
 
-          {!sidebarCollapsed && (user || offlineTracks.length > 0) && (
-            <div className="px-4 pb-2 shrink-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-              {(['all', 'playlists', 'liked', 'downloaded'] as const).map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => setLibraryFilter(f)}
-                  className={`h-8 px-3 rounded-full text-sm font-medium shrink-0 cursor-pointer transition-colors flex items-center ${
-                    libraryFilter === f
-                      ? 'bg-white text-black'
-                      : 'bg-white/10 text-white hover:bg-white/20'
-                  }`}
-                >
-                  {f === 'all'
-                    ? 'All'
-                    : f === 'playlists'
-                    ? 'Playlists'
-                    : f === 'liked'
-                    ? 'Liked'
-                    : 'Downloaded'}
-                </button>
-              ))}
+          {/* Filter Pills Row: [✕] + Active White Pill OR [Playlists] [Artists] [Albums] */}
+          {!sidebarCollapsed && (
+            <div className="px-3 pb-2 shrink-0 flex items-center gap-2 overflow-x-auto no-scrollbar">
+              {libraryFilter !== 'all' ? (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Clear filter"
+                    onClick={() => setLibraryFilter('all')}
+                    className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-[#b3b3b3] hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                    title="Clear filter"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLibraryFilter('all')}
+                    className="h-8 px-3 rounded-full text-[13px] font-semibold bg-white text-black shrink-0 cursor-pointer flex items-center capitalize"
+                  >
+                    {libraryFilter}
+                  </button>
+                </>
+              ) : (
+                (
+                  [
+                    { id: 'playlists', label: 'Playlists' },
+                    { id: 'artists', label: 'Artists' },
+                    { id: 'albums', label: 'Albums' },
+                    ...(offlineTracks.length > 0
+                      ? [{ id: 'downloaded' as const, label: 'Downloaded' }]
+                      : []),
+                  ] as const
+                ).map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setLibraryFilter(chip.id)}
+                    className="h-8 px-3 rounded-full text-[13px] font-normal bg-white/10 hover:bg-white/[0.18] text-white shrink-0 cursor-pointer transition-colors flex items-center whitespace-nowrap"
+                  >
+                    {chip.label}
+                  </button>
+                ))
+              )}
             </div>
           )}
 
-          <div className={`flex-1 overflow-y-auto px-2 pb-3 ${!user ? 'flex flex-col justify-between gap-4' : 'space-y-1'}`}>
-            <div className="space-y-1">
-            {(libraryFilter === 'downloaded' || (libraryFilter === 'all' && offlineTracks.length > 0)) && (
-              <button
-                type="button"
-                onClick={() => {
-                  clearSearch();
-                  setSelectedArtist(null);
-                  setSelectedCollection(null);
-                  setActivePlaylistId(null);
-                  setExpandedShelf(null);
-                  setShowLikedView(false);
-                  setShowProfileView(false);
-                  setPublicProfile(null);
-                  setShowDownloadedView(true);
-                }}
-                className={`w-full h-14 px-2 rounded-md flex items-center gap-3 text-left cursor-pointer transition-colors ${
-                  sidebarCollapsed ? 'justify-center' : ''
-                } ${showDownloadedView ? 'bg-[#242424]' : 'hover:bg-[#1f1f1f]'}`}
-                title="Downloaded"
-              >
-                <div className="w-12 h-12 rounded bg-gradient-to-br from-emerald-600 to-teal-800 flex items-center justify-center shrink-0">
-                  <Download className="w-5 h-5 text-white" />
+          {/* Sub-Toolbar: Search 🔍 + Recents ☰ Sort & View-As Menu (Pic 3 & Pic 4) */}
+          {!sidebarCollapsed && (
+            <div className="px-3 pb-1.5 shrink-0 flex items-center justify-between gap-2 relative">
+              {librarySearchOpen ? (
+                <div className="flex-1 min-w-0 relative flex items-center">
+                  <Search className="w-3.5 h-3.5 text-[#b3b3b3] absolute left-2.5 pointer-events-none" />
+                  <input
+                    ref={desktopLibSearchInputRef}
+                    type="text"
+                    value={librarySearchText}
+                    onChange={(e) => setLibrarySearchText(e.target.value)}
+                    placeholder="Search in Your Library"
+                    className="w-full h-8 rounded bg-[#242424] text-xs text-white placeholder:text-[#b3b3b3] pl-8 pr-7 focus:outline-none focus:ring-1 focus:ring-white/25"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Close library search"
+                    onClick={() => {
+                      setLibrarySearchText('');
+                      setLibrarySearchOpen(false);
+                    }}
+                    className="absolute right-1.5 p-1 text-[#b3b3b3] hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-                {!sidebarCollapsed && (
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[14px] font-semibold text-white truncate">Downloaded</p>
-                    <p className="text-xs text-[#b3b3b3] truncate">
-                      Offline • {offlineTracks.length} {offlineTracks.length === 1 ? 'song' : 'songs'}
-                    </p>
+              ) : (
+                <button
+                  type="button"
+                  aria-label="Search in Your Library"
+                  onClick={() => {
+                    setLibrarySearchOpen(true);
+                    window.requestAnimationFrame(() => desktopLibSearchInputRef.current?.focus());
+                  }}
+                  className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors shrink-0"
+                  title="Search in Your Library"
+                >
+                  <Search className="w-4 h-4" />
+                </button>
+              )}
+
+              <div ref={desktopSortMenuRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  aria-expanded={showDesktopSortMenu}
+                  aria-label="Sort by and view options"
+                  onClick={() => setShowDesktopSortMenu((prev) => !prev)}
+                  className="flex items-center gap-1.5 px-1.5 py-1 rounded text-[13px] font-medium text-[#b3b3b3] hover:text-white hover:scale-[1.02] cursor-pointer transition-all"
+                >
+                  <span>{librarySortLabelMap[librarySortBy]}</span>
+                  <List className="w-4 h-4" />
+                </button>
+
+                {showDesktopSortMenu && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 top-9 z-50 w-[216px] p-2 rounded-lg bg-[#1f1f1f] border border-white/10 shadow-[0_12px_32px_rgba(0,0,0,0.75)] text-left"
+                  >
+                    <p className="px-3 py-1.5 text-xs font-semibold text-[#b3b3b3]">Sort by</p>
+                    <div className="space-y-0.5">
+                      {(
+                        [
+                          { id: 'recents', label: 'Recents' },
+                          { id: 'recently_added', label: 'Recently Added' },
+                          { id: 'alphabetical', label: 'Alphabetical' },
+                          ...(libraryFilter !== 'artists'
+                            ? [{ id: 'creator' as const, label: 'Creator' }]
+                            : []),
+                        ] as const
+                      ).map((opt) => {
+                        const selected = librarySortBy === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setLibrarySortBy(opt.id);
+                              setShowDesktopSortMenu(false);
+                            }}
+                            className="w-full h-8 px-3 rounded-md hover:bg-[#2a2a2a] flex items-center justify-between gap-2 text-sm cursor-pointer transition-colors"
+                          >
+                            <span className={selected ? 'text-[#1ed760] font-semibold' : 'text-white'}>
+                              {opt.label}
+                            </span>
+                            {selected && <Check className="w-4 h-4 text-[#1ed760] shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="mt-1.5 pt-2 border-t border-white/10">
+                      <p className="px-3 py-1 text-xs font-semibold text-[#b3b3b3]">View as</p>
+                      <div className="grid grid-cols-4 gap-1 px-1 pt-1">
+                        <button
+                          type="button"
+                          aria-label="Compact list"
+                          title="Compact list"
+                          onClick={() => {
+                            setLibraryViewMode('compact-list');
+                            setShowDesktopSortMenu(false);
+                          }}
+                          className={`h-8 rounded-md flex items-center justify-center cursor-pointer transition-colors ${
+                            libraryViewMode === 'compact-list'
+                              ? 'bg-[#2a2a2a] text-[#1ed760]'
+                              : 'text-[#b3b3b3] hover:text-white hover:bg-white/5'
+                          }`}
+                        >
+                          <svg viewBox="0 0 16 16" className="w-4 h-4 fill-current" aria-hidden="true">
+                            <path d="M1 2.75A.75.75 0 0 1 1.75 2h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 2.75zm0 5A.75.75 0 0 1 1.75 7h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 7.75zM1.75 12a.75.75 0 0 0 0 1.5h12.5a.75.75 0 0 0 0-1.5H1.75z" />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Default list"
+                          title="Default list"
+                          onClick={() => {
+                            setLibraryViewMode('list');
+                            setShowDesktopSortMenu(false);
+                          }}
+                          className={`h-8 rounded-md flex items-center justify-center cursor-pointer transition-colors ${
+                            libraryViewMode === 'list'
+                              ? 'bg-[#2a2a2a] text-[#1ed760]'
+                              : 'text-[#b3b3b3] hover:text-white hover:bg-white/5'
+                          }`}
+                        >
+                          <List className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Compact grid"
+                          title="Compact grid"
+                          onClick={() => {
+                            setLibraryViewMode('compact-grid');
+                            setShowDesktopSortMenu(false);
+                          }}
+                          className={`h-8 rounded-md flex items-center justify-center cursor-pointer transition-colors ${
+                            libraryViewMode === 'compact-grid'
+                              ? 'bg-[#2a2a2a] text-[#1ed760]'
+                              : 'text-[#b3b3b3] hover:text-white hover:bg-white/5'
+                          }`}
+                        >
+                          <svg viewBox="0 0 16 16" className="w-4 h-4 fill-current" aria-hidden="true">
+                            <path d="M1 1h3.5v3.5H1V1zm5.25 0h3.5v3.5h-3.5V1zM11.5 1H15v3.5h-3.5V1zM1 6.25h3.5v3.5H1v-3.5zm5.25 0h3.5v3.5h-3.5v-3.5zm5.25 0H15v3.5h-3.5v-3.5zM1 11.5h3.5V15H1v-3.5zm5.25 0h3.5V15h-3.5v-3.5zm5.25 0H15V15h-3.5v-3.5z" />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Default grid"
+                          title="Default grid"
+                          onClick={() => {
+                            setLibraryViewMode('grid');
+                            setShowDesktopSortMenu(false);
+                          }}
+                          className={`h-8 rounded-md flex items-center justify-center cursor-pointer transition-colors ${
+                            libraryViewMode === 'grid'
+                              ? 'bg-[#2a2a2a] text-[#1ed760]'
+                              : 'text-[#b3b3b3] hover:text-white hover:bg-white/5'
+                          }`}
+                        >
+                          <LayoutGrid className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 )}
-              </button>
-            )}
+              </div>
+            </div>
+          )}
 
-            {libraryFilter !== 'downloaded' && (
-              !user ? (
-              !sidebarCollapsed && (
-                <div className="space-y-3 pt-1">
+          {/* Library Body */}
+          <div
+            className={`flex-1 overflow-y-auto px-2 pb-3 npv-scrollbar ${
+              !user && libraryFilter === 'all' ? 'flex flex-col justify-between gap-4' : 'space-y-0.5'
+            }`}
+          >
+            <div>
+              {sortedLibraryEntries.length > 0 && (
+                sidebarCollapsed ? (
+                  <div className="space-y-1.5 flex flex-col items-center pt-1">
+                    {sortedLibraryEntries.map((item) => (
+                      <button
+                        key={`sidecol-${item.key}`}
+                        type="button"
+                        onClick={item.onTap}
+                        title={item.title}
+                        className={`w-12 h-12 rounded-md flex items-center justify-center cursor-pointer transition-colors ${
+                          item.active ? 'ring-2 ring-[#1ed760]' : 'hover:opacity-85'
+                        }`}
+                      >
+                        {renderLibEntryThumb(item, 'w-12 h-12')}
+                      </button>
+                    ))}
+                  </div>
+                ) : libraryViewMode === 'compact-list' ? (
+                  <div className="space-y-0.5">
+                    {sortedLibraryEntries.map((item) => (
+                      <div
+                        key={`dside-${item.key}`}
+                        className={`w-full h-8 px-2 rounded flex items-center justify-between gap-2 group transition-colors ${
+                          item.active ? 'bg-[#242424]' : 'hover:bg-[#1f1f1f]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={item.onTap}
+                          className="min-w-0 flex-1 flex items-center gap-1.5 text-left cursor-pointer"
+                        >
+                          {item.pinned && (
+                            <Pin className="w-3 h-3 text-[#1ed760] fill-current shrink-0 rotate-45" />
+                          )}
+                          <span className="text-[13px] font-medium text-white truncate">
+                            {item.title}
+                          </span>
+                          {libraryFilter !== 'artists' && (
+                            <span className="text-[11px] text-[#b3b3b3] truncate shrink-0">
+                              • {item.kind === 'artist' ? 'Artist' : item.kind === 'album' ? 'Album' : 'Playlist'}
+                            </span>
+                          )}
+                        </button>
+                        {item.onDelete && (
+                          <button
+                            type="button"
+                            aria-label={`Delete ${item.title}`}
+                            onClick={item.onDelete}
+                            className="p-1 text-[#b3b3b3] hover:text-red-400 opacity-0 group-hover:opacity-100 cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : libraryViewMode === 'compact-grid' ? (
+                  <div
+                    className={`grid gap-2 px-1 pt-1 ${
+                      libraryExpanded ? 'grid-cols-4' : 'grid-cols-3'
+                    }`}
+                  >
+                    {sortedLibraryEntries.map((item) => (
+                      <button
+                        key={`dside-${item.key}`}
+                        type="button"
+                        onClick={item.onTap}
+                        title={item.title}
+                        className={`p-1 rounded-md cursor-pointer transition-colors group ${
+                          item.active ? 'bg-[#242424]' : 'hover:bg-[#1f1f1f]'
+                        }`}
+                      >
+                        {renderLibEntryThumb(item, 'w-full aspect-square')}
+                      </button>
+                    ))}
+                  </div>
+                ) : libraryViewMode === 'grid' ? (
+                  <div
+                    className={`grid gap-2 px-1 pt-1 ${
+                      libraryExpanded ? 'grid-cols-3' : 'grid-cols-2'
+                    }`}
+                  >
+                    {sortedLibraryEntries.map((item) => (
+                      <button
+                        key={`dside-${item.key}`}
+                        type="button"
+                        onClick={item.onTap}
+                        className={`p-2 rounded-lg text-left space-y-1.5 cursor-pointer transition-colors ${
+                          item.active ? 'bg-[#242424]' : 'hover:bg-[#1f1f1f]'
+                        }`}
+                      >
+                        {renderLibEntryThumb(item, 'w-full aspect-square', 'w-7 h-7')}
+                        <p className="text-[13px] font-semibold text-white truncate">{item.title}</p>
+                        {libraryFilter !== 'artists' && (
+                          <p className="text-[11px] text-[#b3b3b3] truncate flex items-center gap-1">
+                            {item.pinned && (
+                              <Pin className="w-3 h-3 text-[#1ed760] fill-current shrink-0 rotate-45" />
+                            )}
+                            <span className="truncate">{item.subtitle}</span>
+                          </p>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="space-y-0.5">
+                    {sortedLibraryEntries.map((item) => (
+                      <div
+                        key={`dside-${item.key}`}
+                        className={`w-full h-16 px-2 rounded-md flex items-center gap-3 group transition-colors ${
+                          item.active ? 'bg-[#242424]' : 'hover:bg-[#1f1f1f]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={item.onTap}
+                          className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                          title={item.title}
+                        >
+                          {renderLibEntryThumb(item, 'w-12 h-12')}
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[15px] font-semibold text-white truncate">
+                              {item.title}
+                            </p>
+                            {libraryFilter !== 'artists' && (
+                              <p className="text-[13px] text-[#b3b3b3] truncate flex items-center gap-1 mt-0.5">
+                                {item.pinned && (
+                                  <Pin className="w-3 h-3 text-[#1ed760] fill-current shrink-0 rotate-45" />
+                                )}
+                                <span className="truncate">{item.subtitle}</span>
+                              </p>
+                            )}
+                          </div>
+                        </button>
+                        {item.onDelete && (
+                          <button
+                            type="button"
+                            aria-label={`Delete ${item.title}`}
+                            onClick={item.onDelete}
+                            className="p-1.5 rounded-full text-[#b3b3b3] hover:text-red-400 opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )
+              )}
+
+              {sortedLibraryEntries.length === 0 && librarySearchText.trim() && !sidebarCollapsed && (
+                <p className="px-3 py-6 text-xs text-[#b3b3b3] text-center">
+                  No matches for &ldquo;{librarySearchText.trim()}&rdquo;
+                </p>
+              )}
+
+              {!user && libraryFilter === 'all' && !sidebarCollapsed && !librarySearchText.trim() && (
+                <div className="space-y-3 pt-2">
                   <div className="mx-1 p-4 rounded-lg bg-[#1f1f1f] space-y-2.5">
                     <p className="text-sm font-bold text-white">Create your first playlist</p>
-                    <p className="text-xs text-[#b3b3b3]">
-                      It&apos;s easy, we&apos;ll help you
-                    </p>
+                    <p className="text-xs text-[#b3b3b3]">It&apos;s easy, we&apos;ll help you</p>
                     <button
                       type="button"
                       onClick={() => onRequireAuth?.('Please sign up or sign in to create playlists.', 'signup')}
@@ -3745,9 +4319,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
                   <div className="mx-1 p-4 rounded-lg bg-[#1f1f1f] space-y-2.5">
                     <p className="text-sm font-bold text-white">Let&apos;s find some playlists to follow</p>
-                    <p className="text-xs text-[#b3b3b3]">
-                      We&apos;ll keep you updated on new releases
-                    </p>
+                    <p className="text-xs text-[#b3b3b3]">We&apos;ll keep you updated on new releases</p>
                     <button
                       type="button"
                       onClick={() => {
@@ -3761,110 +4333,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     </button>
                   </div>
                 </div>
-              )
-            ) : (
-              <>
-                {libraryFilter !== 'playlists' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearSearch();
-                      setSelectedArtist(null);
-                      setSelectedCollection(null);
-                      setActivePlaylistId(null);
-                      setExpandedShelf(null);
-                      setShowDownloadedView(false);
-                      setPublicProfile(null);
-                      setShowLikedView(true);
-                    }}
-                    className={`w-full h-14 px-2 rounded-md flex items-center gap-3 text-left cursor-pointer transition-colors ${
-                      sidebarCollapsed ? 'justify-center' : ''
-                    } ${showLikedView ? 'bg-[#242424]' : 'hover:bg-[#1f1f1f]'}`}
-                    title="Liked Songs"
-                  >
-                    <div className="w-12 h-12 rounded bg-gradient-to-br from-[#450af5] to-[#c4efd9] flex items-center justify-center shrink-0">
-                      <Heart className="w-5 h-5 text-white fill-current" />
-                    </div>
-                    {!sidebarCollapsed && (
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[14px] font-semibold text-white truncate">Liked Songs</p>
-                        <p className="text-xs text-[#b3b3b3] truncate flex items-center gap-1">
-                          <Pin className="w-3 h-3 text-[#1ed760] fill-current shrink-0" />
-                          <span>
-                            Playlist • {likedSongs.length} {likedSongs.length === 1 ? 'song' : 'songs'}
-                          </span>
-                        </p>
-                      </div>
-                    )}
-                  </button>
-                )}
-
-                {libraryFilter !== 'liked' &&
-                  customPlaylists.map((pl) => (
-                    <div
-                      key={pl.id}
-                      className={`w-full h-14 px-2 rounded-md flex items-center gap-3 group transition-colors ${
-                        sidebarCollapsed ? 'justify-center' : ''
-                      } ${activePlaylistId === pl.id ? 'bg-[#242424]' : 'hover:bg-[#1f1f1f]'}`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          clearSearch();
-                          setShowLikedView(false);
-                          setExpandedShelf(null);
-                          setSelectedArtist(null);
-                          setSelectedCollection(null);
-                          setActivePlaylistId(pl.id);
-                        }}
-                        className={`flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer ${
-                          sidebarCollapsed ? 'justify-center' : ''
-                        }`}
-                        title={pl.name}
-                      >
-                        <div className="w-12 h-12 rounded bg-[#282828] flex items-center justify-center shrink-0 overflow-hidden">
-                          {pl.coverUrl ? (
-                            <img src={pl.coverUrl} alt={pl.name} className="w-full h-full object-cover" />
-                          ) : pl.tracks.length >= 4 ? (
-                            <div className="w-full h-full grid grid-cols-2 grid-rows-2">
-                              {pl.tracks.slice(0, 4).map((tr, i) => (
-                                <img
-                                  key={`sidecol-${pl.id}-${i}`}
-                                  src={tr.coverUrl || '/pwa-512x512.png'}
-                                  alt=""
-                                  className="w-full h-full object-cover"
-                                />
-                              ))}
-                            </div>
-                          ) : pl.tracks[0]?.coverUrl ? (
-                            <img src={pl.tracks[0].coverUrl} alt={pl.name} className="w-full h-full object-cover" />
-                          ) : (
-                            <Music className="w-5 h-5 text-[#b3b3b3]" />
-                          )}
-                        </div>
-                        {!sidebarCollapsed && (
-                          <div className="min-w-0">
-                            <p className="text-[14px] font-semibold text-white truncate">{pl.name}</p>
-                            <p className="text-xs text-[#b3b3b3] truncate">
-                              Playlist • {pl.tracks.length} {pl.tracks.length === 1 ? 'song' : 'songs'}
-                            </p>
-                          </div>
-                        )}
-                      </button>
-                      {!sidebarCollapsed && (
-                        <button
-                          type="button"
-                          aria-label={`Delete ${pl.name}`}
-                          onClick={() => handleDeletePlaylist(pl.id)}
-                          className="p-1.5 rounded-full text-[#b3b3b3] hover:text-red-400 opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-              </>
-            ))}
+              )}
             </div>
 
             {!user && !sidebarCollapsed && (
@@ -3939,9 +4408,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           onMouseDown={(e) => startPanelResize('left', e)}
           onDoubleClick={() => {
             setSidebarCollapsed(false);
-            setLeftSidebarWidth(260);
+            setLibraryExpanded(false);
+            setLeftSidebarWidth(300);
             try {
-              localStorage.setItem('travel_moods_left_width_v2', '260');
+              localStorage.setItem('travel_moods_left_width_v2', '300');
             } catch {
               // Ignore
             }
@@ -3971,9 +4441,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             className="pointer-events-none absolute inset-x-0 top-0 h-[340px] transition-[background] duration-500 ease-out"
           />
           <div
-            className={`relative z-10 max-w-[1600px] mx-auto px-3.5 sm:px-6 pt-3.5 sm:pt-5 ${
+            className={`relative z-10 max-w-[1600px] mx-auto px-3.5 sm:px-6 lg:px-10 pt-3.5 sm:pt-4 ${
               hasBottomBanner ? 'pb-[calc(var(--tm-content-pb)+68px)]' : 'pb-[var(--tm-content-pb)]'
-            } lg:pb-10 space-y-6 ${
+            } lg:pb-10 space-y-5 ${
               showLikedView ||
               showDownloadedView ||
               Boolean(publicProfile) ||
@@ -3992,7 +4462,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           >
         {/* Home Header & Moods/Genres Filter Chips */}
         <div className="space-y-4">
-          {/* Moods & Genres Filter Chips (Full-bleed horizontal row on mobile, edge-to-edge peek) */}
+          {/* Moods & Genres Filter Chips (White Active Pill — Exact Spotify Style) */}
           {!activeQuery && (
             <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-1">
               {[
@@ -4008,10 +4478,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   key={chip.id}
                   type="button"
                   onClick={() => setSelectedVibe(chip.id)}
-                  className={`h-8 px-3 rounded-full text-sm font-medium shrink-0 inline-flex items-center justify-center transition-all cursor-pointer ${
+                  className={`h-8 px-3 rounded-full text-sm shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer ${
                     selectedVibe === chip.id
-                      ? 'bg-[#1ed760] text-black font-bold shadow-md'
-                      : 'bg-white/[0.10] text-white/90 hover:bg-white/[0.18]'
+                      ? 'bg-white text-black font-semibold'
+                      : 'bg-white/10 text-white font-normal hover:bg-white/[0.18]'
                   }`}
                 >
                   {chip.label}
@@ -4460,7 +4930,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               key="sec-quick"
               aria-label="Quick picks"
               onMouseLeave={() => setHoveredQuickPickAmbient(null)}
-              className="space-y-2.5"
+              className="pb-0.5"
             >
               <div className="grid grid-cols-2 xl:grid-cols-4 gap-2">
                 {quickPickItems.map((item) => {
@@ -4481,10 +4951,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           handleQuickPickOpen(item);
                         }
                       }}
-                      className="h-14 sm:h-16 rounded-md overflow-hidden bg-white/[0.07] hover:bg-white/[0.12] flex items-center gap-3 text-left transition-colors duration-200 group cursor-pointer relative pr-2"
+                      className="h-12 rounded-[4px] overflow-hidden bg-white/[0.07] hover:bg-white/[0.15] flex items-center gap-2.5 sm:gap-3 text-left transition-colors duration-200 group cursor-pointer relative pr-2"
                     >
                       <div
-                        className={`w-14 h-14 sm:w-16 sm:h-16 shrink-0 overflow-hidden flex items-center justify-center ${
+                        className={`w-12 h-12 shrink-0 overflow-hidden flex items-center justify-center ${
                           item.gradient ? `bg-gradient-to-br ${item.gradient}` : 'bg-[#282828]'
                         }`}
                       >
@@ -4501,7 +4971,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           <Music className="w-5 h-5 text-white/90" />
                         )}
                       </div>
-                      <span className="font-semibold text-[13px] text-white truncate flex-1 min-w-0 pr-0 sm:pr-7">
+                      <span className="font-bold text-[13px] sm:text-[14px] text-white line-clamp-2 leading-[1.2] flex-1 min-w-0 pr-0 sm:pr-7">
                         {item.title}
                       </span>
                       <button
@@ -6311,395 +6781,228 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       )}
 
       {/* Spotify-Style Your Library View Overlay */}
-      {bottomNav === 'library' && !activeCustomPlaylist && (() => {
-        const ownerName =
-          user?.user_metadata?.full_name || (username ? `@${username}` : 'Travel Moods');
-        type LibEntry = {
-          key: string;
-          kind: 'liked' | 'downloaded' | 'playlist' | 'artist' | 'album';
-          title: string;
-          subtitle: string;
-          creator: string;
-          pinned?: boolean;
-          coverUrl?: string;
-          collageUrls?: string[];
-          playlistId?: string;
-          artistId?: string;
-          albumId?: string;
-          onTap: () => void;
-          onDelete?: () => void;
-        };
-
-        const rawEntries: LibEntry[] = [];
-        if (libraryMobileFilter === 'all' || libraryMobileFilter === 'playlists') {
-          if (user || likedSongs.length > 0) {
-            rawEntries.push({
-              key: 'lib-liked',
-              kind: 'liked',
-              title: 'Liked Songs',
-              subtitle: `Playlist • ${likedSongs.length} ${likedSongs.length === 1 ? 'song' : 'songs'}`,
-              creator: ownerName,
-              pinned: true,
-              onTap: () => {
-                if (!requireAuth('Please sign up or sign in to view Liked Songs.')) return;
-                setShowDownloadedView(false);
-                setShowLikedView(true);
-              },
-            });
-          }
-        }
-        if (
-          libraryMobileFilter === 'all' ||
-          libraryMobileFilter === 'playlists' ||
-          libraryMobileFilter === 'downloaded'
-        ) {
-          rawEntries.push({
-            key: 'lib-downloaded',
-            kind: 'downloaded',
-            title: 'Downloaded Songs',
-            subtitle: `Playlist • ${offlineTracks.length} offline ${offlineTracks.length === 1 ? 'track' : 'tracks'}`,
-            creator: 'Saved on device',
-            pinned: true,
-            onTap: () => {
-              setShowLikedView(false);
-              setShowDownloadedView(true);
-            },
-          });
-        }
-        if (user && (libraryMobileFilter === 'all' || libraryMobileFilter === 'playlists')) {
-          const orderedPls =
-            librarySortBy === 'recently_added' ? [...customPlaylists].reverse() : customPlaylists;
-          for (const pl of orderedPls) {
-            const trackUrls = pl.tracks
-              .map((t) => t.coverUrl)
-              .filter((u): u is string => Boolean(u));
-            rawEntries.push({
-              key: `lib-pl-${pl.id}`,
-              kind: 'playlist',
-              title: pl.name,
-              subtitle: `Playlist • ${ownerName} • ${pl.tracks.length} ${pl.tracks.length === 1 ? 'song' : 'songs'}`,
-              creator: ownerName,
-              coverUrl: pl.coverUrl || trackUrls[0],
-              collageUrls: !pl.coverUrl && trackUrls.length >= 4 ? trackUrls.slice(0, 4) : undefined,
-              playlistId: pl.id,
-              onTap: () => setActivePlaylistId(pl.id),
-              onDelete: () => handleDeletePlaylist(pl.id),
-            });
-          }
-        }
-        if (libraryMobileFilter === 'all' || libraryMobileFilter === 'artists') {
-          const artistSource =
-            likedArtists.length > 0
-              ? likedArtists
-              : libraryMobileFilter === 'artists'
-              ? topArtists
-              : [];
-          for (const art of artistSource) {
-            rawEntries.push({
-              key: `lib-art-${art.id}`,
-              kind: 'artist',
-              title: art.name,
-              subtitle: 'Artist',
-              creator: art.name,
-              coverUrl: art.coverUrl,
-              artistId: art.id,
-              onTap: () => openArtistProfile(art.id),
-            });
-          }
-        }
-        if (libraryMobileFilter === 'albums') {
-          for (const alb of topAlbums) {
-            rawEntries.push({
-              key: `lib-alb-${alb.id}`,
-              kind: 'album',
-              title: alb.name,
-              subtitle: `Album • ${alb.artist || 'Various Artists'}`,
-              creator: alb.artist || 'Various Artists',
-              coverUrl: alb.coverUrl,
-              albumId: alb.id,
-              onTap: () => openAlbumDetails(alb.id),
-            });
-          }
-        }
-
-        const qLower = librarySearchText.trim().toLowerCase();
-        const filteredEntries = qLower
-          ? rawEntries.filter(
-              (item) =>
-                item.title.toLowerCase().includes(qLower) ||
-                item.subtitle.toLowerCase().includes(qLower) ||
-                item.creator.toLowerCase().includes(qLower)
-            )
-          : rawEntries;
-
-        const sortedEntries = [...filteredEntries].sort((a, b) => {
-          if (librarySortBy === 'alphabetical') {
-            return a.title.localeCompare(b.title);
-          }
-          if (librarySortBy === 'creator') {
-            return a.creator.localeCompare(b.creator) || a.title.localeCompare(b.title);
-          }
-          if (a.pinned && !b.pinned) return -1;
-          if (!a.pinned && b.pinned) return 1;
-          return 0;
-        });
-
-        const sortLabelMap: Record<typeof librarySortBy, string> = {
-          recents: 'Recents',
-          recently_added: 'Recently added',
-          alphabetical: 'Alphabetical',
-          creator: 'Creator',
-        };
-
-        const renderEntryThumb = (item: LibEntry, sizeClass: string) => {
-          if (item.kind === 'liked') {
-            return (
-              <div
-                className={`${sizeClass} rounded-md bg-gradient-to-br from-[#450af5] via-[#6e55f7] to-[#c4efd9] flex items-center justify-center shrink-0 shadow-md`}
-              >
-                <Heart className="w-6 h-6 text-white fill-white" />
+      {bottomNav === 'library' && !activeCustomPlaylist && (
+        <div className="lg:hidden fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] pb-[var(--tm-overlay-pb)] space-y-4">
+          <div className="max-w-4xl mx-auto space-y-3.5">
+            {/* Top Header Row: Avatar + Title + Recents / Search / Create(+) */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-3 min-w-0">
+                {renderMobileAvatarButton()}
+                <h2 className="text-[22px] font-black text-white tracking-tight truncate">
+                  Your Library
+                </h2>
               </div>
-            );
-          }
-          if (item.kind === 'downloaded') {
-            return (
-              <div
-                className={`${sizeClass} rounded-md bg-gradient-to-br from-[#006450] to-[#0c8a66] flex items-center justify-center shrink-0 shadow-md`}
-              >
-                <Download className="w-6 h-6 text-white" />
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setExpandedShelf('recent')}
+                  aria-label="Recently played"
+                  title="Recently played"
+                  className="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
+                >
+                  <History className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLibrarySearchOpen((prev) => {
+                      if (prev) setLibrarySearchText('');
+                      return !prev;
+                    });
+                  }}
+                  aria-label="Search in Your Library"
+                  title="Search in Your Library"
+                  className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-colors [-webkit-tap-highlight-color:transparent] ${
+                    librarySearchOpen ? 'bg-white/15 text-[#1ed760]' : 'hover:bg-white/10 text-white'
+                  }`}
+                >
+                  <Search className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateSheet((p) => !p)}
+                  aria-label="Create playlist"
+                  title="Create playlist"
+                  className="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
+                >
+                  <Plus className="w-6 h-6" />
+                </button>
               </div>
-            );
-          }
-          if (item.collageUrls && item.collageUrls.length >= 4) {
-            return (
-              <div className={`${sizeClass} rounded-md overflow-hidden grid grid-cols-2 grid-rows-2 shrink-0 bg-[#282828]`}>
-                {item.collageUrls.map((u, i) => (
-                  <img key={i} src={u} alt="" loading="lazy" className="w-full h-full object-cover" />
-                ))}
-              </div>
-            );
-          }
-          if (item.coverUrl) {
-            return (
-              <img
-                src={item.coverUrl}
-                alt={item.title}
-                loading="lazy"
-                className={`${sizeClass} ${item.kind === 'artist' ? 'rounded-full' : 'rounded-md'} object-cover shrink-0 bg-[#282828]`}
-              />
-            );
-          }
-          return (
-            <div
-              className={`${sizeClass} ${item.kind === 'artist' ? 'rounded-full' : 'rounded-md'} bg-[#282828] flex items-center justify-center shrink-0`}
-            >
-              <Music className="w-6 h-6 text-[#b3b3b3]" />
             </div>
-          );
-        };
 
-        return (
-          <div className="lg:hidden fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] pb-[var(--tm-overlay-pb)] space-y-4">
-            <div className="max-w-4xl mx-auto space-y-3.5">
-              {/* Top Header Row: Avatar + Title + Recents / Search / Create(+) */}
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-3 min-w-0">
-                  {renderMobileAvatarButton()}
-                  <h2 className="text-[22px] font-black text-white tracking-tight truncate">
-                    Your Library
-                  </h2>
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
+            {librarySearchOpen && (
+              <div className="relative">
+                <Search className="w-4 h-4 text-[#b3b3b3] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={librarySearchText}
+                  onChange={(e) => setLibrarySearchText(e.target.value)}
+                  placeholder="Find in Your Library..."
+                  className="w-full rounded-lg bg-[#242424] text-sm text-white placeholder:text-[#b3b3b3] pl-9 pr-9 py-2.5 focus:outline-none focus:ring-1 focus:ring-white/30"
+                />
+                {librarySearchText && (
                   <button
                     type="button"
-                    onClick={() => setExpandedShelf('recent')}
-                    aria-label="Recently played"
-                    title="Recently played"
-                    className="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
-                  >
-                    <History className="w-5 h-5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLibrarySearchOpen((prev) => {
-                        if (prev) setLibrarySearchText('');
-                        return !prev;
-                      });
-                    }}
-                    aria-label="Search in Your Library"
-                    title="Search in Your Library"
-                    className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-colors [-webkit-tap-highlight-color:transparent] ${
-                      librarySearchOpen ? 'bg-white/15 text-[#1ed760]' : 'hover:bg-white/10 text-white'
-                    }`}
-                  >
-                    <Search className="w-5 h-5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowCreateSheet((p) => !p)}
-                    aria-label="Create playlist"
-                    title="Create playlist"
-                    className="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
-                  >
-                    <Plus className="w-6 h-6" />
-                  </button>
-                </div>
-              </div>
-
-              {librarySearchOpen && (
-                <div className="relative">
-                  <Search className="w-4 h-4 text-[#b3b3b3] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    autoFocus
-                    value={librarySearchText}
-                    onChange={(e) => setLibrarySearchText(e.target.value)}
-                    placeholder="Find in Your Library..."
-                    className="w-full rounded-lg bg-[#242424] text-sm text-white placeholder:text-[#b3b3b3] pl-9 pr-9 py-2.5 focus:outline-none focus:ring-1 focus:ring-white/30"
-                  />
-                  {librarySearchText && (
-                    <button
-                      type="button"
-                      onClick={() => setLibrarySearchText('')}
-                      aria-label="Clear library search"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#b3b3b3] hover:text-white cursor-pointer"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* Spotify Library Filter Pills */}
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-                {libraryMobileFilter !== 'all' && (
-                  <button
-                    type="button"
-                    aria-label="Reset filter"
-                    onClick={() => setLibraryMobileFilter('all')}
-                    className="w-8 h-8 rounded-full bg-[#242424] hover:bg-[#333333] text-white flex items-center justify-center shrink-0 cursor-pointer"
+                    onClick={() => setLibrarySearchText('')}
+                    aria-label="Clear library search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#b3b3b3] hover:text-white cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 )}
-                {(
+              </div>
+            )}
+
+            {/* Spotify Library Filter Pills */}
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+              {libraryFilter !== 'all' ? (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Reset filter"
+                    onClick={() => setLibraryFilter('all')}
+                    className="w-8 h-8 rounded-full bg-[#242424] hover:bg-[#333333] text-white flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLibraryFilter('all')}
+                    className="px-3.5 py-1.5 rounded-full text-xs bg-white text-black font-bold shrink-0 capitalize cursor-pointer [-webkit-tap-highlight-color:transparent]"
+                  >
+                    {libraryFilter}
+                  </button>
+                </>
+              ) : (
+                (
                   [
                     { id: 'playlists', label: 'Playlists' },
                     { id: 'albums', label: 'Albums' },
                     { id: 'artists', label: 'Artists' },
                     { id: 'downloaded', label: 'Downloaded' },
                   ] as const
-                ).map((chip) => {
-                  const active = libraryMobileFilter === chip.id;
-                  return (
-                    <button
-                      key={chip.id}
-                      type="button"
-                      onClick={() => setLibraryMobileFilter(active ? 'all' : chip.id)}
-                      className={`px-3.5 py-1.5 rounded-full text-xs shrink-0 transition-colors cursor-pointer [-webkit-tap-highlight-color:transparent] ${
-                        active
-                          ? 'bg-[#1ed760] text-black font-bold'
-                          : 'bg-[#232323] text-white/90 font-medium hover:bg-[#2a2a2a]'
-                      }`}
-                    >
-                      {chip.label}
-                    </button>
-                  );
-                })}
-              </div>
+                ).map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setLibraryFilter(chip.id)}
+                    className="px-3.5 py-1.5 rounded-full text-xs shrink-0 transition-colors cursor-pointer [-webkit-tap-highlight-color:transparent] bg-[#232323] text-white font-normal hover:bg-[#2a2a2a]"
+                  >
+                    {chip.label}
+                  </button>
+                ))
+              )}
+            </div>
 
-              {/* Sort Trigger + Grid/List Toggle Row */}
-              <div className="flex items-center justify-between pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => setShowLibrarySortSheet(true)}
-                  className="inline-flex items-center gap-1.5 py-1 pr-2 text-xs font-bold text-white cursor-pointer active:opacity-80 [-webkit-tap-highlight-color:transparent]"
-                >
-                  <ArrowUpDown className="w-4 h-4" />
-                  <span>{sortLabelMap[librarySortBy]}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLibraryViewMode((m) => (m === 'list' ? 'grid' : 'list'))}
-                  aria-label={libraryViewMode === 'list' ? 'Switch to grid view' : 'Switch to list view'}
-                  className="p-1.5 text-white hover:text-white/80 cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
-                >
-                  {libraryViewMode === 'list' ? (
-                    <LayoutGrid className="w-5 h-5" />
-                  ) : (
-                    <List className="w-5 h-5" />
-                  )}
-                </button>
-              </div>
+            {/* Sort Trigger + Grid/List Toggle Row */}
+            <div className="flex items-center justify-between pt-0.5">
+              <button
+                type="button"
+                onClick={() => setShowLibrarySortSheet(true)}
+                className="inline-flex items-center gap-1.5 py-1 pr-2 text-xs font-bold text-white cursor-pointer active:opacity-80 [-webkit-tap-highlight-color:transparent]"
+              >
+                <ArrowUpDown className="w-4 h-4" />
+                <span>{librarySortLabelMap[librarySortBy]}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setLibraryViewMode((m) =>
+                    m === 'list' || m === 'compact-list' ? 'grid' : 'list'
+                  )
+                }
+                aria-label={
+                  libraryViewMode === 'list' || libraryViewMode === 'compact-list'
+                    ? 'Switch to grid view'
+                    : 'Switch to list view'
+                }
+                className="p-1.5 text-white hover:text-white/80 cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
+              >
+                {libraryViewMode === 'list' || libraryViewMode === 'compact-list' ? (
+                  <LayoutGrid className="w-5 h-5" />
+                ) : (
+                  <List className="w-5 h-5" />
+                )}
+              </button>
+            </div>
 
-              {/* Library Items: List or Grid */}
-              {sortedEntries.length === 0 ? (
-                <p className="text-xs text-[#b3b3b3] py-10 text-center">
-                  No matching items in Your Library yet.
-                </p>
-              ) : libraryViewMode === 'grid' ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
-                  {sortedEntries.map((item) => (
-                    <div
-                      key={item.key}
-                      role="button"
-                      tabIndex={0}
-                      onClick={item.onTap}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          item.onTap();
-                        }
-                      }}
-                      className="text-left space-y-2 cursor-pointer group"
-                    >
-                      {renderEntryThumb(item, 'w-full aspect-square')}
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-white truncate">{item.title}</p>
+            {/* Library Items: List or Grid */}
+            {sortedLibraryEntries.length === 0 ? (
+              <p className="text-xs text-[#b3b3b3] py-10 text-center">
+                No matching items in Your Library yet.
+              </p>
+            ) : libraryViewMode === 'grid' || libraryViewMode === 'compact-grid' ? (
+              <div
+                className={`grid gap-3.5 ${
+                  libraryViewMode === 'compact-grid' ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-3'
+                }`}
+              >
+                {sortedLibraryEntries.map((item) => (
+                  <div
+                    key={item.key}
+                    role="button"
+                    tabIndex={0}
+                    onClick={item.onTap}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        item.onTap();
+                      }
+                    }}
+                    className="text-left space-y-2 cursor-pointer group"
+                  >
+                    {renderLibEntryThumb(item, 'w-full aspect-square', 'w-6 h-6')}
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-white truncate">{item.title}</p>
+                      {libraryFilter !== 'artists' && (
                         <p className="text-xs text-[#b3b3b3] truncate flex items-center gap-1 mt-0.5">
-                          {item.pinned && <Pin className="w-3 h-3 text-[#1ed760] fill-current shrink-0 rotate-45" />}
+                          {item.pinned && (
+                            <Pin className="w-3 h-3 text-[#1ed760] fill-current shrink-0 rotate-45" />
+                          )}
                           <span className="truncate">{item.subtitle}</span>
                         </p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {sortedEntries.map((item) => (
-                    <div
-                      key={item.key}
-                      className="flex items-center justify-between gap-2 group"
-                    >
-                      <button
-                        type="button"
-                        onClick={item.onTap}
-                        className="flex items-center gap-3.5 min-w-0 flex-1 text-left cursor-pointer active:opacity-80 [-webkit-tap-highlight-color:transparent]"
-                      >
-                        {renderEntryThumb(item, 'w-16 h-16')}
-                        <div className="min-w-0 flex-1">
-                          <p className="text-[15px] font-semibold text-white truncate">{item.title}</p>
-                          <p className="text-xs text-[#b3b3b3] truncate flex items-center gap-1 mt-0.5">
-                            {item.pinned && <Pin className="w-3 h-3 text-[#1ed760] fill-current shrink-0 rotate-45" />}
-                            <span className="truncate">{item.subtitle}</span>
-                          </p>
-                        </div>
-                      </button>
-                      {item.onDelete && (
-                        <button
-                          type="button"
-                          onClick={item.onDelete}
-                          aria-label={`Delete ${item.title}`}
-                          className="p-2 rounded-full text-[#7a7a7a] hover:text-red-400 cursor-pointer shrink-0"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
                       )}
                     </div>
-                  ))}
-                </div>
-              )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {sortedLibraryEntries.map((item) => (
+                  <div key={item.key} className="flex items-center justify-between gap-2 group">
+                    <button
+                      type="button"
+                      onClick={item.onTap}
+                      className="flex items-center gap-3.5 min-w-0 flex-1 text-left cursor-pointer active:opacity-80 [-webkit-tap-highlight-color:transparent]"
+                    >
+                      {renderLibEntryThumb(item, 'w-16 h-16', 'w-6 h-6')}
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[15px] font-semibold text-white truncate">{item.title}</p>
+                        {libraryFilter !== 'artists' && (
+                          <p className="text-xs text-[#b3b3b3] truncate flex items-center gap-1 mt-0.5">
+                            {item.pinned && (
+                              <Pin className="w-3 h-3 text-[#1ed760] fill-current shrink-0 rotate-45" />
+                            )}
+                            <span className="truncate">{item.subtitle}</span>
+                          </p>
+                        )}
+                      </div>
+                    </button>
+                    {item.onDelete && (
+                      <button
+                        type="button"
+                        onClick={item.onDelete}
+                        aria-label={`Delete ${item.title}`}
+                        className="p-2 rounded-full text-[#7a7a7a] hover:text-red-400 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
 
               {!user && (
                 <div className="p-4 rounded-2xl bg-[#1a1a1a] border border-white/10 flex items-center justify-between gap-3">
@@ -6720,8 +7023,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               )}
             </div>
           </div>
-        );
-      })()}
+      )}
 
       {/* Travel Moods Unlimited • Features & Tools View (Linked from Profile Menu) */}
       {showToolsView && !activeCustomPlaylist && (() => {
