@@ -22,6 +22,8 @@ import {
   Play,
   Pause,
   Disc,
+  Shuffle,
+  BadgeCheck,
   Sparkles,
   Flame,
   Clock,
@@ -175,6 +177,14 @@ import { CanvasVideoArt } from './CanvasVideoArt';
 import { MiniMarqueeText } from './MiniMarqueeText';
 import { ArtistLinks, registerKnownArtistRefs, slugifyArtistName } from './ArtistLinks';
 
+const formatCompactCount = (val?: string | number): string => {
+  const n = Number(val || 0);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  return n.toLocaleString('en-US');
+};
+
 const xaliSeedTracks: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
   id: `xali-${idx}`,
   youtubeId: t.id,
@@ -270,6 +280,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [artistLoadingMore, setArtistLoadingMore] = useState(false);
   const [artistHasMore, setArtistHasMore] = useState(true);
   const artistSearchPageRef = React.useRef(1);
+  const [artistScrollTop, setArtistScrollTop] = useState(0);
+  const [discographyFilter, setDiscographyFilter] = useState<'popular' | 'albums' | 'singles'>('popular');
+  const [showAllDiscography, setShowAllDiscography] = useState(false);
+  const [showAboutModal, setShowAboutModal] = useState(false);
+  const [showArtistMoreMenu, setShowArtistMoreMenu] = useState(false);
+  const [artistIsShuffled, setArtistIsShuffled] = useState(false);
+  const detailScrollRef = React.useRef<HTMLDivElement | null>(null);
   const [selectedCollection, setSelectedCollection] = useState<CollectionDetailsData | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
@@ -842,6 +859,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     activeTrack?.id && activeTrack.id !== 'placeholder' ? activeTrack.coverUrl : undefined,
     activeTrack ? `${activeTrack.title || ''}-${activeTrack.artist || ''}` : 'travel-moods'
   );
+  const artistCoverPalette = useCoverPalette(
+    selectedArtist?.coverUrl || selectedCollection?.coverUrl || undefined,
+    selectedArtist?.name || selectedCollection?.name || 'artist-view'
+  );
 
   const hasActiveTrack = Boolean(activeTrack && activeTrack.id !== 'placeholder');
   const showCookieBanner = !isNativeCapacitor() && !cookieNoticeDismissed;
@@ -882,8 +903,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [openTrackMenuId, setOpenTrackMenuId] = useState<string | null>(null);
   const [openNpvMenu, setOpenNpvMenu] = useState<string | null>(null);
   useEffect(() => {
-    if (!openTrackMenuId) return;
-    const close = () => setOpenTrackMenuId(null);
+    if (!openTrackMenuId && !showArtistMoreMenu) return;
+    const close = () => {
+      setOpenTrackMenuId(null);
+      setShowArtistMoreMenu(false);
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') close();
     };
@@ -893,7 +917,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       window.removeEventListener('click', close);
       window.removeEventListener('keydown', onKey);
     };
-  }, [openTrackMenuId]);
+  }, [openTrackMenuId, showArtistMoreMenu]);
   useEffect(() => {
     if (!openNpvMenu) return;
     const close = () => setOpenNpvMenu(null);
@@ -1186,6 +1210,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setActivePlaylistId(null);
     setSelectedArtist(null);
     setSelectedCollection(null);
+    setShowAboutModal(false);
+    setShowArtistMoreMenu(false);
     setSharedPlaylistView(null);
     setShowLikedView(false);
     setShowDownloadedView(false);
@@ -2023,6 +2049,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setDetailLoading(true);
     setArtistVisibleCount(5);
     setArtistHasMore(true);
+    setDiscographyFilter('popular');
+    setShowAllDiscography(false);
+    setShowAboutModal(false);
+    setShowArtistMoreMenu(false);
+    setArtistIsShuffled(false);
+    setArtistScrollTop(0);
+    if (detailScrollRef.current) detailScrollRef.current.scrollTop = 0;
     artistSearchPageRef.current = 0;
 
     const lookupHint = (fallbackName || rawKey.replace(/-/g, ' ')).trim();
@@ -2180,10 +2213,15 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     }
   };
 
-  const openAlbumDetails = async (albumId: string) => {
+  const openAlbumDetails = async (
+    collectionId: string,
+    collectionType: 'album' | 'playlist' = 'album'
+  ) => {
     closeAllSubViews();
     setDetailLoading(true);
-    const data = await fetchCollectionDetails('album', albumId);
+    setArtistScrollTop(0);
+    if (detailScrollRef.current) detailScrollRef.current.scrollTop = 0;
+    const data = await fetchCollectionDetails(collectionType, collectionId);
     setSelectedCollection(data);
     setDetailLoading(false);
   };
@@ -8001,135 +8039,395 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         );
       })()}
 
-      {/* Inline Artist Profile / Album Details View inside Center Panel */}
+      {/* Inline Artist Profile (Spotify Parity) / Album Details View inside Center Panel */}
       {(detailLoading || selectedArtist || selectedCollection) && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1a3338] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          ref={detailScrollRef}
+          onScroll={(e) => setArtistScrollTop(e.currentTarget.scrollTop)}
+          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] overflow-y-auto overflow-x-hidden pb-[var(--tm-overlay-pb)] lg:pb-12 ${
+            selectedCollection || detailLoading
+              ? 'px-4 sm:px-6 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 bg-gradient-to-b from-[#1a3338] via-[#121212] to-[#121212]'
+              : ''
+          }`}
         >
-          <div className="max-w-3xl mx-auto space-y-5">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedArtist(null);
-                setSelectedCollection(null);
-              }}
-              className="p-2 rounded-full bg-black/40 hover:bg-black/60 text-white cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back</span>
-            </button>
+          {detailLoading ? (
+            <div className="max-w-3xl mx-auto space-y-5">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedArtist(null);
+                  setSelectedCollection(null);
+                  setDetailLoading(false);
+                }}
+                className="p-2 rounded-full bg-black/40 hover:bg-black/60 text-white cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back</span>
+              </button>
+              <div className="py-20 flex flex-col items-center justify-center gap-3 text-sm text-[#b3b3b3]">
+                <div className="w-10 h-10 rounded-full border-2 border-[#1ed760] border-t-transparent animate-spin" />
+                <span>Loading artist &amp; tracks...</span>
+              </div>
+            </div>
+          ) : selectedCollection ? (
+            <div className="max-w-4xl mx-auto space-y-5">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedArtist(null);
+                  setSelectedCollection(null);
+                }}
+                className="p-2 rounded-full bg-black/40 hover:bg-black/60 text-white cursor-pointer inline-flex items-center gap-1.5 text-xs font-semibold"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back</span>
+              </button>
 
-            {detailLoading ? (
-              <div className="py-16 text-center text-sm text-[#b3b3b3]">Loading details...</div>
-            ) : selectedCollection ? (
-              <>
-                <div className="flex items-end gap-4">
+              <div className="flex items-end gap-5">
+                <img
+                  src={selectedCollection.coverUrl || '/pwa-512x512.png'}
+                  alt={selectedCollection.name}
+                  className="w-28 h-28 sm:w-40 sm:h-40 rounded-lg object-cover shadow-2xl shrink-0"
+                />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-white/80">
+                    {selectedCollection.type === 'playlist' ? 'Playlist' : 'Album'}
+                  </span>
+                  <h3 className="text-2xl sm:text-4xl font-black text-white truncate">
+                    {selectedCollection.name}
+                  </h3>
+                  {selectedCollection.description && (
+                    <p className="text-xs text-white/75 line-clamp-2">{selectedCollection.description}</p>
+                  )}
+                  <p className="text-xs text-[#b3b3b3]">{formatPlaylistStats(selectedCollection.tracks)}</p>
+                  {selectedCollection.tracks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onPlayQueue(selectedCollection.tracks, 0, selectedCollection.name);
+                        setSelectedCollection(null);
+                      }}
+                      className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#1ed760] hover:bg-[#3be477] hover:scale-[1.04] active:scale-95 text-black flex items-center justify-center shadow-xl cursor-pointer transition-all duration-[50ms]"
+                      aria-label={`Play ${selectedCollection.name}`}
+                      title="Play All"
+                    >
+                      <Play className="w-5 h-5 sm:w-6 sm:h-6 fill-current ml-0.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                {selectedCollection.tracks.map((t, idx) => (
+                  <div
+                    key={`${t.id}-${idx}`}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      onPlayQueue(selectedCollection.tracks, idx, selectedCollection.name);
+                      setSelectedCollection(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onPlayQueue(selectedCollection.tracks, idx, selectedCollection.name);
+                        setSelectedCollection(null);
+                      }
+                    }}
+                    className="w-full flex items-center gap-3 p-2.5 rounded-md hover:bg-white/10 text-left cursor-pointer"
+                  >
+                    <span className="w-5 text-xs font-mono text-[#b3b3b3] text-right">{idx + 1}</span>
+                    <img
+                      src={t.coverUrl || '/pwa-512x512.png'}
+                      alt={t.title}
+                      className="w-10 h-10 rounded object-cover"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-white truncate">{t.title}</p>
+                      <p className="text-xs text-[#b3b3b3] truncate">
+                        <ArtistLinks
+                          artist={t.artist}
+                          artistRefs={t.artistRefs}
+                          onOpenArtist={openArtistProfileFromLink}
+                          onAfterNavigate={() => setSelectedCollection(null)}
+                        />
+                      </p>
+                    </div>
+                    <span className="text-xs font-mono text-[#b3b3b3]">{t.duration}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : selectedArtist ? (() => {
+            const artistAvatar =
+              selectedArtist.coverUrl ||
+              `https://ui-avatars.com/api/?name=${encodeURIComponent(selectedArtist.name)}&background=282828&color=fff&size=512`;
+            const isFollowing = likedArtistIdSet.has(selectedArtist.id);
+            const isPlayingThisArtist =
+              isPlaying &&
+              selectedArtist.topSongs.some((s) => s.id === currentTrackId || (s.track_id && s.track_id === currentTrackId));
+            const fanCountNum = Number(selectedArtist.fanCount || 0) || 0;
+            const followerNum = Number(selectedArtist.followerCount || 0) || 0;
+            const heroStatText =
+              fanCountNum > 0
+                ? `${formatCompactCount(fanCountNum)} listeners${followerNum > 0 && followerNum !== fanCountNum ? ` • ${formatCompactCount(followerNum)} followers` : ''}`
+                : followerNum > 0
+                ? `${formatCompactCount(followerNum)} followers`
+                : '';
+            const showStickyHeader = artistScrollTop > 230;
+            const heroLeadRelease =
+              selectedArtist.latestRelease?.[0] ||
+              selectedArtist.topAlbums?.[0] ||
+              selectedArtist.singles?.[0] ||
+              null;
+            const previewThumb =
+              heroLeadRelease?.coverUrl || selectedArtist.topSongs?.[0]?.coverUrl || artistAvatar;
+
+            // Discography items by selected filter tab
+            const popularReleasesPool: CatalogAlbum[] = [];
+            const seenRelIds = new Set<string>();
+            for (const item of [
+              ...(selectedArtist.latestRelease || []),
+              ...(selectedArtist.topAlbums || []),
+              ...(selectedArtist.singles || []),
+            ]) {
+              if (!item?.id || seenRelIds.has(item.id)) continue;
+              seenRelIds.add(item.id);
+              popularReleasesPool.push(item);
+            }
+            const discographyItems =
+              discographyFilter === 'albums'
+                ? selectedArtist.topAlbums || []
+                : discographyFilter === 'singles'
+                ? [...(selectedArtist.singles || []), ...(selectedArtist.latestRelease || [])].filter(
+                    (x, i, a) => x?.id && a.findIndex((y) => y.id === x.id) === i
+                  )
+                : popularReleasesPool;
+
+            const hasRawBio = Boolean(
+              selectedArtist.bio &&
+                selectedArtist.bio.trim() &&
+                !/^Artist\s*•/i.test(selectedArtist.bio.trim())
+            );
+            const fallbackSummary =
+              selectedArtist.topSongs.length > 0
+                ? `${selectedArtist.name} on Travel Moods — featuring ${selectedArtist.topSongs
+                    .slice(0, 3)
+                    .map((s) => `"${s.title}"`)
+                    .join(', ')}${selectedArtist.topAlbums?.length ? ` across ${selectedArtist.topAlbums.length}+ albums and releases.` : '.'}`
+                : `Discover top tracks and albums by ${selectedArtist.name} on Travel Moods.`;
+            const bioDisplay = hasRawBio ? selectedArtist.bio!.trim() : fallbackSummary;
+
+            const handlePlayTopOrPause = () => {
+              if (selectedArtist.topSongs.length === 0) return;
+              if (isPlayingThisArtist) {
+                window.dispatchEvent(new CustomEvent('travel-moods-toggle-play'));
+                return;
+              }
+              setArtistIsShuffled(false);
+              onPlayQueue(selectedArtist.topSongs, 0, selectedArtist.name, {
+                artistScope: selectedArtist.name,
+              });
+            };
+
+            const handlePlayShuffledArtist = () => {
+              if (selectedArtist.topSongs.length === 0) return;
+              const copy = [...selectedArtist.topSongs];
+              for (let i = copy.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [copy[i], copy[j]] = [copy[j], copy[i]];
+              }
+              setArtistIsShuffled(true);
+              onPlayQueue(copy, 0, `${selectedArtist.name} Mix`, {
+                artistScope: selectedArtist.name,
+              });
+            };
+
+            return (
+              <div className="relative min-h-full text-white">
+                {/* Sticky Compact Spotify Header when Scrolled Past Hero */}
+                <div
+                  data-artist-sticky-header="true"
+                  style={{
+                    backgroundColor: artistCoverPalette.ambientHex || '#202024',
+                    backgroundImage: 'linear-gradient(rgba(0,0,0,0.45), rgba(0,0,0,0.45))',
+                  }}
+                  className={`sticky top-0 z-30 h-16 px-4 sm:px-6 flex items-center gap-3.5 transition-opacity duration-200 ${
+                    showStickyHeader
+                      ? 'opacity-100 pointer-events-auto shadow-[0_8px_24px_rgba(0,0,0,0.55)]'
+                      : 'opacity-0 pointer-events-none -mb-16'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    aria-label="Back"
+                    onClick={() => {
+                      setSelectedArtist(null);
+                      setSelectedCollection(null);
+                    }}
+                    className="w-8 h-8 rounded-full bg-black/45 hover:bg-black/75 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                  {selectedArtist.topSongs.length > 0 && (
+                    <button
+                      type="button"
+                      aria-label={isPlayingThisArtist ? `Pause ${selectedArtist.name}` : `Play ${selectedArtist.name}`}
+                      onClick={handlePlayTopOrPause}
+                      className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-[#1ed760] hover:bg-[#3be477] hover:scale-[1.04] active:scale-95 text-black flex items-center justify-center shadow-lg shrink-0 cursor-pointer transition-all duration-[50ms]"
+                    >
+                      {isPlayingThisArtist ? (
+                        <Pause className="w-5 h-5 fill-current" />
+                      ) : (
+                        <Play className="w-5 h-5 fill-current ml-0.5" />
+                      )}
+                    </button>
+                  )}
+                  <h2 className="text-xl sm:text-2xl font-bold text-white truncate">
+                    {selectedArtist.name}
+                  </h2>
+                </div>
+
+                {/* Full-Bleed Edge-to-Edge Spotify Hero Banner */}
+                <div
+                  data-artist-hero="true"
+                  style={{ backgroundColor: artistCoverPalette.ambientHex || '#282828' }}
+                  className="relative w-full min-h-[260px] sm:min-h-[330px] md:h-[360px] overflow-hidden flex flex-col justify-between"
+                >
+                  {/* Atmospheric Blur Fill + Full-Bleed Portrait */}
                   <img
-                    src={selectedCollection.coverUrl || '/pwa-512x512.png'}
-                    alt={selectedCollection.name}
-                    className="w-28 h-28 sm:w-36 sm:h-36 rounded-lg object-cover shadow-2xl"
+                    src={artistAvatar}
+                    alt=""
+                    aria-hidden="true"
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-cover blur-2xl scale-125 brightness-[0.5] saturate-150 pointer-events-none select-none"
                   />
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-white/80">
-                      Album
-                    </span>
-                    <h3 className="text-2xl sm:text-3xl font-black text-white truncate">
-                      {selectedCollection.name}
-                    </h3>
-                    <p className="text-xs text-[#b3b3b3]">{formatPlaylistStats(selectedCollection.tracks)}</p>
-                    {selectedCollection.tracks.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onPlayQueue(selectedCollection.tracks, 0, selectedCollection.name);
-                          setSelectedCollection(null);
-                        }}
-                        className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#1ed760] hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
-                      >
-                        <Play className="w-4 h-4 fill-current" />
-                        <span>Play All</span>
-                      </button>
+                  <img
+                    src={artistAvatar}
+                    alt={selectedArtist.name}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(selectedArtist.name)}&background=282828&color=fff&size=512`;
+                    }}
+                    className="absolute inset-0 w-full h-full object-cover object-[50%_20%] pointer-events-none select-none"
+                  />
+                  {/* Dual Scrim Gradients for Crisp Text Contrast */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-black/20"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/55 via-black/15 to-transparent"
+                  />
+
+                  {/* Top Back Navigation Control */}
+                  <div className="relative z-10 px-4 sm:px-6 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-4 flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedArtist(null);
+                        setSelectedCollection(null);
+                      }}
+                      className="w-8 h-8 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center cursor-pointer transition-colors"
+                      aria-label="Back"
+                      title="Back"
+                    >
+                      <ArrowLeft className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Hero Bottom-Left Stack (Artist Name -> Verified Badge -> Stats) */}
+                  <div className="relative z-10 px-4 sm:px-6 pb-5 sm:pb-6 pt-10 space-y-2">
+                    <h1
+                      data-artist-title="true"
+                      className="text-[42px] sm:text-6xl xl:text-[82px] font-black tracking-tight leading-[1.02] text-white drop-shadow-[0_4px_24px_rgba(0,0,0,0.6)] line-clamp-2"
+                    >
+                      {selectedArtist.name}
+                    </h1>
+                    <div className="flex items-center gap-1.5 text-sm sm:text-base font-medium text-white">
+                      <BadgeCheck className="w-5 h-5 sm:w-6 sm:h-6 text-[#1ed760] fill-[#1ed760]/20 shrink-0" />
+                      <span>Verified Artist</span>
+                    </div>
+                    {heroStatText && (
+                      <p className="text-sm sm:text-base text-white/90 font-normal">
+                        {heroStatText}
+                      </p>
                     )}
                   </div>
                 </div>
-                <div className="space-y-1">
-                  {selectedCollection.tracks.map((t, idx) => (
-                    <div
-                      key={`${t.id}-${idx}`}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => {
-                        onPlayQueue(selectedCollection.tracks, idx, selectedCollection.name);
-                        setSelectedCollection(null);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          onPlayQueue(selectedCollection.tracks, idx, selectedCollection.name);
-                          setSelectedCollection(null);
-                        }
-                      }}
-                      className="w-full flex items-center gap-3 p-2.5 rounded-md hover:bg-white/10 text-left cursor-pointer"
-                    >
-                      <span className="w-5 text-xs font-mono text-[#b3b3b3] text-right">{idx + 1}</span>
-                      <img
-                        src={t.coverUrl || '/pwa-512x512.png'}
-                        alt={t.title}
-                        className="w-10 h-10 rounded object-cover"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-white truncate">{t.title}</p>
-                        <p className="text-xs text-[#b3b3b3] truncate">
-                          <ArtistLinks
-                            artist={t.artist}
-                            artistRefs={t.artistRefs}
-                            onOpenArtist={openArtistProfileFromLink}
-                            onAfterNavigate={() => setSelectedCollection(null)}
-                          />
-                        </p>
-                      </div>
-                      <span className="text-xs font-mono text-[#b3b3b3]">{t.duration}</span>
-                    </div>
-                  ))}
-                </div>
-              </>
-            ) : selectedArtist ? (
-              <>
-                <div className="flex items-end gap-4">
-                  <img
-                    src={
-                      selectedArtist.coverUrl ||
-                      `https://ui-avatars.com/api/?name=${encodeURIComponent(selectedArtist.name)}&background=random&size=256`
-                    }
-                    alt={selectedArtist.name}
-                    onError={(e) => {
-                      e.currentTarget.onerror = null;
-                      e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(selectedArtist.name)}&background=random&size=256`;
+
+                {/* Adaptive Dominant Color Wash Behind Action Bar + Top of Popular */}
+                <div className="relative">
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      background: `linear-gradient(180deg, ${artistCoverPalette.ambientHex || '#2a2a2e'} 0%, #121212 100%)`,
                     }}
-                    className="w-28 h-28 sm:w-36 sm:h-36 rounded-full object-cover shadow-2xl"
+                    className="pointer-events-none absolute inset-x-0 top-0 h-[232px] opacity-65"
                   />
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-white/80">
-                      Verified Artist
-                    </span>
-                    <h3 className="text-2xl sm:text-3xl font-black text-white truncate">
-                      {selectedArtist.name}
-                    </h3>
-                    <div className="flex items-center gap-2.5 flex-wrap">
+
+                  <div className="relative z-10 px-4 sm:px-6 space-y-8 pb-10">
+                    {/* Spotify Action Bar (Play 56px | Preview Card | Shuffle | Follow/Following | ...) */}
+                    <div
+                      data-artist-action-bar="true"
+                      className="pt-5 sm:pt-6 flex items-center gap-4 sm:gap-5 flex-wrap"
+                    >
                       {selectedArtist.topSongs.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => {
-                            onPlayQueue(selectedArtist.topSongs, 0, selectedArtist.name, {
-                              artistScope: selectedArtist.name,
-                            });
-                          }}
-                          className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#1ed760] hover:scale-105 text-black text-xs font-bold cursor-pointer transition-transform"
+                          aria-label={isPlayingThisArtist ? `Pause ${selectedArtist.name}` : `Play ${selectedArtist.name}`}
+                          onClick={handlePlayTopOrPause}
+                          className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#1ed760] hover:bg-[#3be477] hover:scale-[1.04] active:scale-95 text-black flex items-center justify-center shadow-[0_8px_24px_rgba(0,0,0,0.45)] cursor-pointer transition-[transform,background-color] duration-150 hover:duration-[50ms] ease-[cubic-bezier(0.3,0,0,1)] shrink-0"
                         >
-                          <Play className="w-4 h-4 fill-current" />
-                          <span>Play Top Songs</span>
+                          {isPlayingThisArtist ? (
+                            <Pause className="w-6 h-6 fill-current" />
+                          ) : (
+                            <Play className="w-6 h-6 fill-current ml-0.5" />
+                          )}
                         </button>
                       )}
+
+                      {selectedArtist.topSongs.length > 0 && (
+                        <button
+                          type="button"
+                          title={`Explore ${selectedArtist.name}`}
+                          aria-label={`Explore ${selectedArtist.name}`}
+                          onClick={() => {
+                            if (isPlayingThisArtist && onOpenNowPlaying) {
+                              onOpenNowPlaying();
+                            } else {
+                              handlePlayTopOrPause();
+                            }
+                          }}
+                          className="relative w-[38px] h-[48px] rounded-[6px] p-[3px] border border-white/35 hover:border-white hover:scale-[1.04] bg-black/40 cursor-pointer transition-all duration-150 shrink-0 group/prev"
+                        >
+                          <img
+                            src={previewThumb}
+                            alt=""
+                            className="w-full h-full rounded-[3px] object-cover group-hover/prev:brightness-110"
+                          />
+                        </button>
+                      )}
+
+                      {selectedArtist.topSongs.length > 1 && (
+                        <button
+                          type="button"
+                          aria-label={`Shuffle ${selectedArtist.name}`}
+                          title="Shuffle play"
+                          onClick={handlePlayShuffledArtist}
+                          className={`relative w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-[color,transform] duration-150 hover:duration-[50ms] hover:scale-[1.04] ${
+                            artistIsShuffled ? 'text-[#1ed760]' : 'text-[#b3b3b3] hover:text-white'
+                          }`}
+                        >
+                          <Shuffle className="w-5 h-5" />
+                          {artistIsShuffled && (
+                            <span className="absolute -bottom-0.5 w-1 h-1 rounded-full bg-[#1ed760]" />
+                          )}
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() =>
@@ -8140,272 +8438,685 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                             role: 'Artist',
                           })
                         }
-                        className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold border transition-colors cursor-pointer ${
-                          likedArtistIdSet.has(selectedArtist.id)
-                            ? 'bg-[#1ed760]/15 border-[#1ed760] text-[#1ed760]'
-                            : 'border-white/30 text-white hover:border-white'
+                        className={`h-8 px-4 rounded-full text-xs sm:text-sm font-bold border transition-[color,border-color,transform] duration-150 hover:duration-[50ms] ease-[cubic-bezier(0.3,0,0,1)] hover:scale-[1.04] active:scale-95 cursor-pointer ${
+                          isFollowing
+                            ? 'border-white/75 text-white hover:border-white'
+                            : 'border-[#7c7c7c] text-white hover:border-white'
                         }`}
-                        title={likedArtistIdSet.has(selectedArtist.id) ? 'Following Artist' : 'Follow Artist'}
                       >
-                        {likedArtistIdSet.has(selectedArtist.id) ? (
-                          <>
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Following</span>
-                          </>
-                        ) : (
-                          <span>Follow</span>
-                        )}
+                        {isFollowing ? 'Following' : 'Follow'}
                       </button>
-                    </div>
-                  </div>
-                </div>
-                <div className="space-y-3">
-                  <h4 className="text-xl font-bold text-white tracking-tight pt-1">Popular</h4>
-                  <div className="space-y-0.5">
-                    {selectedArtist.topSongs.slice(0, artistVisibleCount).map((t, idx) => {
-                      const isActive = currentTrackId === t.id;
-                      const isLiked = likedSongs.some((x) => isSameTrack(x, t));
-                      const artMenuKey = `art-${t.track_id || t.id}-${idx}`;
-                      const isMenuOpen = openTrackMenuId === artMenuKey;
-                      const playRow = () => {
-                        onPlayQueue(selectedArtist.topSongs, idx, selectedArtist.name, {
-                          artistScope: selectedArtist.name,
-                        });
-                      };
-                      return (
-                        <div
-                          key={`${t.id}-${idx}`}
-                          role="button"
-                          tabIndex={0}
-                          onClick={playRow}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              playRow();
-                            }
+
+                      <div className="relative">
+                        <button
+                          type="button"
+                          aria-label={`More options for ${selectedArtist.name}`}
+                          aria-expanded={showArtistMoreMenu}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setShowArtistMoreMenu((v) => !v);
                           }}
-                          className={`relative w-full grid grid-cols-[24px_40px_minmax(0,1fr)_auto] sm:grid-cols-[28px_40px_minmax(0,1fr)_110px_132px] items-center gap-3 px-2.5 py-2 rounded-md hover:bg-white/10 text-left cursor-pointer transition-colors group/artrow ${
-                            isActive ? 'bg-white/10' : ''
-                          }`}
+                          className="w-8 h-8 rounded-full flex items-center justify-center text-[#b3b3b3] hover:text-white hover:scale-[1.04] transition-[color,transform] duration-150 hover:duration-[50ms] cursor-pointer"
+                          title="More options"
                         >
-                          <div className="w-6 flex items-center justify-center shrink-0">
-                            <span
-                              className={`text-sm font-medium tabular-nums group-hover/artrow:hidden ${
-                                isActive ? 'text-[#1ed760]' : 'text-[#b3b3b3]'
-                              }`}
-                            >
-                              {idx + 1}
-                            </span>
+                          <MoreHorizontal className="w-5 h-5" />
+                        </button>
+
+                        {showArtistMoreMenu && (
+                          <div
+                            role="menu"
+                            onClick={(e) => e.stopPropagation()}
+                            className="absolute left-0 top-10 z-50 w-52 rounded-lg bg-[#282828] border border-white/10 shadow-2xl p-1 text-white text-xs"
+                          >
                             <button
                               type="button"
-                              aria-label={isActive && isPlaying ? `Pause ${t.title}` : `Play ${t.title}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (isActive) {
-                                  window.dispatchEvent(new CustomEvent('travel-moods-toggle-play'));
-                                } else {
-                                  playRow();
+                              role="menuitem"
+                              onClick={() => {
+                                setShowArtistMoreMenu(false);
+                                toggleLikeArtist({
+                                  id: selectedArtist.id,
+                                  name: selectedArtist.name,
+                                  coverUrl: selectedArtist.coverUrl,
+                                  role: 'Artist',
+                                });
+                              }}
+                              className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                            >
+                              {isFollowing ? <Check className="w-3.5 h-3.5 text-[#1ed760]" /> : <Plus className="w-3.5 h-3.5" />}
+                              <span>{isFollowing ? 'Unfollow artist' : 'Follow artist'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={async () => {
+                                setShowArtistMoreMenu(false);
+                                const res = await searchMusicTracks(selectedArtist.name, 15).catch(() => ({ tracks: [] as Track[] }));
+                                if (res.tracks.length > 0) {
+                                  onPlayQueue(res.tracks, 0, `${selectedArtist.name} Radio`);
+                                } else if (selectedArtist.topSongs.length > 0) {
+                                  handlePlayShuffledArtist();
                                 }
                               }}
-                              className="hidden group-hover/artrow:flex items-center justify-center text-white cursor-pointer"
+                              className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
                             >
-                              {isActive && isPlaying ? (
-                                <Pause className="w-3.5 h-3.5 fill-current" />
-                              ) : (
-                                <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                              )}
+                              <Radio className="w-3.5 h-3.5" />
+                              <span>Go to artist radio</span>
                             </button>
-                          </div>
-
-                          <img
-                            src={t.coverUrl || '/pwa-512x512.png'}
-                            alt={t.title}
-                            className="w-10 h-10 rounded object-cover bg-[#282828] shrink-0"
-                          />
-
-                          <div className="min-w-0">
-                            <p
-                              className={`text-sm font-semibold truncate ${
-                                isActive ? 'text-[#1ed760]' : 'text-white'
-                              }`}
-                            >
-                              {t.title}
-                            </p>
-                            <p className="text-xs text-[#b3b3b3] truncate">
-                              <ArtistLinks
-                                artist={t.artist || selectedArtist.name}
-                                artistRefs={t.artistRefs}
-                                onOpenArtist={openArtistProfileFromLink}
-                              />
-                            </p>
-                          </div>
-
-                          <span className="hidden sm:block text-right text-sm text-[#b3b3b3] tabular-nums truncate">
-                            {t.playCount && t.playCount > 0 ? t.playCount.toLocaleString('en-US') : '—'}
-                          </span>
-
-                          <div className="flex items-center justify-end gap-2.5 shrink-0">
                             <button
                               type="button"
-                              aria-label={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleLikeFromRow(t);
+                              role="menuitem"
+                              onClick={async () => {
+                                setShowArtistMoreMenu(false);
+                                const artistUrl = `${window.location.origin}/artist/${encodeURIComponent(selectedArtist.id)}`;
+                                const ok = await copyShareLink(artistUrl);
+                                setPlaylistToast(ok ? 'Artist link copied!' : 'Copy failed');
+                                window.setTimeout(() => setPlaylistToast(null), 1800);
                               }}
-                              className={`w-5 h-5 rounded-full flex items-center justify-center cursor-pointer transition-[opacity,color,transform] duration-150 hover:duration-[50ms] ease-[cubic-bezier(0.3,0,0,1)] hover:scale-[1.04] active:scale-95 ${
-                                isLiked
-                                  ? 'bg-[#1ed760] text-black opacity-100'
-                                  : 'border border-white/40 text-[#b3b3b3] hover:text-white hover:border-white opacity-0 group-hover/artrow:opacity-100 focus-visible:opacity-100'
-                              }`}
-                              title={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+                              className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
                             >
-                              {isLiked ? (
-                                <Check className="w-3 h-3 stroke-[3]" />
-                              ) : (
-                                <Plus className="w-3 h-3" />
-                              )}
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Copy link to artist</span>
                             </button>
-
-                            <span className="text-xs text-[#b3b3b3] tabular-nums w-10 text-right">
-                              {t.duration && t.duration !== '0:00' ? t.duration : '--:--'}
-                            </span>
-
                             <button
                               type="button"
-                              aria-label={`More options for ${t.title}`}
-                              aria-expanded={isMenuOpen}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setOpenTrackMenuId(isMenuOpen ? null : artMenuKey);
+                              role="menuitem"
+                              onClick={() => {
+                                setShowArtistMoreMenu(false);
+                                const artistUrl = `${window.location.origin}/artist/${encodeURIComponent(selectedArtist.id)}`;
+                                openWhatsAppShare(`🎧 Listen to ${selectedArtist.name} on Travel Moods!`, artistUrl);
                               }}
-                              className={`p-1 rounded-full text-[#b3b3b3] hover:text-white hover:scale-[1.04] cursor-pointer transition-[opacity,color,transform] duration-150 hover:duration-[50ms] ease-[cubic-bezier(0.3,0,0,1)] ${
-                                isMenuOpen
-                                  ? 'opacity-100 text-white'
-                                  : 'opacity-70 sm:opacity-0 group-hover/artrow:opacity-100 focus-visible:opacity-100'
-                              }`}
-                              title="More options"
+                              className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer text-[#25D366]"
                             >
-                              <MoreHorizontal className="w-4 h-4" />
+                              <Share2 className="w-3.5 h-3.5" />
+                              <span>Share on WhatsApp</span>
                             </button>
                           </div>
+                        )}
+                      </div>
+                    </div>
 
-                          {isMenuOpen && (
-                            <div
-                              role="menu"
-                              onClick={(e) => e.stopPropagation()}
-                              className="absolute right-3 top-11 z-50 w-52 rounded-lg bg-[#282828] border border-white/10 shadow-2xl p-1 text-white text-xs"
-                            >
-                              <button
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                  setOpenTrackMenuId(null);
-                                  toggleLikeFromRow(t);
-                                }}
-                                className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
-                              >
-                                <Heart className={`w-3.5 h-3.5 ${isLiked ? 'text-[#1ed760] fill-current' : ''}`} />
-                                <span>{isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}</span>
-                              </button>
-                              <button
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                  setOpenTrackMenuId(null);
-                                  handleSaveTrackToFirstPlaylist(t);
-                                }}
-                                className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
-                              >
-                                <ListPlus className="w-3.5 h-3.5" />
-                                <span>Add to My Playlist</span>
-                              </button>
-                              <button
-                                type="button"
-                                role="menuitem"
-                                onClick={async () => {
-                                  setOpenTrackMenuId(null);
-                                  const res = await searchMusicTracks(t.artist || t.title, 12);
-                                  if (res.tracks.length > 0) {
-                                    onPlayQueue(res.tracks, 0, `${t.title} Radio`);
+                    {/* Section 1: Popular + Artist Pick (Responsive 2-Column on Wide Viewports) */}
+                    <div className="grid grid-cols-1 2xl:grid-cols-[minmax(0,1fr)_343px] gap-8 items-start">
+                      {/* Popular Top Tracks */}
+                      <div className="space-y-3 min-w-0">
+                        <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">Popular</h2>
+                        <div className="space-y-0.5">
+                          {selectedArtist.topSongs.slice(0, artistVisibleCount).map((t, idx) => {
+                            const isActive = currentTrackId === t.id;
+                            const isLiked = likedSongs.some((x) => isSameTrack(x, t));
+                            const artMenuKey = `art-${t.track_id || t.id}-${idx}`;
+                            const isMenuOpen = openTrackMenuId === artMenuKey;
+                            const playRow = () => {
+                              onPlayQueue(selectedArtist.topSongs, idx, selectedArtist.name, {
+                                artistScope: selectedArtist.name,
+                              });
+                            };
+                            return (
+                              <div
+                                key={`${t.id}-${idx}`}
+                                role="button"
+                                tabIndex={0}
+                                onClick={playRow}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    playRow();
                                   }
                                 }}
-                                className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                                className={`relative w-full h-14 grid grid-cols-[24px_40px_minmax(0,1fr)_auto] sm:grid-cols-[24px_40px_minmax(0,1fr)_120px_132px] items-center gap-3.5 px-3 rounded-[4px] hover:bg-white/10 text-left cursor-pointer transition-colors group/artrow ${
+                                  isActive ? 'bg-white/10' : ''
+                                }`}
                               >
-                                <Radio className="w-3.5 h-3.5" />
-                                <span>Go to song radio</span>
-                              </button>
+                                <div className="w-6 flex items-center justify-center shrink-0">
+                                  <span
+                                    className={`text-sm font-medium tabular-nums group-hover/artrow:hidden ${
+                                      isActive ? 'text-[#1ed760]' : 'text-[#b3b3b3]'
+                                    }`}
+                                  >
+                                    {idx + 1}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    aria-label={isActive && isPlaying ? `Pause ${t.title}` : `Play ${t.title}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (isActive) {
+                                        window.dispatchEvent(new CustomEvent('travel-moods-toggle-play'));
+                                      } else {
+                                        playRow();
+                                      }
+                                    }}
+                                    className="hidden group-hover/artrow:flex items-center justify-center text-white cursor-pointer"
+                                  >
+                                    {isActive && isPlaying ? (
+                                      <Pause className="w-3.5 h-3.5 fill-current" />
+                                    ) : (
+                                      <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                                    )}
+                                  </button>
+                                </div>
+
+                                <img
+                                  src={t.coverUrl || '/pwa-512x512.png'}
+                                  alt={t.title}
+                                  className="w-10 h-10 rounded-[4px] object-cover bg-[#282828] shrink-0"
+                                />
+
+                                <div className="min-w-0">
+                                  <p
+                                    className={`text-sm sm:text-[15px] font-semibold truncate ${
+                                      isActive ? 'text-[#1ed760]' : 'text-white'
+                                    }`}
+                                  >
+                                    {t.title}
+                                  </p>
+                                  <p className="text-xs sm:text-[13px] text-[#b3b3b3] truncate">
+                                    <ArtistLinks
+                                      artist={t.artist || selectedArtist.name}
+                                      artistRefs={t.artistRefs}
+                                      onOpenArtist={openArtistProfileFromLink}
+                                    />
+                                  </p>
+                                </div>
+
+                                <span className="hidden sm:block text-right text-sm text-[#b3b3b3] tabular-nums truncate">
+                                  {t.playCount && t.playCount > 0 ? t.playCount.toLocaleString('en-US') : ''}
+                                </span>
+
+                                <div className="flex items-center justify-end gap-2.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    aria-label={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleLikeFromRow(t);
+                                    }}
+                                    className={`w-5 h-5 rounded-full flex items-center justify-center cursor-pointer transition-[opacity,color,transform] duration-150 hover:duration-[50ms] ease-[cubic-bezier(0.3,0,0,1)] hover:scale-[1.04] active:scale-95 ${
+                                      isLiked
+                                        ? 'bg-[#1ed760] text-black opacity-100'
+                                        : 'border border-white/40 text-[#b3b3b3] hover:text-white hover:border-white opacity-0 group-hover/artrow:opacity-100 focus-visible:opacity-100'
+                                    }`}
+                                    title={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+                                  >
+                                    {isLiked ? (
+                                      <Check className="w-3 h-3 stroke-[3]" />
+                                    ) : (
+                                      <Plus className="w-3 h-3" />
+                                    )}
+                                  </button>
+
+                                  <span className="hidden sm:inline text-[13px] text-[#b3b3b3] tabular-nums w-10 text-right">
+                                    {t.duration && t.duration !== '0:00' ? t.duration : '--:--'}
+                                  </span>
+
+                                  <button
+                                    type="button"
+                                    aria-label={`More options for ${t.title}`}
+                                    aria-expanded={isMenuOpen}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setOpenTrackMenuId(isMenuOpen ? null : artMenuKey);
+                                    }}
+                                    className={`p-1 rounded-full text-[#b3b3b3] hover:text-white hover:scale-[1.04] cursor-pointer transition-[opacity,color,transform] duration-150 hover:duration-[50ms] ease-[cubic-bezier(0.3,0,0,1)] ${
+                                      isMenuOpen
+                                        ? 'opacity-100 text-white'
+                                        : 'opacity-70 sm:opacity-0 group-hover/artrow:opacity-100 focus-visible:opacity-100'
+                                    }`}
+                                    title="More options"
+                                  >
+                                    <MoreHorizontal className="w-4 h-4" />
+                                  </button>
+                                </div>
+
+                                {isMenuOpen && (
+                                  <div
+                                    role="menu"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="absolute right-3 top-11 z-50 w-52 rounded-lg bg-[#282828] border border-white/10 shadow-2xl p-1 text-white text-xs"
+                                  >
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setOpenTrackMenuId(null);
+                                        toggleLikeFromRow(t);
+                                      }}
+                                      className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                                    >
+                                      <Heart className={`w-3.5 h-3.5 ${isLiked ? 'text-[#1ed760] fill-current' : ''}`} />
+                                      <span>{isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setOpenTrackMenuId(null);
+                                        handleSaveTrackToFirstPlaylist(t);
+                                      }}
+                                      className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                                    >
+                                      <ListPlus className="w-3.5 h-3.5" />
+                                      <span>Add to My Playlist</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={async () => {
+                                        setOpenTrackMenuId(null);
+                                        const res = await searchMusicTracks(t.artist || t.title, 12);
+                                        if (res.tracks.length > 0) {
+                                          onPlayQueue(res.tracks, 0, `${t.title} Radio`);
+                                        }
+                                      }}
+                                      className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                                    >
+                                      <Radio className="w-3.5 h-3.5" />
+                                      <span>Go to song radio</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={async () => {
+                                        setOpenTrackMenuId(null);
+                                        const ok = await copyShareLink(buildSongShareUrl(t, username || undefined));
+                                        setPlaylistToast(ok ? 'Song link copied!' : 'Copy failed');
+                                        window.setTimeout(() => setPlaylistToast(null), 1800);
+                                      }}
+                                      className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                                    >
+                                      <Copy className="w-3.5 h-3.5" />
+                                      <span>Copy song link</span>
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {((artistHasMore && selectedArtist.topSongs.length > 0) || artistVisibleCount > 5) && (
+                          <div className="flex items-center gap-5 px-3 pt-2">
+                            {artistHasMore && selectedArtist.topSongs.length > 0 && (
                               <button
                                 type="button"
-                                role="menuitem"
-                                onClick={async () => {
-                                  setOpenTrackMenuId(null);
-                                  const ok = await copyShareLink(buildSongShareUrl(t, username || undefined));
-                                  setPlaylistToast(ok ? 'Song link copied!' : 'Copy failed');
-                                  window.setTimeout(() => setPlaylistToast(null), 1800);
-                                }}
-                                className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                                onClick={handleLoadMoreArtistSongs}
+                                disabled={artistLoadingMore}
+                                className="text-xs sm:text-sm font-bold text-[#b3b3b3] hover:text-white transition-colors cursor-pointer disabled:opacity-50"
                               >
-                                <Copy className="w-3.5 h-3.5" />
-                                <span>Copy song link</span>
+                                {artistLoadingMore ? 'Loading...' : 'See more'}
                               </button>
+                            )}
+                            {artistVisibleCount > 5 && (
+                              <button
+                                type="button"
+                                onClick={() => setArtistVisibleCount(5)}
+                                className="text-xs sm:text-sm font-bold text-[#b3b3b3] hover:text-white transition-colors cursor-pointer"
+                              >
+                                Show less
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Artist Pick Spotlight Card (Side-by-side on 2xl, cleanly stacked otherwise) */}
+                      {(heroLeadRelease || selectedArtist.topSongs[0]) && (
+                        <div className="space-y-3">
+                          <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                            Artist pick
+                          </h2>
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => {
+                              if (heroLeadRelease?.id) {
+                                openAlbumDetails(heroLeadRelease.id, 'album');
+                              } else {
+                                handlePlayTopOrPause();
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.currentTarget.click();
+                              }
+                            }}
+                            className="relative w-full max-w-[343px] h-[230px] rounded-lg overflow-hidden bg-[#181818] shadow-xl group/pick cursor-pointer"
+                          >
+                            <img
+                              src={previewThumb}
+                              alt={heroLeadRelease?.name || selectedArtist.topSongs[0]?.title || selectedArtist.name}
+                              className="absolute inset-0 w-full h-full object-cover group-hover/pick:scale-[1.03] transition-transform duration-300"
+                            />
+                            <div
+                              aria-hidden="true"
+                              className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-black/25"
+                            />
+                            <div className="relative z-10 h-full p-4 flex flex-col justify-between">
+                              <div className="inline-flex items-center gap-2 self-start bg-white text-black px-2.5 py-1 rounded-full shadow-md max-w-full">
+                                <img
+                                  src={artistAvatar}
+                                  alt=""
+                                  className="w-5 h-5 rounded-full object-cover shrink-0"
+                                />
+                                <span className="text-xs font-bold truncate">
+                                  {heroLeadRelease ? 'Latest release' : 'Top track on Travel Moods'}
+                                </span>
+                              </div>
+                              <div className="flex items-end gap-3">
+                                <img
+                                  src={previewThumb}
+                                  alt=""
+                                  className="w-14 h-14 rounded object-cover shadow-lg shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <p className="text-sm font-bold text-white truncate">
+                                    {heroLeadRelease?.name || selectedArtist.topSongs[0]?.title}
+                                  </p>
+                                  <p className="text-xs text-white/80 truncate mt-0.5">
+                                    {heroLeadRelease
+                                      ? `${heroLeadRelease.year ? `${heroLeadRelease.year} • ` : ''}${heroLeadRelease.type || 'Album'}`
+                                      : 'Popular track'}
+                                  </p>
+                                </div>
+                              </div>
                             </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Section 2: Discography (Popular releases / Albums / Singles and EPs) */}
+                    {popularReleasesPool.length > 0 && (
+                      <section aria-label="Discography" className="space-y-3.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                            Discography
+                          </h2>
+                          {discographyItems.length > 4 && (
+                            <button
+                              type="button"
+                              onClick={() => setShowAllDiscography((v) => !v)}
+                              className="text-xs sm:text-sm font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
+                            >
+                              {showAllDiscography ? 'Show less' : 'Show all'}
+                            </button>
                           )}
                         </div>
-                      );
-                    })}
+
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {(
+                            [
+                              { id: 'popular', label: 'Popular releases' },
+                              { id: 'albums', label: 'Albums' },
+                              { id: 'singles', label: 'Singles and EPs' },
+                            ] as const
+                          ).map((tab) => {
+                            const active = discographyFilter === tab.id;
+                            return (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setDiscographyFilter(tab.id)}
+                                className={`h-8 px-3.5 rounded-full text-xs sm:text-sm font-semibold cursor-pointer transition-colors ${
+                                  active
+                                    ? 'bg-white text-black'
+                                    : 'bg-white/[0.08] text-white hover:bg-white/[0.16]'
+                                }`}
+                              >
+                                {tab.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {discographyItems.length === 0 ? (
+                          <p className="text-xs text-[#b3b3b3] py-4">
+                            No {discographyFilter === 'albums' ? 'albums' : 'singles'} listed for {selectedArtist.name}.
+                          </p>
+                        ) : (
+                          <div
+                            className={
+                              showAllDiscography
+                                ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4'
+                                : 'flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-1'
+                            }
+                          >
+                            {(showAllDiscography ? discographyItems : discographyItems.slice(0, 12)).map((rel) => (
+                              <div
+                                key={`art-rel-${discographyFilter}-${rel.id}`}
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => openAlbumDetails(rel.id, 'album')}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    openAlbumDetails(rel.id, 'album');
+                                  }
+                                }}
+                                className={`${
+                                  showAllDiscography ? 'w-full' : 'w-[144px] sm:min-w-[164px] sm:w-[172px] shrink-0'
+                                } p-2.5 rounded-lg bg-[#181818] sm:bg-transparent hover:bg-[#1f1f1f] text-left cursor-pointer transition-colors group/disc`}
+                              >
+                                <div className="relative w-full aspect-square rounded-md overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
+                                  <img
+                                    src={rel.coverUrl || '/pwa-512x512.png'}
+                                    alt={rel.name}
+                                    loading="lazy"
+                                    className="w-full h-full object-cover"
+                                  />
+                                  <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover/disc:opacity-100 group-hover/disc:translate-y-0 transition-all duration-150">
+                                    <Play className="w-4 h-4 fill-current ml-0.5" />
+                                  </span>
+                                </div>
+                                <p className="text-sm font-semibold text-white truncate">{rel.name}</p>
+                                <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                                  {rel.year ? `${rel.year} • ` : ''}
+                                  {rel.type || 'Album'}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </section>
+                    )}
+
+                    {/* Section 3: Featuring [Artist] Playlists */}
+                    {selectedArtist.featuredPlaylists && selectedArtist.featuredPlaylists.length > 0 && (
+                      <section aria-label={`Featuring ${selectedArtist.name}`} className="space-y-3.5">
+                        <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                          Featuring {selectedArtist.name}
+                        </h2>
+                        <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-1">
+                          {selectedArtist.featuredPlaylists.slice(0, 10).map((pl) => (
+                            <div
+                              key={`art-pl-${pl.id}`}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => openAlbumDetails(pl.id, 'playlist')}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  openAlbumDetails(pl.id, 'playlist');
+                                }
+                              }}
+                              className="w-[144px] sm:min-w-[164px] sm:w-[172px] shrink-0 p-2.5 rounded-lg bg-[#181818] sm:bg-transparent hover:bg-[#1f1f1f] text-left cursor-pointer transition-colors group/pl"
+                            >
+                              <div className="relative w-full aspect-square rounded-md overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
+                                <img
+                                  src={pl.coverUrl || '/pwa-512x512.png'}
+                                  alt={pl.name}
+                                  loading="lazy"
+                                  className="w-full h-full object-cover"
+                                />
+                                <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover/pl:opacity-100 group-hover/pl:translate-y-0 transition-all duration-150">
+                                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                                </span>
+                              </div>
+                              <p className="text-sm font-semibold text-white truncate">{pl.name}</p>
+                              <p className="text-xs text-[#b3b3b3] line-clamp-2 mt-0.5">
+                                {pl.subtitle || `Featuring ${selectedArtist.name}`}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+
+                    {/* Section 4: Fans also like (Circular Artist Cards) */}
+                    {selectedArtist.similarArtists && selectedArtist.similarArtists.length > 0 && (
+                      <section aria-label="Fans also like" className="space-y-3.5">
+                        <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                          Fans also like
+                        </h2>
+                        <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-1">
+                          {selectedArtist.similarArtists.slice(0, 10).map((sim) => (
+                            <div
+                              key={`art-sim-${sim.id}`}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => openArtistProfile(sim.id, sim.name)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  openArtistProfile(sim.id, sim.name);
+                                }
+                              }}
+                              className="w-[136px] sm:min-w-[160px] sm:w-[168px] shrink-0 p-2.5 rounded-lg hover:bg-[#1f1f1f] text-left cursor-pointer transition-colors group/sim"
+                            >
+                              <div className="relative w-full aspect-square mb-2.5">
+                                <div className="w-full h-full rounded-full overflow-hidden bg-[#282828] shadow-lg">
+                                  <img
+                                    src={
+                                      sim.coverUrl ||
+                                      `https://ui-avatars.com/api/?name=${encodeURIComponent(sim.name)}&background=282828&color=fff&size=256`
+                                    }
+                                    alt={sim.name}
+                                    loading="lazy"
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover"
+                                  />
+                                </div>
+                                <span className="absolute bottom-1 right-1 z-10 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover/sim:opacity-100 group-hover/sim:translate-y-0 transition-all duration-150">
+                                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                                </span>
+                              </div>
+                              <p className="text-sm font-semibold text-white truncate">{sim.name}</p>
+                              <p className="text-xs text-[#b3b3b3] truncate mt-0.5">Artist</p>
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+
+                    {/* Section 5: About Artist Card (Full-width Photo Card + Click to Open About Modal) */}
+                    <section aria-label="About" className="space-y-3.5">
+                      <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">About</h2>
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setShowAboutModal(true)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setShowAboutModal(true);
+                          }
+                        }}
+                        className="relative w-full min-h-[290px] sm:h-[420px] rounded-lg overflow-hidden bg-[#282828] cursor-pointer group/about shadow-2xl"
+                      >
+                        <img
+                          src={artistAvatar}
+                          alt={selectedArtist.name}
+                          referrerPolicy="no-referrer"
+                          className="absolute inset-0 w-full h-full object-cover object-[50%_20%] group-hover/about:scale-[1.01] transition-transform duration-300"
+                        />
+                        <div
+                          aria-hidden="true"
+                          className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-black/15"
+                        />
+                        <div className="relative z-10 h-full p-5 sm:p-9 flex flex-col justify-end max-w-2xl">
+                          {(fanCountNum > 0 || followerNum > 0) && (
+                            <p className="text-sm sm:text-base font-bold text-white">
+                              {fanCountNum > 0
+                                ? `${fanCountNum.toLocaleString('en-US')} listeners`
+                                : `${followerNum.toLocaleString('en-US')} followers`}
+                              {fanCountNum > 0 && followerNum > 0 && followerNum !== fanCountNum
+                                ? ` • ${formatCompactCount(followerNum)} followers`
+                                : ''}
+                            </p>
+                          )}
+                          <p className="text-xs sm:text-sm text-white/90 leading-relaxed line-clamp-3 mt-2">
+                            {bioDisplay}
+                          </p>
+                        </div>
+                      </div>
+                    </section>
                   </div>
                 </div>
-                {((artistHasMore && selectedArtist.topSongs.length > 0) || artistVisibleCount > 5) && (
-                  <div className="flex items-center gap-4 pt-1">
-                    {artistHasMore && selectedArtist.topSongs.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleLoadMoreArtistSongs}
-                        disabled={artistLoadingMore}
-                        className="text-xs font-bold text-[#b3b3b3] hover:text-white transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        {artistLoadingMore ? 'Loading...' : 'See more'}
-                      </button>
-                    )}
-                    {artistVisibleCount > 5 && (
-                      <button
-                        type="button"
-                        onClick={() => setArtistVisibleCount(5)}
-                        className="text-xs font-bold text-[#b3b3b3] hover:text-white transition-colors cursor-pointer"
-                      >
-                        Show less
-                      </button>
-                    )}
-                  </div>
-                )}
-                {selectedArtist.topAlbums && selectedArtist.topAlbums.length > 0 && (
-                  <div className="space-y-3 pt-4 border-t border-white/10">
-                    <h4 className="text-base font-bold text-white">Albums &amp; Movies</h4>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                      {selectedArtist.topAlbums.slice(0, 8).map((alb) => (
+
+                {/* About [Artist] Detail Modal */}
+                {showAboutModal && (
+                  <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={`About ${selectedArtist.name}`}
+                    onClick={() => setShowAboutModal(false)}
+                    className="fixed inset-0 z-[75] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+                  >
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="w-full max-w-2xl max-h-[80vh] rounded-lg bg-[#121212] border border-white/10 text-white shadow-2xl overflow-y-auto"
+                    >
+                      <div className="relative h-56 sm:h-72 w-full bg-[#282828]">
+                        <img
+                          src={artistAvatar}
+                          alt={selectedArtist.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover object-[50%_20%]"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-[#121212] via-black/30 to-transparent" />
                         <button
-                          key={`art-alb-${alb.id}`}
                           type="button"
-                          onClick={() => openAlbumDetails(alb.id)}
-                          className="p-2.5 rounded-lg bg-[#181818] hover:bg-[#282828] text-left cursor-pointer transition-colors group"
+                          aria-label="Close About dialog"
+                          onClick={() => setShowAboutModal(false)}
+                          className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/65 hover:bg-black text-white flex items-center justify-center cursor-pointer"
                         >
-                          <img
-                            src={alb.coverUrl || '/pwa-512x512.png'}
-                            alt={alb.name}
-                            className="w-full aspect-square rounded-md object-cover mb-2 bg-[#282828]"
-                          />
-                          <p className="text-xs font-bold text-white truncate">{alb.name}</p>
-                          <p className="text-[11px] text-[#b3b3b3] truncate">
-                            {alb.year || alb.artist || 'Album'}
-                          </p>
+                          <X className="w-4 h-4" />
                         </button>
-                      ))}
+                      </div>
+                      <div className="p-6 space-y-5">
+                        <div>
+                          <h3 className="text-2xl sm:text-3xl font-black text-white">
+                            {selectedArtist.name}
+                          </h3>
+                          <div className="flex items-center gap-4 flex-wrap mt-2">
+                            {fanCountNum > 0 && (
+                              <div>
+                                <p className="text-xl font-bold text-white tabular-nums">
+                                  {fanCountNum.toLocaleString('en-US')}
+                                </p>
+                                <p className="text-xs text-[#b3b3b3]">Listeners</p>
+                              </div>
+                            )}
+                            {followerNum > 0 && (
+                              <div>
+                                <p className="text-xl font-bold text-white tabular-nums">
+                                  {followerNum.toLocaleString('en-US')}
+                                </p>
+                                <p className="text-xs text-[#b3b3b3]">Followers</p>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <p className="text-sm text-[#e0e0e0] leading-relaxed whitespace-pre-line">
+                          {bioDisplay}
+                        </p>
+                      </div>
                     </div>
                   </div>
                 )}
-              </>
-            ) : null}
-          </div>
+              </div>
+            );
+          })() : null}
         </div>
       )}
 

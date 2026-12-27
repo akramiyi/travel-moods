@@ -140,6 +140,8 @@ export interface CatalogAlbum {
   artist: string;
   year: string;
   coverUrl: string;
+  type?: string;
+  songCount?: number;
 }
 
 export interface CatalogPlaylist {
@@ -160,13 +162,21 @@ export interface ArtistProfileData {
   id: string;
   name: string;
   coverUrl: string;
+  bio?: string;
+  fanCount?: number;
   followerCount?: string | number;
+  isVerified?: boolean;
   topSongs: Track[];
   topAlbums: CatalogAlbum[];
+  singles?: CatalogAlbum[];
+  latestRelease?: CatalogAlbum[];
+  featuredPlaylists?: CatalogPlaylist[];
+  similarArtists?: CatalogArtist[];
 }
 
 export interface CollectionDetailsData {
   id: string;
+  type?: 'album' | 'playlist';
   name: string;
   description: string;
   coverUrl: string;
@@ -215,6 +225,7 @@ export async function fetchCollectionDetails(type: 'album' | 'playlist', id: str
     const tracks: Track[] = Array.isArray(raw?.tracks) ? raw.tracks : [];
     return {
       id: String(meta?.id || id),
+      type: (meta?.type === 'playlist' ? 'playlist' : type) as 'album' | 'playlist',
       name: String(meta?.name || meta?.title || 'Collection'),
       description: String(meta?.subtitle || meta?.description || ''),
       coverUrl: String(meta?.coverUrl || tracks[0]?.coverUrl || ''),
@@ -236,9 +247,16 @@ export async function fetchArtistDetails(id: string): Promise<ArtistProfileData 
       id: String(meta.id || id),
       name: String(meta.name || 'Artist'),
       coverUrl: String(meta.coverUrl || ''),
+      bio: typeof meta.bio === 'string' ? meta.bio : undefined,
+      fanCount: Number(meta.fanCount || 0) || undefined,
       followerCount: meta.followerCount,
+      isVerified: Boolean(meta.isVerified ?? true),
       topSongs: Array.isArray(raw?.topSongs) ? raw.topSongs : [],
       topAlbums: Array.isArray(raw?.topAlbums) ? raw.topAlbums : [],
+      singles: Array.isArray(raw?.singles) ? raw.singles : [],
+      latestRelease: Array.isArray(raw?.latestRelease) ? raw.latestRelease : [],
+      featuredPlaylists: Array.isArray(raw?.featuredPlaylists) ? raw.featuredPlaylists : [],
+      similarArtists: Array.isArray(raw?.similarArtists) ? raw.similarArtists : [],
     };
   } catch {
     return null;

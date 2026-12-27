@@ -808,6 +808,157 @@ function isGenuineArtistTrack(song: any, exactArtistName: string): boolean {
   return tokens.some((tok) => tok === target || (target === 'atif aslam' && tok === 'aslam atif' && !/dhun/i.test(titleStr)));
 }
 
+const ARTIST_REMIX_FILTER_RE =
+  /\b(?:remix|re[\s-]?mix|lofi|lo[\s-]?fi|slowed(?:\s*\+\s*reverb)?|reverb|mashup|8d|dj[\s-]?mix|karaoke|ringtone|sped[\s-]?up)\b/i;
+
+function parseArtistBio(rawBio: unknown, fallbackSubtitle: unknown): string {
+  const cleanHtml = (s: string) =>
+    decodeHtml(s.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+  if (Array.isArray(rawBio)) {
+    const joined = rawBio
+      .map((entry: any) => cleanHtml(String(entry?.text || '')))
+      .filter(Boolean)
+      .join(' ');
+    if (joined) return joined;
+  }
+  if (typeof rawBio === 'string') {
+    const trimmed = rawBio.trim();
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          const joined = parsed
+            .map((entry: any) => cleanHtml(String(entry?.text || '')))
+            .filter(Boolean)
+            .join(' ');
+          if (joined) return joined;
+        }
+      } catch {
+        // Fall through
+      }
+    } else if (trimmed && trimmed !== '[]') {
+      return cleanHtml(trimmed);
+    }
+  }
+  return cleanHtml(String(fallbackSubtitle || ''));
+}
+
+function mapArtistReleaseItem(a: any, fallbackArtist: string, defaultType = 'Album') {
+  return {
+    id: String(a?.id || ''),
+    name: decodeHtml(a?.title || a?.name || 'Release'),
+    artist: decodeHtml(a?.more_info?.music || a?.subtitle || fallbackArtist),
+    year: a?.year ? String(a.year) : '',
+    coverUrl: upgradeImage(a?.image),
+    type: defaultType,
+    songCount: Number(a?.more_info?.song_count || a?.list_count || 0) || undefined,
+  };
+}
+
+function mapArtistPlaylistItem(pl: any) {
+  const songCount = Number(pl?.more_info?.song_count || pl?.list_count || 0) || 0;
+  return {
+    id: String(pl?.id || ''),
+    name: decodeHtml(pl?.title || pl?.name || 'Playlist'),
+    subtitle: decodeHtml(pl?.subtitle || '') || (songCount > 0 ? `${songCount} songs` : 'Curated Playlist'),
+    coverUrl: upgradeImage(pl?.image),
+  };
+}
+
+async function hydrateArtistSongsAndCoArtists(
+  songs: any[],
+  artistId: string,
+  artistName: string
+): Promise<{ songs: any[]; fallbackSimilarArtists: any[] }> {
+  const cleanArtistLower = artistName.trim().toLowerCase();
+  const topIds = songs
+    .slice(0, 15)
+    .map((s) => String(s?.id || '').trim())
+    .filter(Boolean);
+
+  const detailById = new Map<string, any>();
+  const coArtistMap = new Map<string, { id: string; name: string; role: string; coverUrl: string; score: number }>();
+
+  if (topIds.length > 0) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3800);
+      const sdUrl = `${JIOSAAVN_API}?__call=song.getDetails&pids=${encodeURIComponent(
+        topIds.join(',')
+      )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
+      const sdRes = await fetch(sdUrl, { headers: COMMON_HEADERS, signal: controller.signal }).finally(() =>
+        clearTimeout(timer)
+      );
+      if (sdRes.ok) {
+        const sdData: any = await sdRes.json();
+        const list = Array.isArray(sdData?.songs) ? sdData.songs : [];
+        for (const item of list) {
+          const itemId = String(item?.id || '').trim();
+          if (itemId) detailById.set(itemId, item);
+
+          const primary = Array.isArray(item?.more_info?.artistMap?.primary_artists)
+            ? item.more_info.artistMap.primary_artists
+            : [];
+          const singers = Array.isArray(item?.more_info?.artistMap?.artists)
+            ? item.more_info.artistMap.artists
+            : [];
+          for (const co of [...primary, ...singers]) {
+            const coId = String(co?.id || '').trim();
+            const coName = decodeHtml(co?.name || '').trim();
+            const coLow = coName.toLowerCase();
+            const coImg = upgradeImage(co?.image);
+            if (
+              !coId ||
+              !coName ||
+              !coImg ||
+              coId === artistId ||
+              coLow === cleanArtistLower ||
+              coLow === 'various artists' ||
+              coLow === 'unknown artist'
+            ) {
+              continue;
+            }
+            const existing = coArtistMap.get(coId);
+            if (existing) {
+              existing.score += 1;
+            } else {
+              coArtistMap.set(coId, {
+                id: coId,
+                name: coName,
+                role: 'Artist',
+                coverUrl: coImg,
+                score: 1,
+              });
+            }
+          }
+        }
+      }
+    } catch {
+      // Keep original song list cleanly
+    }
+  }
+
+  const hydrated = songs.map((s) => {
+    const det = detailById.get(String(s?.id || '').trim());
+    if (!det) return s;
+    const rawPc = String(det?.play_count ?? det?.more_info?.play_count ?? '0').replace(/,/g, '');
+    const detPc = Number(rawPc) || 0;
+    const refs = pickArtistRefs(det);
+    return {
+      ...s,
+      playCount: detPc > (s?.playCount || 0) ? detPc : s?.playCount || 0,
+      ...(refs.length > 0 ? { artistRefs: refs } : {}),
+    };
+  });
+
+  const fallbackSimilarArtists = Array.from(coArtistMap.values())
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 12)
+    .map(({ score: _sc, ...rest }) => rest);
+
+  return { songs: hydrated, fallbackSimilarArtists };
+}
+
 export async function getArtistByIdDirect(id: string) {
   const lowerId = id.trim().toLowerCase();
   if (lowerId === 'atif-aslam' || lowerId === '459633' || lowerId === 'rahat-fateh-ali-khan') {
@@ -815,11 +966,17 @@ export async function getArtistByIdDirect(id: string) {
     const artistName = isAtif ? 'Atif Aslam' : 'Rahat Fateh Ali Khan';
     const seedSongs = isAtif ? ATIF_ASLAM_FALLBACK_SONGS : RAHAT_FATEH_ALI_KHAN_FALLBACK_SONGS;
     let searchHits: any[] = [];
+    let albHits: any[] = [];
+    let plHits: any[] = [];
     try {
-      const [p1, p2] = await Promise.all([
+      const [p1, p2, albs, pls] = await Promise.all([
         searchSongsDirect(artistName, 30, 1),
         searchSongsDirect(artistName, 30, 2),
+        searchAlbumsDirect(artistName, 8),
+        searchPlaylistsDirect(artistName, 6),
       ]);
+      albHits = albs;
+      plHits = pls;
       searchHits = [...p1, ...p2]
         .filter((s: any) => isGenuineArtistTrack(s, artistName))
         .map((s: any) =>
@@ -831,20 +988,34 @@ export async function getArtistByIdDirect(id: string) {
       // Keep curated playable hits
     }
     const seenIds = new Set<string>();
-    const mergedSongs = [...seedSongs, ...searchHits].filter((s) => {
+    const rawMerged = [...seedSongs, ...searchHits].filter((s) => {
       if (!s?.id || seenIds.has(s.id)) return false;
       seenIds.add(s.id);
       return true;
     });
+    const { songs: hydratedSongs, fallbackSimilarArtists } = await hydrateArtistSongsAndCoArtists(
+      rawMerged,
+      lowerId,
+      artistName
+    );
+    const originalsFirst = [
+      ...hydratedSongs.filter((s) => !ARTIST_REMIX_FILTER_RE.test(`${s.title || ''} ${s.album || ''}`)),
+      ...hydratedSongs.filter((s) => ARTIST_REMIX_FILTER_RE.test(`${s.title || ''} ${s.album || ''}`)),
+    ];
     return {
       id: lowerId,
       name: artistName,
-      bio: 'Verified Artist',
+      bio: `${artistName} verified catalog of top tracks, soundtrack collaborations, and live classics on Travel Moods.`,
+      fanCount: isAtif ? 8500000 : 6200000,
       followerCount: isAtif ? 18500000 : 12400000,
       isVerified: true,
       coverUrl: isAtif ? ATIF_ASLAM_IMAGE : RAHAT_FATEH_IMAGE,
-      topSongs: mergedSongs,
-      topAlbums: [],
+      topSongs: originalsFirst,
+      topAlbums: albHits.map((a) => ({ ...a, type: 'Album' })),
+      singles: [],
+      latestRelease: albHits.slice(0, 2).map((a) => ({ ...a, type: 'Release' })),
+      featuredPlaylists: plHits,
+      similarArtists: fallbackSimilarArtists,
     };
   }
 
@@ -854,14 +1025,22 @@ export async function getArtistByIdDirect(id: string) {
   const res = await fetch(url, { headers: COMMON_HEADERS });
   if (!res.ok) return null;
   const data: any = await res.json();
+  const resolvedArtistId = String(data?.artistId || id);
   const artistName = decodeHtml(data?.name || 'Artist');
   const rawTopSongs = Array.isArray(data?.topSongs) ? data.topSongs : [];
   const topAlbums = Array.isArray(data?.topAlbums) ? data.topAlbums : [];
+  const rawSingles = Array.isArray(data?.singles) ? data.singles : [];
+  const rawLatest = Array.isArray(data?.latest_release) ? data.latest_release : [];
+  const rawPlaylists = [
+    ...(Array.isArray(data?.dedicated_artist_playlist) ? data.dedicated_artist_playlist : []),
+    ...(Array.isArray(data?.featured_artist_playlist) ? data.featured_artist_playlist : []),
+  ];
+  const rawSimilarArtists = Array.isArray(data?.similarArtists) ? data.similarArtists : [];
 
   let mergedSongs = rawTopSongs.map((s: any) => mapDirectSong(s));
 
   const isAlanWalker =
-    String(data?.artistId || id) === '1335467' || artistName.toLowerCase() === 'alan walker';
+    resolvedArtistId === '1335467' || artistName.toLowerCase() === 'alan walker';
   if (isAlanWalker) {
     const seenIds = new Set(ALAN_WALKER_TOP_SONGS.map((s) => s.id));
     const extras = mergedSongs.filter((s: any) => !seenIds.has(s.id));
@@ -883,21 +1062,62 @@ export async function getArtistByIdDirect(id: string) {
     }
   }
 
+  const { songs: hydratedSongs, fallbackSimilarArtists } = await hydrateArtistSongsAndCoArtists(
+    mergedSongs,
+    resolvedArtistId,
+    artistName
+  );
+
+  const orderedSongs = isAlanWalker
+    ? hydratedSongs
+    : [
+        ...hydratedSongs.filter((s) => !ARTIST_REMIX_FILTER_RE.test(`${s.title || ''} ${s.album || ''}`)),
+        ...hydratedSongs.filter((s) => ARTIST_REMIX_FILTER_RE.test(`${s.title || ''} ${s.album || ''}`)),
+      ];
+
+  const mappedAlbums = topAlbums
+    .filter((a: any) => a?.id)
+    .map((a: any) => mapArtistReleaseItem(a, artistName, 'Album'));
+  const mappedSingles = rawSingles
+    .filter((a: any) => a?.id)
+    .map((a: any) => mapArtistReleaseItem(a, artistName, 'Single'));
+  const mappedLatest = rawLatest
+    .filter((a: any) => a?.id)
+    .map((a: any) => mapArtistReleaseItem(a, artistName, Number(a?.more_info?.song_count || 0) > 1 ? 'EP' : 'Single'));
+
+  const seenPlIds = new Set<string>();
+  const mappedPlaylists = rawPlaylists
+    .map(mapArtistPlaylistItem)
+    .filter((pl) => {
+      if (!pl.id || seenPlIds.has(pl.id)) return false;
+      seenPlIds.add(pl.id);
+      return true;
+    })
+    .slice(0, 12);
+
+  const explicitSimilar = rawSimilarArtists
+    .filter((a: any) => a?.id && a?.name && upgradeImage(a?.image_url || a?.image))
+    .map((a: any) => ({
+      id: String(a.id),
+      name: decodeHtml(a.name),
+      role: 'Artist',
+      coverUrl: upgradeImage(a.image_url || a.image),
+    }));
+
   return {
-    id: String(data?.artistId || id),
+    id: resolvedArtistId,
     name: artistName,
-    bio: decodeHtml(data?.subtitle || ''),
+    bio: parseArtistBio(data?.bio, data?.subtitle),
+    fanCount: Number(data?.fan_count || 0) || 0,
     followerCount: Number(data?.follower_count || 0) || 0,
     isVerified: Boolean(data?.isVerified),
     coverUrl: upgradeImage(data?.image),
-    topSongs: mergedSongs,
-    topAlbums: topAlbums.map((a: any) => ({
-      id: String(a?.id || ''),
-      name: decodeHtml(a?.title || a?.name || 'Album'),
-      artist: artistName,
-      year: a?.year ? String(a.year) : '',
-      coverUrl: upgradeImage(a?.image),
-    })),
+    topSongs: orderedSongs,
+    topAlbums: mappedAlbums,
+    singles: mappedSingles,
+    latestRelease: mappedLatest,
+    featuredPlaylists: mappedPlaylists,
+    similarArtists: explicitSimilar.length > 0 ? explicitSimilar : fallbackSimilarArtists,
   };
 }
 

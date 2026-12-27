@@ -423,6 +423,7 @@ export async function handleCatalogRequest(req: Request, env: EdgeEnv = {}): Pro
               id: String(p?.id || id),
               name: decodeHtml(p?.name || 'Artist'),
               bio: decodeHtml(p?.bio?.[0]?.text || ''),
+              fanCount: Number(p?.fanCount || 0) || 0,
               followerCount: Number(p?.followerCount || 0) || 0,
               isVerified: Boolean(p?.isVerified),
               coverUrl: Array.isArray(p?.image) ? p.image[p.image.length - 1]?.url || '' : '',
@@ -434,6 +435,17 @@ export async function handleCatalogRequest(req: Request, env: EdgeEnv = {}): Pro
                 year: a?.year ? String(a.year) : '',
                 coverUrl: Array.isArray(a?.image) ? a.image[a.image.length - 1]?.url || '' : '',
               })),
+              singles: (Array.isArray(p?.singles) ? p.singles : []).map((a: any) => ({
+                id: String(a?.id || ''),
+                name: decodeHtml(a?.name || a?.title || 'Single'),
+                artist: decodeHtml(p?.name || ''),
+                year: a?.year ? String(a.year) : '',
+                coverUrl: Array.isArray(a?.image) ? a.image[a.image.length - 1]?.url || '' : '',
+                type: 'Single',
+              })),
+              latestRelease: [],
+              featuredPlaylists: [],
+              similarArtists: [],
             });
           }
           if (type === 'suggestions') {
