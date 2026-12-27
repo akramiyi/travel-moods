@@ -9,6 +9,10 @@ import '@fontsource/inter/800.css';
 import App from './App.tsx';
 import './index.css';
 
+if (typeof document !== 'undefined' && Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+  document.documentElement.dataset.nativeAndroid = '1';
+}
+
 // Never run PWA Service Worker inside native Capacitor WebView (prevents Workbox autoUpdate reloads);
 // keep standard PWA SW registration for web browsers.
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {

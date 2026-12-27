@@ -19,6 +19,11 @@
   --tm-overlay-pb: calc(var(--tm-mini-h) + var(--tm-stack-gap) + 32px);
 }
 
+html[data-native-android="1"] {
+  --tm-safe-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px), var(--tm-native-safe-top, 36px));
+  --tm-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px), var(--tm-native-safe-bottom, 16px));
+}
+
 @media (max-height: 500px) {
   :root {
     --tm-mobile-header-h: calc(max(6px, var(--tm-safe-top)) + 38px);

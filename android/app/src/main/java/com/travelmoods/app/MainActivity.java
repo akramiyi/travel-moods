@@ -1,7 +1,9 @@
 package com.travelmoods.app;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.content.pm.PackageManager;
+import android.content.res.Resources;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.media.AudioManager;
@@ -15,14 +17,20 @@ import androidx.activity.SystemBarStyle;
 import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class MainActivity extends BridgeActivity {
+    private String lastNativeSafeTop = "";
+    private String lastNativeSafeBottom = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -51,8 +59,22 @@ public class MainActivity extends BridgeActivity {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
                 }
+                webView.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
+                        pushNativeSafeAreaInsets(false));
             }
             getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
+                @Override
+                public void onPageCommitVisible(WebView view, String url) {
+                    super.onPageCommitVisible(view, url);
+                    pushNativeSafeAreaInsets(true);
+                }
+
+                @Override
+                public void onPageFinished(WebView view, String url) {
+                    super.onPageFinished(view, url);
+                    pushNativeSafeAreaInsets(true);
+                }
+
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                     if (request != null && request.getUrl() != null) {
@@ -85,11 +107,74 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         super.onResume();
         NativeQueueService.refreshCallObservers();
+        pushNativeSafeAreaInsets(true);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            pushNativeSafeAreaInsets(true);
+        }
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         NativeQueueService.refreshCallObservers();
+    }
+
+    private void pushNativeSafeAreaInsets(boolean force) {
+        if (getBridge() == null || getBridge().getWebView() == null) {
+            return;
+        }
+        final WebView webView = getBridge().getWebView();
+        float density = getResources().getDisplayMetrics().density;
+        if (density <= 0f) {
+            density = 1f;
+        }
+        int topPx = 0;
+        int bottomPx = 0;
+        WindowInsetsCompat rootInsets = ViewCompat.getRootWindowInsets(webView);
+        if (rootInsets == null) {
+            rootInsets = ViewCompat.getRootWindowInsets(getWindow().getDecorView());
+        }
+        if (rootInsets != null) {
+            Insets topInsets = rootInsets.getInsets(
+                    WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout()
+            );
+            Insets bottomInsets = rootInsets.getInsets(
+                    WindowInsetsCompat.Type.navigationBars() | WindowInsetsCompat.Type.displayCutout()
+            );
+            topPx = Math.max(0, topInsets.top);
+            bottomPx = Math.max(0, bottomInsets.bottom);
+        } else {
+            bottomPx = readSystemDimenPx("navigation_bar_height");
+        }
+        if (topPx == 0) {
+            topPx = readSystemDimenPx("status_bar_height");
+        }
+        final String topCss = String.format(Locale.US, "%.2fpx", topPx / density);
+        final String bottomCss = String.format(Locale.US, "%.2fpx", bottomPx / density);
+        if (!force && topCss.equals(lastNativeSafeTop) && bottomCss.equals(lastNativeSafeBottom)) {
+            return;
+        }
+        lastNativeSafeTop = topCss;
+        lastNativeSafeBottom = bottomCss;
+        final String js = "document.documentElement.dataset.nativeAndroid='1';"
+                + "document.documentElement.style.setProperty('--tm-native-safe-top','" + topCss + "');"
+                + "document.documentElement.style.setProperty('--tm-native-safe-bottom','" + bottomCss + "');";
+        webView.post(() -> {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().evaluateJavascript(js, null);
+            }
+        });
+    }
+
+    @SuppressLint("DiscouragedApi")
+    private int readSystemDimenPx(String name) {
+        Resources res = getResources();
+        int resId = res.getIdentifier(name, "dimen", "android");
+        return resId > 0 ? res.getDimensionPixelSize(resId) : 0;
     }
 }
