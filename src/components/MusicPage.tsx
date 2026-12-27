@@ -10777,6 +10777,629 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 <div className="min-w-0 flex-1">
                   <p className="text-[15px] font-bold text-white leading-snug">Collaborative playlist</p>
                   <p className="text-xs text-[#b3b3b3]">Create a playlist together with friends</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCreateSheet(false);
+                  if (!requireAuth('Please sign up or sign in to import playlists.')) return;
+                  setImportPlaylistName('');
+                  setImportRawText('');
+                  setImportStatusMsg(null);
+                  setShowImportModal(true);
+                }}
+                className="w-full flex items-center gap-3.5 p-2 rounded-xl hover:bg-white/10 active:bg-white/15 text-left cursor-pointer transition-colors [-webkit-tap-highlight-color:transparent]"
+              >
+                <span className="w-12 h-12 rounded-full bg-[#3e3e3e] flex items-center justify-center shrink-0">
+                  <Upload className="w-5 h-5 text-white" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[15px] font-bold text-white leading-snug">Blend / Import playlist</p>
+                  <p className="text-xs text-[#b3b3b3]">Combine or import Travel Moods JSON &amp; song lists</p>
+                </div>
+              </button>
+            </div>
+
+            <div className="hidden lg:flex justify-end pr-1">
+              <button
+                type="button"
+                aria-label="Close create sheet"
+                onClick={() => setShowCreateSheet(false)}
+                className="w-12 h-12 rounded-full bg-white text-black shadow-2xl flex items-center justify-center cursor-pointer active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent]"
+              >
+                <X className="w-6 h-6 stroke-[2.3]" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Playlist JSON / Song List Import Modal */}
+      {showImportModal && (
+        <div
+          onClick={() => setShowImportModal(false)}
+          className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!requireAuth('Please sign up or sign in to import playlists.')) return;
+              if (!importRawText.trim() || importingPlaylist) return;
+              setImportingPlaylist(true);
+              setImportStatusMsg('Parsing & resolving tracks...');
+              try {
+                const parsed = parsePlaylistImportInput(
+                  importRawText,
+                  importPlaylistName.trim() || 'Imported Mix'
+                );
+                const finalName = importPlaylistName.trim() || parsed.name;
+                const { resolved, unresolved } =
+                  parsed.textQueries.length > 0
+                    ? await resolveImportedQueries(parsed.textQueries)
+                    : { resolved: [], unresolved: [] };
+                const combined = [...parsed.tracks, ...resolved];
+                if (combined.length === 0) {
+                  setImportStatusMsg('No playable tracks found in input.');
+                  setImportingPlaylist(false);
+                  return;
+                }
+                let created: CustomPlaylist | null = await createPlaylistInDb(user!.id, finalName);
+                if (!created) {
+                  created = { id: `pl-${Date.now()}`, name: finalName, description: parsed.description, tracks: [] };
+                }
+                created.tracks = combined;
+                for (const trk of combined) {
+                  void addTrackToPlaylistInDb(user!.id, created.id, trk);
+                }
+                setCustomPlaylists((prev) => {
+                  const next = [created!, ...prev];
+                  try {
+                    localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(next));
+                  } catch {
+                    // Ignore
+                  }
+                  return next;
+                });
+                setShowImportModal(false);
+                setActivePlaylistId(created.id);
+                const msg =
+                  unresolved.length > 0
+                    ? `Imported ${combined.length} tracks (${unresolved.length} unmatched)`
+                    : `Imported ${combined.length} tracks into "${finalName}"!`;
+                setPlaylistToast(msg);
+                window.setTimeout(() => setPlaylistToast(null), 3200);
+              } catch {
+                setImportStatusMsg('Import failed — check JSON format or song titles.');
+              } finally {
+                setImportingPlaylist(false);
+              }
+            }}
+            className="w-full max-w-md rounded-2xl bg-[#181818] border border-white/15 p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold text-white">Import Playlist</h3>
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                className="p-1.5 rounded-full hover:bg-white/10 text-white/70 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2">
+              <input
+                type="text"
+                value={importPlaylistName}
+                onChange={(e) => setImportPlaylistName(e.target.value)}
+                placeholder="Playlist name (optional for JSON)"
+                className="w-full rounded-lg bg-[#242424] border border-white/15 px-3 py-2 text-sm text-white placeholder:text-white/40 focus:outline-none focus:border-[#1ed760]"
+              />
+              <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Load .json or .txt file</span>
+                <input
+                  type="file"
+                  accept=".json,.txt"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const text = await file.text();
+                    setImportRawText(text);
+                    if (!importPlaylistName) {
+                      setImportPlaylistName(file.name.replace(/\.(json|txt)$/i, ''));
+                    }
+                  }}
+                />
+              </label>
+              <textarea
+                rows={6}
+                value={importRawText}
+                onChange={(e) => setImportRawText(e.target.value)}
+                placeholder={"Paste exported Travel Moods JSON OR one song per line:\nKesariya - Arijit Singh\nTum Hi Ho\nApna Bana Le"}
+                className="w-full rounded-lg bg-[#242424] border border-white/15 p-3 text-xs font-mono text-white placeholder:text-white/40 focus:outline-none focus:border-[#1ed760]"
+              />
+            </div>
+            {importStatusMsg && (
+              <p className="text-xs font-mono text-emerald-300">{importStatusMsg}</p>
+            )}
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                className="px-4 py-2 rounded-full border border-white/20 text-xs font-bold text-white hover:bg-white/10 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={importingPlaylist || !importRawText.trim()}
+                className="px-5 py-2 rounded-full bg-[#1ed760] hover:brightness-110 disabled:opacity-50 text-black text-xs font-bold cursor-pointer"
+              >
+                {importingPlaylist ? 'Importing...' : 'Import'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Pic-3 Style "Give your playlist a name" Modal */}
+      {showNamePrompt && (
+        <div
+          onClick={() => setShowNamePrompt(false)}
+          className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-md flex items-center justify-center p-6"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!requireAuth('Please sign up or sign in to create a playlist.')) return;
+              const name = newPlaylistName.trim();
+              if (!name) return;
+              setShowNamePrompt(false);
+              setNewPlaylistName('');
+              let created: CustomPlaylist | null = await createPlaylistInDb(user!.id, name);
+              if (!created) created = { id: `pl-${Date.now()}`, name, tracks: [] };
+              setCustomPlaylists((prev) => {
+                const next = [created!, ...prev];
+                try {
+                  localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(next));
+                } catch {
+                  // Ignore
+                }
+                return next;
+              });
+              setActivePlaylistId(created.id);
+            }}
+            className="w-full max-w-sm text-center space-y-6"
+          >
+            <h3 className="text-xl font-bold text-white">Give your playlist a name</h3>
+            <input
+              type="text"
+              autoFocus
+              value={newPlaylistName}
+              onChange={(e) => setNewPlaylistName(e.target.value)}
+              className="w-full bg-transparent border-b-2 border-white/40 focus:border-white text-center text-2xl font-bold text-white py-2 focus:outline-none"
+            />
+            <div className="flex items-center justify-center gap-4">
+              <button
+                type="button"
+                onClick={() => setShowNamePrompt(false)}
+                className="px-6 py-2.5 rounded-full border border-white/30 text-sm font-bold text-white hover:bg-white/10 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-7 py-2.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black text-sm font-bold cursor-pointer"
+              >
+                Create
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {user && (
+        <OnboardingModal
+          isOpen={showOnboardingModal}
+          userId={user.id}
+          mode={onboardingMode}
+          initialPreferences={userPreferences}
+          initialFollowedArtists={likedArtists.map((a) => ({
+            id: a.id,
+            name: a.name,
+            coverUrl: a.coverUrl || '',
+            role: a.role || 'Artist',
+          }))}
+          onClose={() => {
+            if (onboardingMode === 'onboarding' && user?.id) {
+              onboardingDismissedSessionRef.current = user.id;
+            }
+            setShowOnboardingModal(false);
+          }}
+          onComplete={({ preferences, followedArtists }) => {
+            setUserPreferences(preferences);
+            setLikedArtists(followedArtists);
+            setShowOnboardingModal(false);
+            void loadInitialMusic(selectedVibe, preferences.preferredLanguages);
+            void refreshPersonalizedShelves(preferences, followedArtists, true, true);
+            const primaryLang = preferences.preferredLanguages[0] || 'hindi';
+            fetchCatalogAlbums(`${primaryLang} top`, 8).then((albs) => {
+              if (albs.length > 0) setTopAlbums(albs);
+            });
+            setPlaylistToast('Your music taste has been personalized!');
+            window.setTimeout(() => setPlaylistToast(null), 2400);
+          }}
+        />
+      )}
+
+      {/* Spotify-Style White Bottom Cookie Notice Bar (First Visit, Before Preview Banner) */}
+      {showCookieBanner && (
+        <div
+          role="region"
+          aria-label="Cookie notice"
+          className={`fixed inset-x-0 z-50 bg-white text-[#121212] border-t border-black/10 shadow-[0_-8px_30px_rgba(0,0,0,0.45)] px-4 sm:px-6 py-3 sm:py-3.5 ${
+            hasActiveTrack
+              ? 'bottom-[calc(var(--tm-nav-h)+var(--tm-safe-bottom)+64px)] lg:bottom-[76px]'
+              : 'bottom-[calc(var(--tm-nav-h)+var(--tm-safe-bottom))] lg:bottom-0'
+          }`}
+        >
+          <div className="max-w-[1600px] mx-auto flex items-start sm:items-center justify-between gap-4">
+            <p className="text-[12px] sm:text-[13px] leading-snug text-[#1f1f1f]">
+              We and{' '}
+              <button
+                type="button"
+                onClick={() => setLegalModalTab('partners')}
+                className="font-bold text-black underline underline-offset-2 hover:text-[#1aa34a] cursor-pointer"
+              >
+                our partners
+              </button>{' '}
+              use cookies and browser storage to personalize your experience, keep your library and playback queue working, and improve app reliability. By using our website and services, you agree to our use of cookies as described in our{' '}
+              <button
+                type="button"
+                onClick={() => setLegalModalTab('cookies')}
+                className="font-bold text-black underline underline-offset-2 hover:text-[#1aa34a] cursor-pointer"
+              >
+                Cookie Policy.
+              </button>
+            </p>
+            <button
+              type="button"
+              aria-label="Close cookie banner"
+              onClick={dismissCookieBanner}
+              className="w-8 h-8 -mr-1 rounded-full flex items-center justify-center text-[#3f3f3f] hover:text-black hover:bg-black/10 shrink-0 cursor-pointer transition-colors"
+              title="Close cookie notice"
+            >
+              <X className="w-4 h-4 stroke-[2.2]" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Working "Our Partners" & "Cookie Policy" Modal */}
+      {legalModalTab && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={legalModalTab === 'partners' ? 'Service Partners' : 'Cookie Policy'}
+          onClick={() => setLegalModalTab(null)}
+          className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-2xl bg-[#181818] border border-white/10 text-white shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+          >
+            <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-full bg-[#1ed760]/15 text-[#1ed760] flex items-center justify-center shrink-0">
+                  {legalModalTab === 'partners' ? (
+                    <Shield className="w-4 h-4" />
+                  ) : (
+                    <Cookie className="w-4 h-4" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-white leading-tight">
+                    {legalModalTab === 'partners'
+                      ? 'Service & Streaming Partners'
+                      : 'Cookie & Storage Policy'}
+                  </h3>
+                  <p className="text-xs text-[#b3b3b3]">Travel Moods — Personal Music Player</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close modal"
+                onClick={() => setLegalModalTab(null)}
+                className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/15 flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-5 pt-3 flex items-center gap-2 border-b border-white/10 pb-3">
+              <button
+                type="button"
+                onClick={() => setLegalModalTab('cookies')}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
+                  legalModalTab === 'cookies'
+                    ? 'bg-[#1ed760] text-black'
+                    : 'bg-[#242424] text-[#b3b3b3] hover:text-white'
+                }`}
+              >
+                Cookie Policy
+              </button>
+              <button
+                type="button"
+                onClick={() => setLegalModalTab('partners')}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
+                  legalModalTab === 'partners'
+                    ? 'bg-[#1ed760] text-black'
+                    : 'bg-[#242424] text-[#b3b3b3] hover:text-white'
+                }`}
+              >
+                Our Partners
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 overflow-y-auto text-sm text-[#d4d4d4]">
+              {legalModalTab === 'cookies' ? (
+                <>
+                  <p className="text-xs text-[#b3b3b3] leading-relaxed">
+                    Travel Moods uses browser cookies and local storage strictly to power audio playback, account sessions, offline caching, and your taste preferences. No third-party ad networks are used.
+                  </p>
+                  <div className="rounded-xl bg-[#222222] p-3.5 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-white text-xs sm:text-sm">
+                        Strictly Necessary Storage
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-[#1ed760]/15 text-[#1ed760] text-[10px] font-bold">
+                        Always Active
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#a7a7a7] leading-relaxed">
+                      Maintains optional Supabase authentication sessions, active playback queue, volume/repeat mode, and cookie notice state.
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl bg-[#222222] p-3.5 flex items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <p className="font-bold text-white text-xs sm:text-sm">
+                        Personalization &amp; Listening Taste
+                      </p>
+                      <p className="text-xs text-[#a7a7a7] leading-relaxed">
+                        Saves preferred languages, moods, followed artists, and recently played tracks locally for better recommendations.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={personalizationStorageEnabled}
+                      aria-label="Toggle personalization storage"
+                      onClick={() => {
+                        const next = !personalizationStorageEnabled;
+                        setPersonalizationStorageEnabled(next);
+                        try {
+                          localStorage.setItem('tm_pref_personalization_storage', next ? '1' : '0');
+                        } catch {
+                          // Ignore
+                        }
+                      }}
+                      className={`w-10 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer ${
+                        personalizationStorageEnabled ? 'bg-[#1ed760]' : 'bg-white/20'
+                      }`}
+                    >
+                      <span
+                        className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                          personalizationStorageEnabled ? 'translate-x-4' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="rounded-xl bg-[#222222] p-3.5 flex items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <p className="font-bold text-white text-xs sm:text-sm">
+                        Performance &amp; Catalog Caching
+                      </p>
+                      <p className="text-xs text-[#a7a7a7] leading-relaxed">
+                        Temporarily caches recommendations, canvas video URLs, and lyrics so transitions stay fast and reliable.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={analyticsStorageEnabled}
+                      aria-label="Toggle performance caching"
+                      onClick={() => {
+                        const next = !analyticsStorageEnabled;
+                        setAnalyticsStorageEnabled(next);
+                        try {
+                          localStorage.setItem('tm_pref_analytics_storage', next ? '1' : '0');
+                        } catch {
+                          // Ignore
+                        }
+                      }}
+                      className={`w-10 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer ${
+                        analyticsStorageEnabled ? 'bg-[#1ed760]' : 'bg-white/20'
+                      }`}
+                    >
+                      <span
+                        className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                          analyticsStorageEnabled ? 'translate-x-4' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs text-[#b3b3b3] leading-relaxed">
+                    Travel Moods connects only to the services required for audio streaming, lyrics, optional cloud sync, and hosting:
+                  </p>
+                  {[
+                    {
+                      name: 'JioSaavn Audio & Cover CDN',
+                      domain: 'aac.saavncdn.com / c.saavncdn.com',
+                      desc: 'Delivers 320kbps audio streams, HD artwork, search catalog, and artist metadata.',
+                    },
+                    {
+                      name: 'Supabase Authentication & Database',
+                      domain: 'supabase.co',
+                      desc: 'Handles optional user login/OAuth sessions, saved playlists, public profiles, and artist follows.',
+                    },
+                    {
+                      name: 'LRCLIB Synced Lyrics',
+                      domain: 'lrclib.net',
+                      desc: 'Provides time-synced LRC and plain song lyrics for Now Playing view.',
+                    },
+                    {
+                      name: 'iTunes Visual Metadata Lookup',
+                      domain: 'itunes.apple.com',
+                      desc: 'Optional fallback lookup for looping track preview visuals when available.',
+                    },
+                    {
+                      name: 'Cloudflare Pages & GitHub',
+                      domain: 'github.com/akramiyi/travel-moods',
+                      desc: 'Hosts web application assets, serverless /api/music routes, and Android APK releases.',
+                    },
+                  ].map((partner) => (
+                    <div
+                      key={partner.name}
+                      className="rounded-xl bg-[#222222] p-3.5 space-y-1 border border-white/5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-bold text-white text-xs sm:text-sm">{partner.name}</p>
+                        <span className="text-[11px] font-mono text-[#1ed760] truncate">
+                          {partner.domain}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#a7a7a7] leading-relaxed">{partner.desc}</p>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-white/10 bg-[#141414] flex flex-wrap items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setLegalModalTab(null)}
+                className="px-4 py-2 rounded-full border border-white/20 hover:border-white text-xs font-bold text-white cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPersonalizationStorageEnabled(true);
+                  setAnalyticsStorageEnabled(true);
+                  try {
+                    localStorage.setItem('tm_pref_personalization_storage', '1');
+                    localStorage.setItem('tm_pref_analytics_storage', '1');
+                  } catch {
+                    // Ignore
+                  }
+                  dismissCookieBanner();
+                  setLegalModalTab(null);
+                }}
+                className="px-5 py-2 rounded-full bg-[#1ed760] hover:brightness-110 text-black text-xs font-bold cursor-pointer"
+              >
+                Accept &amp; Continue
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Spotify-Style Sticky Preview Banner (Logged-Out Users Only, When No Track Active & Cookie Notice Closed) */}
+      {showLoggedOutPreview && (
+        <>
+          <div
+            role="region"
+            aria-label="Preview of Travel Moods"
+            className="hidden lg:flex fixed bottom-2 inset-x-2 z-40 h-[66px] rounded-md px-6 items-center justify-between gap-4 bg-gradient-to-r from-[#af2896] via-[#6c5ce7] to-[#509bf5] shadow-[0_10px_32px_rgba(0,0,0,0.65)] text-white"
+          >
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold leading-tight">Preview of Travel Moods</p>
+              <p className="text-xs sm:text-sm font-medium text-white/95 truncate">
+                Sign up to get unlimited ad-free 320kbps songs, offline downloads &amp; synced lyrics. No credit card needed.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenAuth?.('signup')}
+              className="px-7 py-2.5 rounded-full bg-white hover:scale-105 active:scale-95 text-black text-sm font-bold shrink-0 cursor-pointer transition-transform shadow-md"
+            >
+              Sign up for free
+            </button>
+          </div>
+
+          <div
+            role="region"
+            aria-label="Preview of Travel Moods"
+            className="lg:hidden fixed inset-x-2 bottom-[calc(var(--tm-nav-h)+var(--tm-safe-bottom)+6px)] z-40 rounded-lg px-3.5 py-2 flex items-center justify-between gap-3 bg-gradient-to-r from-[#af2896] via-[#6c5ce7] to-[#509bf5] shadow-2xl text-white"
+          >
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-extrabold leading-tight truncate">
+                Preview of Travel Moods
+              </p>
+              <p className="text-[11px] text-white/90 line-clamp-1">
+                Sign up to get unlimited ad-free 320kbps songs, offline downloads &amp; synced lyrics.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenAuth?.('signup')}
+              className="px-3.5 py-1.5 rounded-full bg-white active:scale-95 text-black text-xs font-bold shrink-0 cursor-pointer transition-transform"
+            >
+              Sign up for free
+            </button>
+          </div>
+        </>
+      )}
+
+      {/* Spotify-Style Fixed 5-Tab Bottom Navigation Bar (Mobile Only) */}
+      {(() => {
+        const isHomeActive = bottomNav === 'home' && !hasMobileSubView && !activeQuery && !showCreateSheet;
+        const isSearchActive = bottomNav === 'search' && !hasMobileSubView && !showCreateSheet;
+        const isLibraryActive =
+          ((bottomNav === 'library' && !hasMobileSubView) ||
+            Boolean(activeCustomPlaylist || showLikedView || showDownloadedView)) &&
+          !showCreateSheet;
+        const isToolsActive =
+          showToolsView && !activeCustomPlaylist && !showLikedView && !showDownloadedView && !showCreateSheet;
+
+        const tabBtnClass = (active: boolean) =>
+          `min-h-[48px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-1.5 px-0.5 py-1.5 cursor-pointer touch-manipulation active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent] ${
+            active ? 'text-white' : 'text-[#A7A7A7] hover:text-white/85'
+          }`;
+        const labelClass = (active: boolean) =>
+          `text-[10px] leading-none tracking-[-0.01em] whitespace-nowrap ${
+            active ? 'font-bold' : 'font-medium'
+          }`;
+        const renderDot = (active: boolean) => (
+          <span
+            aria-hidden="true"
+            className={`mt-0.5 w-1 h-1 rounded-full transition-opacity duration-150 [@media(max-height:500px)]:hidden ${
+              active ? 'bg-white opacity-100' : 'opacity-0'
+            }`}
+          />
+        );
+
+        return (
+          <nav
+            aria-label="Music navigation"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-50 min-h-[calc(56px+var(--tm-safe-bottom))] h-[calc(var(--tm-nav-h)+var(--tm-safe-bottom))] pb-[var(--tm-safe-bottom)] pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] bg-black/95 backdrop-blur-xl border-t border-white/[0.06] grid grid-cols-5 items-stretch select-none"
+          >
+            <button
+              type="button"
+              aria-current={isHomeActive ? 'page' : undefined}
+              onClick={handleGoHome}
               className={tabBtnClass(isHomeActive)}
             >
               <span className="relative flex flex-col items-center justify-center">
