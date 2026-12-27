@@ -4856,23 +4856,30 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               </p>
               <p className="text-[11px] text-[#b3b3b3] truncate mt-0.5">{currentTrack.artist}</p>
             </button>
-            <button
-              type="button"
-              aria-label={likedSongs.some((t) => t.id === currentTrack.id) ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
-              onClick={() => toggleLikeTrack(currentTrack)}
-              className={`p-1.5 rounded-full shrink-0 transition-colors cursor-pointer ${
-                likedSongs.some((t) => t.id === currentTrack.id)
-                  ? 'bg-[#1ed760] text-black'
-                  : 'border border-white/30 text-[#b3b3b3] hover:text-white hover:border-white'
-              }`}
-              title={likedSongs.some((t) => t.id === currentTrack.id) ? 'Liked' : 'Save to Liked Songs'}
-            >
-              {likedSongs.some((t) => t.id === currentTrack.id) ? (
-                <Check className="w-3.5 h-3.5 stroke-[3]" />
-              ) : (
-                <Plus className="w-3.5 h-3.5" />
-              )}
-            </button>
+            <div className="relative group/likebtn shrink-0">
+              <button
+                type="button"
+                aria-label={likedSongs.some((t) => t.id === currentTrack.id) ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
+                onClick={() => toggleLikeTrack(currentTrack)}
+                className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-[color,transform,background-color,border-color] duration-150 hover:duration-[50ms] ease-[cubic-bezier(0.3,0,0,1)] hover:scale-[1.04] active:scale-95 ${
+                  likedSongs.some((t) => t.id === currentTrack.id)
+                    ? 'bg-[#1ed760] text-black'
+                    : 'border-[1.75px] border-[#b3b3b3] text-[#b3b3b3] hover:text-white hover:border-white'
+                }`}
+              >
+                {likedSongs.some((t) => t.id === currentTrack.id) ? (
+                  <Check className="w-3.5 h-3.5 stroke-[3]" />
+                ) : (
+                  <Plus className="w-3.5 h-3.5 stroke-[2.25]" />
+                )}
+              </button>
+              <span
+                role="tooltip"
+                className="pointer-events-none opacity-0 group-hover/likebtn:opacity-100 transition-opacity duration-200 absolute -top-9 left-1/2 -translate-x-1/2 z-50 px-2.5 py-1 rounded bg-[#282828] text-white text-xs font-semibold whitespace-nowrap shadow-xl border border-white/10"
+              >
+                {likedSongs.some((t) => t.id === currentTrack.id) ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
+              </span>
+            </div>
           </div>
 
           {/* Center Controls + max-w-[722px] Seekbar */}

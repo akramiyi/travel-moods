@@ -8,8 +8,10 @@ export interface CoverPalette {
   lyricsInactiveHex: string;
 }
 
+export const DEFAULT_HOME_AMBIENT_HEX = '#4a4a50';
+
 export const DEFAULT_LIKED_PALETTE: CoverPalette = {
-  primaryHex: '#4f38a6',
+  primaryHex: '#593cc4',
   ambientHex: '#3b2a7e',
   ambientRgba: 'rgba(67, 47, 146, 0.58)',
   lyricsBg: '#27204f',
@@ -89,7 +91,7 @@ function buildPaletteFromHsl(h: number, s: number, _l: number): CoverPalette {
   }
   const sat = clamp(Math.round(s * 100), 38, 72);
   const ambientHex = hslToHex(h, sat, 28);
-  const primaryHex = hslToHex(h, clamp(sat + 6, 42, 78), 38);
+  const primaryHex = hslToHex(h, clamp(sat + 8, 44, 80), 44);
   const lyricsBg = hslToHex(h, clamp(sat - 2, 34, 64), 21);
   const lyricsInactiveHex = hslToHex(h, clamp(sat, 36, 72), 84);
   const r = parseInt(ambientHex.slice(1, 3), 16);

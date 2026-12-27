@@ -159,6 +159,7 @@ import {
   extractCoverPalette,
   buildSeedPalette,
   getCachedCoverPalette,
+  DEFAULT_HOME_AMBIENT_HEX,
   DEFAULT_LIKED_PALETTE,
 } from '../utils/coverColor';
 import { OnboardingModal } from './OnboardingModal';
@@ -878,6 +879,20 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   ]);
   const [savingPlaylistDetails, setSavingPlaylistDetails] = useState(false);
   const [openTrackMenuId, setOpenTrackMenuId] = useState<string | null>(null);
+  const [openNpvMenu, setOpenNpvMenu] = useState<string | null>(null);
+  useEffect(() => {
+    if (!openNpvMenu) return;
+    const close = () => setOpenNpvMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [openNpvMenu]);
   const [rightLyricsLines, setRightLyricsLines] = useState<string[]>([]);
   const [rightSyncedLyrics, setRightSyncedLyrics] = useState<Array<{ time: number; text: string }>>([]);
   const [playbackTime, setPlaybackTime] = useState<number>(0);
@@ -2852,7 +2867,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         kind: 'liked',
         title: 'Liked Songs',
         gradient: 'from-[#450af5] via-[#6e46f5] to-[#c4efd9]',
-        ambientColor: DEFAULT_LIKED_PALETTE.ambientRgba,
+        ambientColor: DEFAULT_LIKED_PALETTE.primaryHex,
       });
     }
 
@@ -2891,7 +2906,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         title: tr.title,
         coverUrl: tr.coverUrl || '/pwa-512x512.png',
         track: tr,
-        ambientColor: (cachedPal || buildSeedPalette(tr.title)).ambientRgba,
+        ambientColor: (cachedPal || buildSeedPalette(tr.title)).primaryHex,
       });
       addedTracks++;
     }
@@ -2909,7 +2924,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         title: art.name,
         coverUrl: cover,
         artist: art,
-        ambientColor: (cachedPal || buildSeedPalette(art.name)).ambientRgba,
+        ambientColor: (cachedPal || buildSeedPalette(art.name)).primaryHex,
       });
     }
 
@@ -2923,7 +2938,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         title: pl.name,
         coverUrl: cover,
         playlist: pl,
-        ambientColor: (cachedPal || buildSeedPalette(pl.name)).ambientRgba,
+        ambientColor: (cachedPal || buildSeedPalette(pl.name)).primaryHex,
       });
     }
 
@@ -2936,7 +2951,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         title: alb.name,
         coverUrl: alb.coverUrl,
         album: { id: alb.id, name: alb.name, tracks: alb.tracks },
-        ambientColor: (cachedPal || buildSeedPalette(alb.name)).ambientRgba,
+        ambientColor: (cachedPal || buildSeedPalette(alb.name)).primaryHex,
       });
     }
 
@@ -2950,7 +2965,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         title: tr.title,
         coverUrl: tr.coverUrl || '/pwa-512x512.png',
         track: tr,
-        ambientColor: (cachedPal || buildSeedPalette(tr.title)).ambientRgba,
+        ambientColor: (cachedPal || buildSeedPalette(tr.title)).primaryHex,
       });
     }
 
@@ -2963,7 +2978,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         title: art.name,
         coverUrl: art.coverUrl,
         artist: art,
-        ambientColor: (cachedPal || buildSeedPalette(art.name)).ambientRgba,
+        ambientColor: (cachedPal || buildSeedPalette(art.name)).primaryHex,
       });
     }
 
@@ -2975,7 +2990,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         title: mix.title,
         gradient: mix.gradient,
         query: mix.title,
-        ambientColor: buildSeedPalette(mix.title).ambientRgba,
+        ambientColor: buildSeedPalette(mix.title).primaryHex,
       });
     }
 
@@ -3002,7 +3017,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       extractCoverPalette(item.coverUrl, item.title).then((pal) => {
         if (cancelled) return;
         setQuickPickPalettes((prev) =>
-          prev[item.id] === pal.ambientRgba ? prev : { ...prev, [item.id]: pal.ambientRgba }
+          prev[item.id] === pal.primaryHex ? prev : { ...prev, [item.id]: pal.primaryHex }
         );
       });
     }
@@ -3011,11 +3026,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     };
   }, [quickPickItems]);
 
-  const activeAmbientGlow =
-    hoveredQuickPickAmbient ||
-    (quickPickItems[0]
-      ? quickPickPalettes[quickPickItems[0].id] || quickPickItems[0].ambientColor
-      : DEFAULT_LIKED_PALETTE.ambientRgba);
+  const activeAmbientGlow = hoveredQuickPickAmbient || DEFAULT_HOME_AMBIENT_HEX;
 
   type LibEntry = {
     key: string;
@@ -4432,14 +4443,24 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           ref={scrollContainerRef}
           className="fixed inset-x-0 top-0 pt-[var(--tm-mobile-header-h)] bottom-0 [@media(max-height:500px)]:top-0 [@media(max-height:500px)]:pt-[var(--tm-mobile-header-h)] z-20 lg:z-auto lg:relative lg:pt-0 lg:flex-1 lg:min-h-0 bg-[#121212] overflow-y-auto overflow-x-hidden no-scrollbar lg:scrollbar-auto"
         >
-          {/* Ambient Spotify-style Top Gradient Tint (Smoothly adapts when hovering Quick-Picks) */}
+          {/* Spotify-Style Ambient Top Backdrop (muted charcoal at rest -> smooth 1s ease color fade on Quick-Pick hover) */}
           <div
+            data-tm-home-ambient="true"
             aria-hidden="true"
             style={{
-              background: `linear-gradient(180deg, ${activeAmbientGlow} 0%, rgba(18,18,18,0.65) 220px, transparent 340px)`,
+              backgroundColor: activeAmbientGlow,
+              transition: 'background-color 1s ease',
             }}
-            className="pointer-events-none absolute inset-x-0 top-0 h-[340px] transition-[background] duration-500 ease-out"
-          />
+            className="pointer-events-none absolute inset-x-0 top-0 h-[256px]"
+          >
+            <div
+              className="absolute inset-0"
+              style={{
+                backgroundImage:
+                  'linear-gradient(rgba(0, 0, 0, 0.6) 0%, #121212 100%)',
+              }}
+            />
+          </div>
           <div
             className={`relative z-10 max-w-[1600px] mx-auto px-3.5 sm:px-6 lg:px-10 pt-3.5 sm:pt-4 ${
               hasBottomBanner ? 'pb-[calc(var(--tm-content-pb)+68px)]' : 'pb-[var(--tm-content-pb)]'
@@ -4951,7 +4972,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           handleQuickPickOpen(item);
                         }
                       }}
-                      className="h-12 rounded-[4px] overflow-hidden bg-white/[0.07] hover:bg-white/[0.15] flex items-center gap-2.5 sm:gap-3 text-left transition-colors duration-200 group cursor-pointer relative pr-2"
+                      className="h-12 rounded-[4px] overflow-hidden bg-white/[0.10] hover:bg-white/[0.20] flex items-center gap-2.5 sm:gap-3 text-left transition-[background-color] duration-300 ease-out group cursor-pointer relative pr-2"
                     >
                       <div
                         className={`w-12 h-12 shrink-0 overflow-hidden flex items-center justify-center ${
@@ -4985,10 +5006,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                             void handleQuickPickPlay(item);
                           }
                         }}
-                        className={`hidden sm:flex w-8 h-8 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-105 text-black items-center justify-center shadow-[0_6px_16px_rgba(0,0,0,0.45)] transition-all duration-150 shrink-0 absolute right-2 ${
+                        className={`hidden sm:flex w-8 h-8 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-[1.04] active:scale-95 text-black items-center justify-center shadow-[0_8px_8px_rgba(0,0,0,0.3)] transition-all duration-300 ease-out hover:duration-[50ms] shrink-0 absolute right-2 ${
                           isActivePick
                             ? 'opacity-100 scale-100'
-                            : 'opacity-0 scale-90 group-hover:opacity-100 group-hover:scale-100 group-focus-within:opacity-100 group-focus-within:scale-100'
+                            : 'opacity-0 scale-95 group-hover:opacity-100 group-hover:scale-100 group-focus-within:opacity-100 group-focus-within:scale-100'
                         }`}
                       >
                         {isActivePick && isPlaying ? (
@@ -5856,22 +5877,29 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               }`}
             >
               <div className="flex items-center gap-1.5 min-w-0">
-                <button
-                  type="button"
-                  aria-label="Hide Now Playing panel"
-                  onClick={() => {
-                    userClosedRightSidebarRef.current = true;
-                    setRightSidebarCollapsed(true);
-                  }}
-                  className={`rounded bg-black/45 hover:bg-black/70 text-white cursor-pointer shrink-0 flex items-center justify-center transition-all duration-200 ${
-                    npvScrolled
-                      ? 'w-7 h-7 p-1 opacity-100'
-                      : 'w-0 p-0 overflow-hidden opacity-0 group-hover/sidebar:w-7 group-hover/sidebar:h-7 group-hover/sidebar:p-1 group-hover/sidebar:opacity-100 focus-visible:w-7 focus-visible:h-7 focus-visible:p-1 focus-visible:opacity-100'
-                  }`}
-                  title="Hide Now Playing View"
-                >
-                  <PanelRightClose className="w-4 h-4" />
-                </button>
+                <div className="relative group/hidebtn shrink-0">
+                  <button
+                    type="button"
+                    aria-label="Hide Now Playing view"
+                    onClick={() => {
+                      userClosedRightSidebarRef.current = true;
+                      setRightSidebarCollapsed(true);
+                    }}
+                    className={`rounded-full bg-transparent text-white/85 hover:text-white hover:scale-[1.04] cursor-pointer shrink-0 flex items-center justify-center transition-all duration-150 ease-out hover:duration-[50ms] ${
+                      npvScrolled
+                        ? 'w-7 h-7 translate-x-0 opacity-100'
+                        : 'w-0 -translate-x-full overflow-hidden opacity-0 group-hover/sidebar:w-7 group-hover/sidebar:h-7 group-hover/sidebar:translate-x-0 group-hover/sidebar:opacity-100 group-hover/sidebar:delay-100 focus-visible:w-7 focus-visible:h-7 focus-visible:translate-x-0 focus-visible:opacity-100'
+                    }`}
+                  >
+                    <PanelRightClose className="w-4 h-4" />
+                  </button>
+                  <span
+                    role="tooltip"
+                    className="pointer-events-none opacity-0 group-hover/hidebtn:opacity-100 transition-opacity duration-200 absolute top-full mt-1.5 left-0 z-50 px-2.5 py-1 rounded bg-[#282828] text-white text-xs font-semibold whitespace-nowrap shadow-xl border border-white/10"
+                  >
+                    Hide Now Playing view
+                  </span>
+                </div>
                 <p className="text-sm font-bold text-white truncate drop-shadow">
                   {activeTrack.album && activeTrack.album !== 'Single'
                     ? activeTrack.album
@@ -5879,30 +5907,106 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 </p>
               </div>
               <div
-                className={`flex items-center gap-1 shrink-0 transition-opacity duration-200 ${
-                  npvScrolled
-                    ? 'opacity-100'
-                    : 'opacity-0 group-hover/sidebar:opacity-100 focus-within:opacity-100'
+                className={`relative flex items-center gap-1 shrink-0 transition-opacity duration-150 ease-out ${
+                  npvScrolled || openNpvMenu === 'header'
+                    ? 'opacity-100 pointer-events-auto'
+                    : 'opacity-0 pointer-events-none group-hover/sidebar:opacity-100 group-hover/sidebar:pointer-events-auto group-hover/sidebar:delay-150 focus-within:opacity-100 focus-within:pointer-events-auto'
                 }`}
               >
-                <button
-                  type="button"
-                  aria-label="More options"
-                  onClick={() => onOpenNowPlaying?.()}
-                  className="p-1.5 rounded-full bg-black/45 hover:bg-black/70 text-white/90 hover:text-white cursor-pointer"
-                  title="More options"
-                >
-                  <MoreHorizontal className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Expand Now Playing"
-                  onClick={() => onOpenNowPlaying?.()}
-                  className="p-1.5 rounded-full bg-black/45 hover:bg-black/70 text-white cursor-pointer shrink-0"
-                  title="Expand Now Playing"
-                >
-                  <Maximize2 className="w-3.5 h-3.5" />
-                </button>
+                <div className="relative group/morebtn">
+                  <button
+                    type="button"
+                    aria-label="More options"
+                    aria-expanded={openNpvMenu === 'header'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setOpenNpvMenu((prev) => (prev === 'header' ? null : 'header'));
+                    }}
+                    className="w-8 h-8 rounded-full bg-transparent text-white/90 hover:text-white hover:scale-[1.04] active:scale-95 flex items-center justify-center cursor-pointer transition-[color,transform] duration-150 hover:duration-[50ms] ease-[cubic-bezier(0.3,0,0,1)]"
+                  >
+                    <MoreHorizontal className="w-4 h-4" />
+                  </button>
+                  <span
+                    role="tooltip"
+                    className="pointer-events-none opacity-0 group-hover/morebtn:opacity-100 transition-opacity duration-200 absolute top-full mt-1.5 right-0 z-50 px-2.5 py-1 rounded bg-[#282828] text-white text-xs font-semibold whitespace-nowrap shadow-xl border border-white/10"
+                  >
+                    More
+                  </span>
+                </div>
+                <div className="relative group/expandbtn">
+                  <button
+                    type="button"
+                    aria-label="Expand Now Playing view"
+                    onClick={() => onOpenNowPlaying?.()}
+                    className="w-8 h-8 rounded-full bg-transparent text-white/90 hover:text-white hover:scale-[1.04] active:scale-95 flex items-center justify-center cursor-pointer shrink-0 transition-[color,transform] duration-150 hover:duration-[50ms] ease-[cubic-bezier(0.3,0,0,1)]"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  </button>
+                  <span
+                    role="tooltip"
+                    className="pointer-events-none opacity-0 group-hover/expandbtn:opacity-100 transition-opacity duration-200 absolute top-full mt-1.5 right-0 z-50 px-2.5 py-1 rounded bg-[#282828] text-white text-xs font-semibold whitespace-nowrap shadow-xl border border-white/10"
+                  >
+                    Expand Now Playing view
+                  </span>
+                </div>
+
+                {openNpvMenu === 'header' && (
+                  <div
+                    role="menu"
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute right-0 top-10 z-50 w-52 p-1 rounded-md bg-[#282828] border border-white/10 shadow-[0_16px_32px_rgba(0,0,0,0.7)] text-xs text-white"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOpenNpvMenu(null);
+                        toggleLikeFromRow(activeTrack);
+                      }}
+                      className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                    >
+                      {likedSongs.some((t) => t.id === activeTrack.id) ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-[#1ed760]" />
+                          <span>Remove from Liked Songs</span>
+                        </>
+                      ) : (
+                        <>
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Save to Liked Songs</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOpenNpvMenu(null);
+                        if (navigator.clipboard) {
+                          navigator.clipboard.writeText(window.location.href).catch(() => {});
+                          setPlaylistToast('Song link copied!');
+                          window.setTimeout(() => setPlaylistToast(null), 2000);
+                        }
+                      }}
+                      className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                    >
+                      <Share className="w-3.5 h-3.5" />
+                      <span>Copy song link</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOpenNpvMenu(null);
+                        onOpenNowPlaying?.();
+                      }}
+                      className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      <span>Expand Now Playing view</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -5968,41 +6072,55 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 />
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  aria-label="Share song"
-                  onClick={() => {
-                    const shareText = `🎧 Listening to "${activeTrack.title}" by ${activeTrack.artist} on Travel Moods`;
-                    if (navigator.share) {
-                      navigator.share({ title: activeTrack.title, text: shareText, url: window.location.href }).catch(() => {});
-                    } else if (navigator.clipboard) {
-                      navigator.clipboard.writeText(`${shareText} — ${window.location.href}`).catch(() => {});
-                      setPlaylistToast('Song link copied!');
-                      window.setTimeout(() => setPlaylistToast(null), 2000);
-                    }
-                  }}
-                  className="w-0 overflow-hidden opacity-0 group-hover/sidebar:w-6 group-hover/sidebar:opacity-100 group-hover/titlerow:w-6 group-hover/titlerow:opacity-100 focus-visible:w-6 focus-visible:opacity-100 flex items-center justify-center text-white/85 hover:text-white transition-all duration-200 cursor-pointer"
-                  title="Share song"
-                >
-                  <Share className="w-[18px] h-[18px]" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={likedSongs.some((t) => t.id === activeTrack.id) ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
-                  onClick={() => toggleLikeFromRow(activeTrack)}
-                  className={`w-[22px] h-[22px] rounded-full flex items-center justify-center cursor-pointer transition-all hover:scale-105 ${
-                    likedSongs.some((t) => t.id === activeTrack.id)
-                      ? 'bg-[#1ED760] text-black'
-                      : 'border-[1.75px] border-white/80 text-white hover:border-white'
-                  }`}
-                  title={likedSongs.some((t) => t.id === activeTrack.id) ? 'Liked' : 'Save to Liked Songs'}
-                >
-                  {likedSongs.some((t) => t.id === activeTrack.id) ? (
-                    <Check className="w-3.5 h-3.5 stroke-[3]" />
-                  ) : (
-                    <Plus className="w-3.5 h-3.5 stroke-[2.25]" />
-                  )}
-                </button>
+                <div className="relative group/sharebtn">
+                  <button
+                    type="button"
+                    aria-label="Copy link to song"
+                    onClick={() => {
+                      const shareText = `🎧 Listening to "${activeTrack.title}" by ${activeTrack.artist} on Travel Moods`;
+                      if (navigator.share) {
+                        navigator.share({ title: activeTrack.title, text: shareText, url: window.location.href }).catch(() => {});
+                      } else if (navigator.clipboard) {
+                        navigator.clipboard.writeText(`${shareText} — ${window.location.href}`).catch(() => {});
+                        setPlaylistToast('Song link copied!');
+                        window.setTimeout(() => setPlaylistToast(null), 2000);
+                      }
+                    }}
+                    className="w-0 overflow-hidden opacity-0 group-hover/sidebar:w-6 group-hover/sidebar:opacity-100 group-hover/titlerow:w-6 group-hover/titlerow:opacity-100 focus-visible:w-6 focus-visible:opacity-100 flex items-center justify-center text-white/85 hover:text-white hover:scale-[1.04] transition-all duration-300 ease-out hover:duration-[50ms] cursor-pointer"
+                  >
+                    <Share className="w-[18px] h-[18px]" />
+                  </button>
+                  <span
+                    role="tooltip"
+                    className="pointer-events-none opacity-0 group-hover/sharebtn:opacity-100 transition-opacity duration-200 absolute -top-9 right-0 z-50 px-2.5 py-1 rounded bg-[#282828] text-white text-xs font-semibold whitespace-nowrap shadow-xl border border-white/10"
+                  >
+                    Copy link to song
+                  </span>
+                </div>
+                <div className="relative group/npvlike">
+                  <button
+                    type="button"
+                    aria-label={likedSongs.some((t) => t.id === activeTrack.id) ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
+                    onClick={() => toggleLikeFromRow(activeTrack)}
+                    className={`w-[22px] h-[22px] rounded-full flex items-center justify-center cursor-pointer transition-[color,transform,background-color,border-color] duration-150 hover:duration-[50ms] ease-[cubic-bezier(0.3,0,0,1)] hover:scale-[1.04] active:scale-95 ${
+                      likedSongs.some((t) => t.id === activeTrack.id)
+                        ? 'bg-[#1ED760] text-black'
+                        : 'border-[1.75px] border-white/90 text-white hover:border-white'
+                    }`}
+                  >
+                    {likedSongs.some((t) => t.id === activeTrack.id) ? (
+                      <Check className="w-3.5 h-3.5 stroke-[3]" />
+                    ) : (
+                      <Plus className="w-3.5 h-3.5 stroke-[2.25]" />
+                    )}
+                  </button>
+                  <span
+                    role="tooltip"
+                    className="pointer-events-none opacity-0 group-hover/npvlike:opacity-100 transition-opacity duration-200 absolute -top-9 right-0 z-50 px-2.5 py-1 rounded bg-[#282828] text-white text-xs font-semibold whitespace-nowrap shadow-xl border border-white/10"
+                  >
+                    {likedSongs.some((t) => t.id === activeTrack.id) ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -6306,48 +6424,125 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         </span>
                       </div>
                       <div className="space-y-1">
-                        {nextInQueueList.map((queuedTrack, qIdx) => (
-                          <button
-                            key={`npv-q-${queuedTrack.track_id || queuedTrack.id}-${qIdx}`}
-                            type="button"
-                            onClick={() => {
-                              if (activeUpcoming.length > 0) {
-                                window.dispatchEvent(
-                                  new CustomEvent('travel-moods-jump-queue-track', {
-                                    detail: queuedTrack,
-                                  })
-                                );
-                              } else {
-                                onPlayQueue(
-                                  nextQueuePool,
-                                  qIdx,
-                                  queuedTrack.audioUrl ? 'bgradio' : 'xali'
-                                );
-                              }
-                            }}
-                            className="w-full flex items-center gap-2.5 p-1.5 -mx-1.5 rounded-md hover:bg-white/10 text-left cursor-pointer transition-colors group/qitem"
-                          >
-                            <div className="relative w-10 h-10 rounded overflow-hidden shrink-0 bg-[#282828]">
-                              <img
-                                src={queuedTrack.coverUrl || '/pwa-512x512.png'}
-                                alt={queuedTrack.title}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover"
-                              />
-                              <div className="absolute inset-0 bg-black/55 opacity-0 group-hover/qitem:opacity-100 flex items-center justify-center transition-opacity">
-                                <Play className="w-3.5 h-3.5 text-white fill-current ml-0.5" />
+                        {nextInQueueList.map((queuedTrack, qIdx) => {
+                          const qMenuKey = `q-${queuedTrack.track_id || queuedTrack.id}-${qIdx}`;
+                          const isQMenuOpen = openNpvMenu === qMenuKey;
+                          const isQLiked = likedSongs.some((t) => isSameTrack(t, queuedTrack));
+                          const playQueued = () => {
+                            if (activeUpcoming.length > 0) {
+                              window.dispatchEvent(
+                                new CustomEvent('travel-moods-jump-queue-track', {
+                                  detail: queuedTrack,
+                                })
+                              );
+                            } else {
+                              onPlayQueue(
+                                nextQueuePool,
+                                qIdx,
+                                queuedTrack.audioUrl ? 'bgradio' : 'xali'
+                              );
+                            }
+                          };
+                          return (
+                            <div
+                              key={`npv-${qMenuKey}`}
+                              className="relative flex items-center gap-1 p-1.5 -mx-1.5 rounded-md hover:bg-white/[0.14] transition-colors duration-150 group/qitem"
+                            >
+                              <button
+                                type="button"
+                                onClick={playQueued}
+                                className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                              >
+                                <div className="relative w-10 h-10 rounded overflow-hidden shrink-0 bg-[#282828]">
+                                  <img
+                                    src={queuedTrack.coverUrl || '/pwa-512x512.png'}
+                                    alt={queuedTrack.title}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover"
+                                  />
+                                  <div className="absolute inset-0 bg-black/55 opacity-0 group-hover/qitem:opacity-100 flex items-center justify-center transition-opacity duration-150">
+                                    <Play className="w-3.5 h-3.5 text-white fill-current ml-0.5" />
+                                  </div>
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-xs font-bold text-white truncate">
+                                    {queuedTrack.title}
+                                  </p>
+                                  <p className="text-[11px] text-[#B3B3B3] truncate">
+                                    {queuedTrack.artist}
+                                  </p>
+                                </div>
+                              </button>
+
+                              <div className="relative group/qmore shrink-0">
+                                <button
+                                  type="button"
+                                  aria-label={`More options for ${queuedTrack.title}`}
+                                  aria-expanded={isQMenuOpen}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setOpenNpvMenu((prev) => (prev === qMenuKey ? null : qMenuKey));
+                                  }}
+                                  className={`w-7 h-7 rounded-full flex items-center justify-center text-[#b3b3b3] hover:text-white hover:scale-[1.04] active:scale-95 transition-[opacity,color,transform] duration-150 hover:duration-[50ms] ease-[cubic-bezier(0.3,0,0,1)] cursor-pointer ${
+                                    isQMenuOpen
+                                      ? 'opacity-100 text-white'
+                                      : 'opacity-0 group-hover/qitem:opacity-100 focus-visible:opacity-100'
+                                  }`}
+                                >
+                                  <MoreHorizontal className="w-4 h-4" />
+                                </button>
+                                <span
+                                  role="tooltip"
+                                  className="pointer-events-none opacity-0 group-hover/qmore:opacity-100 transition-opacity duration-200 absolute -top-8 right-0 z-50 px-2 py-0.5 rounded bg-[#282828] text-white text-[11px] font-semibold whitespace-nowrap shadow-xl border border-white/10"
+                                >
+                                  More
+                                </span>
                               </div>
+
+                              {isQMenuOpen && (
+                                <div
+                                  role="menu"
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="absolute right-1 bottom-full mb-1 z-50 w-48 p-1 rounded-md bg-[#282828] border border-white/10 shadow-[0_16px_32px_rgba(0,0,0,0.75)] text-xs text-white"
+                                >
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenNpvMenu(null);
+                                      playQueued();
+                                    }}
+                                    className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2 text-left cursor-pointer"
+                                  >
+                                    <Play className="w-3.5 h-3.5" />
+                                    <span>Play now</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenNpvMenu(null);
+                                      toggleLikeFromRow(queuedTrack);
+                                    }}
+                                    className="w-full px-3 py-2 rounded hover:bg-white/10 flex items-center gap-2 text-left cursor-pointer"
+                                  >
+                                    {isQLiked ? (
+                                      <>
+                                        <Check className="w-3.5 h-3.5 text-[#1ed760]" />
+                                        <span>Remove from Liked</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Plus className="w-3.5 h-3.5" />
+                                        <span>Add to Liked Songs</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              )}
                             </div>
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs font-bold text-white truncate">
-                                {queuedTrack.title}
-                              </p>
-                              <p className="text-[11px] text-[#B3B3B3] truncate">
-                                {queuedTrack.artist}
-                              </p>
-                            </div>
-                          </button>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -9471,13 +9666,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         <button
                           type="button"
                           onClick={() => toggleLikeFromRow(t)}
-                          aria-label={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
-                          className={`w-5 h-5 rounded-full flex items-center justify-center cursor-pointer transition-opacity opacity-0 group-hover:opacity-100 ${
+                          aria-label={isLiked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
+                          className={`w-5 h-5 rounded-full flex items-center justify-center cursor-pointer transition-[opacity,color,transform] duration-150 hover:duration-[50ms] ease-[cubic-bezier(0.3,0,0,1)] hover:scale-[1.04] opacity-0 group-hover:opacity-100 ${
                             isLiked
                               ? 'bg-[#1ed760] text-black'
-                              : 'border border-white/30 text-white'
+                              : 'border border-white/40 text-[#b3b3b3] hover:text-white hover:border-white'
                           }`}
-                          title={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+                          title={isLiked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
                         >
                           {isLiked ? <Check className="w-3 h-3 stroke-[3]" /> : <Plus className="w-3 h-3" />}
                         </button>
@@ -9491,8 +9686,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                             e.stopPropagation();
                             setOpenTrackMenuId(isMenuOpen ? null : `${t.id}-${idx}`);
                           }}
-                          className="p-1 rounded-full text-[#b3b3b3] hover:text-white hover:bg-white/10 opacity-70 sm:opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity"
-                          title="More options"
+                          className="p-1 rounded-full text-[#b3b3b3] hover:text-white hover:scale-[1.04] opacity-70 sm:opacity-0 group-hover:opacity-100 cursor-pointer transition-[opacity,color,transform] duration-150 hover:duration-[50ms] ease-[cubic-bezier(0.3,0,0,1)]"
+                          title="More"
                         >
                           <MoreHorizontal className="w-4 h-4" />
                         </button>
