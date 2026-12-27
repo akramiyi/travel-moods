@@ -945,7 +945,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             ref={posterStageRef}
             className={
               showFullScreenCanvas
-                ? 'relative w-full flex-1 min-h-[36dvh] select-none touch-pan-y flex items-center justify-center'
+                ? 'relative w-full flex-1 min-h-[28dvh] select-none touch-pan-y flex items-center justify-center'
                 : 'relative w-full overflow-hidden rounded-xl select-none touch-pan-y'
             }
           >
@@ -1029,22 +1029,22 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           </div>
 
           <div className="space-y-3.5">
-            {/* Restored Smooth Vertical Sliding Synced Lyrics Teaser Below Poster / Over Canvas Bottom Fade */}
+            {/* Video-Style Smooth 3-Line Vertical Sliding Lyrics Carousel (Prev / Active / Next) */}
             {syncedLines.length > 0 ? (
-              <div className="w-full h-[68px] overflow-hidden relative">
+              <div className="w-full h-[108px] overflow-hidden relative px-2">
                 <div
-                  className="will-change-transform transition-transform duration-[650ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+                  className="will-change-transform transition-transform duration-[750ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
                   style={{
-                    transform: `translate3d(0, ${-(activeLineIdx < 0 ? 0 : activeLineIdx + 1) * 34}px, 0)`,
+                    transform: `translate3d(0, ${(1 - (activeLineIdx < 0 ? 0 : activeLineIdx + 1)) * 36}px, 0)`,
                   }}
                 >
                   <button
                     type="button"
                     onClick={() => setShowFullLyrics(true)}
-                    className={`h-[34px] w-full flex items-center justify-center text-center transition-all duration-[650ms] cursor-pointer ${
+                    className={`h-[36px] w-full flex items-center justify-center text-center transition-all duration-[750ms] cursor-pointer ${
                       activeLineIdx < 0
-                        ? 'opacity-100 scale-[1.03] text-[13px] font-bold text-white/95 tracking-widest'
-                        : 'opacity-35 scale-95 text-xs text-white/70'
+                        ? 'opacity-100 scale-[1.04] text-sm sm:text-base font-bold text-white/95 tracking-widest'
+                        : 'opacity-40 scale-95 text-xs text-white/70'
                     }`}
                   >
                     <span>♪ • • • ♪</span>
@@ -1053,7 +1053,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                     const visualIndex = idx + 1;
                     const activeVisual = activeLineIdx < 0 ? 0 : activeLineIdx + 1;
                     const isActive = visualIndex === activeVisual;
-                    const isNext = visualIndex === activeVisual + 1;
+                    const isNear = Math.abs(visualIndex - activeVisual) === 1;
                     return (
                       <button
                         key={`np-teaser-${line.time}-${idx}`}
@@ -1062,15 +1062,15 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                           if (isActive) setShowFullLyrics(true);
                           else onSeekSeconds(line.time);
                         }}
-                        className={`h-[34px] w-full flex items-center justify-center text-center transition-all duration-[650ms] cursor-pointer ${
+                        className={`h-[36px] w-full flex items-center justify-center text-center transition-all duration-[750ms] cursor-pointer ${
                           isActive
-                            ? 'opacity-100 scale-[1.02] text-[14px] sm:text-[15px] font-extrabold text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]'
-                            : isNext
-                            ? 'opacity-60 scale-95 text-[12px] sm:text-[13px] font-medium text-white/85'
-                            : 'opacity-0 scale-90 text-xs text-white/60 pointer-events-none'
+                            ? 'opacity-100 scale-[1.04] text-sm sm:text-base font-extrabold text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]'
+                            : isNear
+                            ? 'opacity-45 scale-95 text-xs sm:text-sm font-medium text-white/90'
+                            : 'opacity-0 scale-90 text-xs text-white/70 pointer-events-none'
                         }`}
                       >
-                        <span className="truncate max-w-full px-1">
+                        <span className="truncate max-w-full px-2">
                           {romanizeLyrics ? romanizeLyricsText(line.text) : line.text}
                         </span>
                       </button>
