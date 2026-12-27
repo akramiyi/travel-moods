@@ -903,13 +903,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [openTrackMenuId, setOpenTrackMenuId] = useState<string | null>(null);
   const [openNpvMenu, setOpenNpvMenu] = useState<string | null>(null);
   useEffect(() => {
-    if (!openTrackMenuId && !showArtistMoreMenu) return;
+    if (!openTrackMenuId && !showArtistMoreMenu && !showAboutModal) return;
     const close = () => {
       setOpenTrackMenuId(null);
       setShowArtistMoreMenu(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
+      if (e.key === 'Escape') {
+        close();
+        setShowAboutModal(false);
+      }
     };
     window.addEventListener('click', close);
     window.addEventListener('keydown', onKey);
@@ -917,7 +920,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       window.removeEventListener('click', close);
       window.removeEventListener('keydown', onKey);
     };
-  }, [openTrackMenuId, showArtistMoreMenu]);
+  }, [openTrackMenuId, showArtistMoreMenu, showAboutModal]);
   useEffect(() => {
     if (!openNpvMenu) return;
     const close = () => setOpenNpvMenu(null);

@@ -16,7 +16,13 @@ export function decodeHtml(text: unknown): string {
     .replace(/&#039;|&apos;/g, "'")
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>');
+    .replace(/&gt;/g, '>')
+    .replace(/â€™|â€˜/g, "'")
+    .replace(/â€“|â€”/g, '-')
+    .replace(/â€¢/g, '•')
+    .replace(/â€¦/g, '...')
+    .replace(/â€œ|â€\u009d|â€/g, '"')
+    .replace(/Â\s?/g, ' ');
 }
 
 export function upgradeImage(img: unknown): string {
