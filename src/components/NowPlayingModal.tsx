@@ -771,15 +771,24 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     },
   ] as const;
 
+  const rawBio = (artistProfile?.bio || '').trim();
+  const cleanArtistBio =
+    rawBio && !/^artist\s*[•·-]\s*[\d,.]+\s*listeners$/i.test(rawBio)
+      ? rawBio
+      : `${primaryArtistName} is featured on "${track.album || track.title}". Listen to top songs, playlists, and curated mixes ad-free on Travel Moods.`;
+
+  const isSheetTransformed = sheetAnimState !== 'idle' || sheetDragY > 0;
   const sheetTranslate =
     sheetAnimState === 'entering'
       ? 'translateY(100%)'
-      : `translateY(${Math.max(0, sheetDragY)}px)`;
+      : sheetDragY > 0
+      ? `translateY(${sheetDragY}px)`
+      : undefined;
 
   return (
     <div
       ref={sheetRef}
-      onScroll={(e) => setIsScrolledPastHero(e.currentTarget.scrollTop > 360)}
+      onScroll={(e) => setIsScrolledPastHero(e.currentTarget.scrollTop > 320)}
       className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden overscroll-none text-white no-scrollbar"
       style={{
         background: `linear-gradient(180deg, ${coverPalette.primaryHex} 0%, ${coverPalette.ambientHex} 38%, #121212 64%, #0b0b0b 100%)`,
@@ -789,9 +798,15 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         transition: isDraggingSheet
           ? 'none'
           : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), background 600ms ease',
-        willChange: 'transform',
+        willChange: isSheetTransformed ? 'transform' : 'auto',
       }}
     >
+      {/* Top Android Status Bar Scrim when scrolled */}
+      <div
+        aria-hidden="true"
+        className="lg:hidden sticky top-0 inset-x-0 z-20 h-[var(--tm-safe-top)] -mb-[var(--tm-safe-top)] bg-gradient-to-b from-black/75 via-black/35 to-transparent pointer-events-none"
+      />
+
       {/* Sticky Scrolled Top Transport Bar (Exact Spotify Pics 5 & 6 when scrolling Lyrics/About/Credits) */}
       <div
         data-no-sheet-drag
@@ -802,7 +817,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             : 'opacity-0 -translate-y-3 pointer-events-none'
         }`}
       >
-        <div className="max-w-lg mx-auto px-4 pt-[max(0.7rem,var(--tm-safe-top))] pb-2.5 flex items-center justify-between gap-3">
+        <div className="max-w-lg mx-auto px-4 pt-[calc(max(10px,var(--tm-safe-top))+10px)] pb-2.5 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={animateCloseDown}
@@ -856,7 +871,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         </div>
       </div>
 
-      <div className="max-w-lg mx-auto px-5 pt-[max(0.85rem,var(--tm-safe-top))] pb-[max(2.25rem,var(--tm-safe-bottom))] space-y-5">
+      <div className="max-w-lg mx-auto px-5 pt-[calc(max(10px,var(--tm-safe-top))+14px)] pb-[max(2.25rem,var(--tm-safe-bottom))] space-y-5">
         {/* Top Bar (Pull down anywhere here or at scrollTop=0 to dismiss) */}
         <div
           ref={headerDragZoneRef}
@@ -1391,8 +1406,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
 
             <div className="text-xs text-[#b3b3b3] leading-relaxed">
               <p className={expandBio ? '' : 'line-clamp-3'}>
-                {artistProfile?.bio ||
-                  `${primaryArtistName} is featured on "${track.album || track.title}". Listen to top songs, playlists, and curated mixes ad-free on Travel Moods.`}
+                {cleanArtistBio}
               </p>
               <button
                 type="button"
