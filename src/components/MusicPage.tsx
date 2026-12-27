@@ -62,6 +62,7 @@ import {
   ArrowDownCircle,
   AudioWaveform,
   Mic,
+  Bell,
   Download,
   Upload,
   UserPlus,
@@ -553,22 +554,32 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [showNamePrompt, setShowNamePrompt] = useState(false);
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [showNotificationsPopover, setShowNotificationsPopover] = useState(false);
+  const [isDesktopRightViewport, setIsDesktopRightViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
+  );
+  const [isXlViewport, setIsXlViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1280px)').matches : true
+  );
   const [leftSidebarWidth, setLeftSidebarWidth] = useState<number>(() => {
     try {
-      const v = Number(localStorage.getItem('travel_moods_left_width'));
-      return Number.isFinite(v) && v >= 180 && v <= 420 ? v : 280;
+      const v = Number(localStorage.getItem('travel_moods_left_width_v2'));
+      return Number.isFinite(v) && v >= 180 && v <= 420 ? v : 260;
     } catch {
-      return 280;
+      return 260;
     }
   });
-  const [rightSidebarWidth, setRightSidebarWidth] = useState<number>(() => {
+  const [rightSidebarWidth, setRightSidebarWidth] = useState<number | null>(() => {
     try {
-      const v = Number(localStorage.getItem('travel_moods_right_width'));
-      return Number.isFinite(v) && v >= 260 && v <= 420 ? v : 280;
+      const raw = localStorage.getItem('travel_moods_right_width');
+      if (!raw) return null;
+      const v = Number(raw);
+      return Number.isFinite(v) && v >= 240 && v <= 420 ? v : null;
     } catch {
-      return 280;
+      return null;
     }
   });
+  const effectiveRightSidebarWidth = rightSidebarWidth ?? 280;
   const [resizingSide, setResizingSide] = useState<'left' | 'right' | null>(null);
 
   const startPanelResize = useCallback((side: 'left' | 'right', e: React.MouseEvent) => {
@@ -589,14 +600,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           const clamped = Math.max(180, Math.min(420, raw));
           setLeftSidebarWidth(clamped);
           try {
-            localStorage.setItem('travel_moods_left_width', String(clamped));
+            localStorage.setItem('travel_moods_left_width_v2', String(clamped));
           } catch {
             // Ignore
           }
         }
       } else {
         const raw = window.innerWidth - ev.clientX - 8;
-        const clamped = Math.max(260, Math.min(420, raw));
+        const clamped = Math.max(240, Math.min(420, raw));
         setRightSidebarWidth(clamped);
         try {
           localStorage.setItem('travel_moods_right_width', String(clamped));
@@ -717,9 +728,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const userClosedRightSidebarRef = React.useRef(false);
   const prevIsPlayingForRightRef = React.useRef(isPlaying);
   const prevTrackIdForRightRef = React.useRef<string | undefined>(undefined);
-  const [isXlViewport, setIsXlViewport] = useState(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1280px)').matches : true
-  );
 
   const openRightSidebar = useCallback(() => {
     userClosedRightSidebarRef.current = false;
@@ -751,11 +759,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(min-width: 1280px)');
-    const onChange = () => setIsXlViewport(mq.matches);
+    const mqLg = window.matchMedia('(min-width: 1024px)');
+    const mqXl = window.matchMedia('(min-width: 1280px)');
+    const onChange = () => {
+      setIsDesktopRightViewport(mqLg.matches);
+      setIsXlViewport(mqXl.matches);
+    };
     onChange();
-    mq.addEventListener?.('change', onChange);
-    return () => mq.removeEventListener?.('change', onChange);
+    mqLg.addEventListener?.('change', onChange);
+    mqXl.addEventListener?.('change', onChange);
+    return () => {
+      mqLg.removeEventListener?.('change', onChange);
+      mqXl.removeEventListener?.('change', onChange);
+    };
   }, []);
 
   const [cookieNoticeDismissed, setCookieNoticeDismissed] = useState<boolean>(() => {
@@ -801,8 +817,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const hasBottomBanner = showCookieBanner || showLoggedOutPreview;
   const desktopOverlayPosClass = `${
     rightSidebarCollapsed
-      ? 'lg:right-2 xl:right-[var(--tm-right,44px)]'
-      : 'lg:right-2 xl:right-[var(--tm-right,296px)]'
+      ? 'lg:right-[var(--tm-right,44px)]'
+      : 'lg:right-[var(--tm-right,348px)]'
   } ${
     hasActiveTrack && showCookieBanner
       ? 'lg:bottom-[142px]'
@@ -817,12 +833,20 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     const leftPx = (sidebarCollapsed ? 72 : leftSidebarWidth) + 16;
     const rightPx = showAddToPlaylist
       ? 296
-      : !rightSidebarCollapsed && (hasActiveTrack || isXlViewport)
-      ? rightSidebarWidth + 16
+      : !rightSidebarCollapsed && (hasActiveTrack || isDesktopRightViewport)
+      ? effectiveRightSidebarWidth + 16
       : 44;
     document.documentElement.style.setProperty('--tm-left', `${leftPx}px`);
     document.documentElement.style.setProperty('--tm-right', `${rightPx}px`);
-  }, [sidebarCollapsed, leftSidebarWidth, rightSidebarCollapsed, rightSidebarWidth, showAddToPlaylist, hasActiveTrack, isXlViewport]);
+  }, [
+    sidebarCollapsed,
+    leftSidebarWidth,
+    rightSidebarCollapsed,
+    effectiveRightSidebarWidth,
+    showAddToPlaylist,
+    hasActiveTrack,
+    isDesktopRightViewport,
+  ]);
   const [savingPlaylistDetails, setSavingPlaylistDetails] = useState(false);
   const [openTrackMenuId, setOpenTrackMenuId] = useState<string | null>(null);
   const [rightLyricsLines, setRightLyricsLines] = useState<string[]>([]);
@@ -2983,19 +3007,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   return (
     <>
       {/* Spotify-Style Desktop Global Top Nav Bar (64px, #000000) */}
-      <header className="hidden lg:flex fixed top-0 inset-x-0 z-30 h-16 bg-black px-3 items-center justify-between gap-4 text-white">
-        {/* Left: Brand Emblem + Moods | Music Switcher */}
-        <div className="flex items-center gap-2.5 shrink-0">
+      <header className="hidden lg:flex fixed top-0 inset-x-0 z-30 h-16 bg-black px-6 items-center justify-between gap-4 text-white">
+        {/* Left: Minimal Brand Emblem + Moods | Music Switcher */}
+        <div className="flex items-center gap-3 shrink-0">
           <button
             type="button"
             onClick={handleGoHome}
-            className="w-9 h-9 rounded-full bg-[#1ed760] text-black flex items-center justify-center shrink-0 cursor-pointer hover:scale-105 transition-transform"
+            className="w-8 h-8 rounded-full bg-[#1ed760] text-black flex items-center justify-center shrink-0 cursor-pointer hover:scale-105 transition-transform"
             title="Travel Moods"
             aria-label="Travel Moods Home"
           >
-            <AudioWaveform className="w-5 h-5" strokeWidth={2.5} />
+            <AudioWaveform className="w-[18px] h-[18px]" strokeWidth={2.5} />
           </button>
-          <div className="flex items-center bg-[#1f1f1f] p-1 rounded-full border border-white/10">
+          <div className="flex items-center bg-[#1f1f1f] p-0.5 rounded-full">
             <button
               type="button"
               onClick={() => onTabChange?.('moods')}
@@ -3011,13 +3035,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               Music
             </button>
           </div>
-          <span className="hidden 2xl:inline text-xs font-semibold text-[#b3b3b3] pl-0.5 whitespace-nowrap">
-            Travel Moods — Personal Music Player
-          </span>
         </div>
 
-        {/* Center: 48px Home Button + 474px Search Pill */}
-        <div className="flex items-center gap-2 flex-1 max-w-[560px] justify-center">
+        {/* Center: 48px Home Button + 474px Clean Search Pill */}
+        <div className="flex items-center gap-2 flex-1 max-w-[530px] justify-center">
           <button
             type="button"
             aria-label="Home"
@@ -3028,7 +3049,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             <Home className="w-5 h-5 text-white" />
           </button>
 
-          <form ref={searchContainerRef} onSubmit={handleSearch} className="relative flex-1 max-w-[474px]">
+          <form ref={searchContainerRef} onSubmit={handleSearch} className="relative flex-1 max-w-[474px] w-full">
             <Search className="w-5 h-5 text-[#b3b3b3] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               ref={desktopSearchInputRef}
@@ -3059,21 +3080,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 }
               }}
               placeholder="What do you want to play?"
-              className="w-full h-12 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] focus:bg-[#242424] border border-transparent focus:border-white/40 pl-12 pr-36 text-sm text-white placeholder:text-[#b3b3b3] focus:outline-none transition-colors"
+              className="w-full h-12 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] focus:bg-[#242424] border border-transparent focus:border-white/40 pl-12 pr-20 text-sm text-white placeholder:text-[#b3b3b3] focus:outline-none transition-colors"
             />
             {!searchInput ? (
-              <div className="flex items-center gap-2 absolute right-3 top-1/2 -translate-y-1/2">
-                <div className="hidden md:flex items-center gap-1 pointer-events-none select-none">
-                  <kbd className="px-1.5 py-0.5 text-[10px] font-semibold text-[#b3b3b3] bg-[#2a2a2a] border border-white/15 rounded">
-                    Ctrl
-                  </kbd>
-                  <kbd className="px-1.5 py-0.5 text-[10px] font-semibold text-[#b3b3b3] bg-[#2a2a2a] border border-white/15 rounded">
-                    Shift
-                  </kbd>
-                  <kbd className="px-1.5 py-0.5 text-[10px] font-semibold text-[#b3b3b3] bg-[#2a2a2a] border border-white/15 rounded">
-                    L
-                  </kbd>
-                </div>
+              <div className="flex items-center gap-1 absolute right-3 top-1/2 -translate-y-1/2">
                 <button
                   type="button"
                   onClick={handleVoiceSearch}
@@ -3430,26 +3440,100 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           </form>
         </div>
 
-        {/* Right: Install App + Sign up / Log in or User Account */}
-        <div className="flex items-center gap-3 shrink-0">
+        {/* Right: Unlimited pill + Install App + Bell + Compact 32px Profile Avatar */}
+        <div className="flex items-center gap-2.5 shrink-0 relative">
+          <button
+            type="button"
+            onClick={() => {
+              closeAllSubViews();
+              setShowToolsView(true);
+            }}
+            className="hidden xl:inline-flex items-center gap-1.5 h-8 px-4 rounded-full bg-white hover:bg-neutral-100 hover:scale-105 text-black text-xs font-bold cursor-pointer transition-all"
+            title="Unlimited Features & Tools"
+          >
+            <span>Unlimited</span>
+          </button>
           {!isNativeCapacitor() && (
             <a
               href={GITHUB_RELEASES_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-bold text-[#b3b3b3] hover:text-white hover:scale-105 transition-all"
+              className="hidden xl:inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-bold text-[#b3b3b3] hover:text-white hover:scale-105 transition-all"
               title="Install Android App via GitHub Releases"
             >
               <ArrowDownCircle className="w-4 h-4" />
               <span>Install App</span>
             </a>
           )}
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="What's new"
+              onClick={() => setShowNotificationsPopover((prev) => !prev)}
+              className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                showNotificationsPopover
+                  ? 'bg-[#2a2a2a] text-white'
+                  : 'hover:bg-[#1f1f1f] text-[#b3b3b3] hover:text-white'
+              }`}
+              title="What's new"
+            >
+              <Bell className="w-4 h-4" />
+            </button>
+            {showNotificationsPopover && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute right-0 top-10 w-72 rounded-xl bg-[#242424] border border-white/10 shadow-2xl p-3 space-y-2.5 z-50 text-white"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-white">Updates &amp; Activity</span>
+                  <button
+                    type="button"
+                    aria-label="Close notifications"
+                    onClick={() => setShowNotificationsPopover(false)}
+                    className="p-1 rounded-full hover:bg-white/10 text-[#b3b3b3] hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="space-y-1.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowNotificationsPopover(false);
+                      closeAllSubViews();
+                      setExpandedShelf('recent');
+                    }}
+                    className="w-full p-2 rounded-lg bg-white/5 hover:bg-white/10 text-left cursor-pointer transition-colors"
+                  >
+                    <p className="font-semibold text-white">Listening History</p>
+                    <p className="text-[11px] text-[#b3b3b3]">
+                      {recentSongs.length} recently played tracks synced
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowNotificationsPopover(false);
+                      closeAllSubViews();
+                      setShowToolsView(true);
+                    }}
+                    className="w-full p-2 rounded-lg bg-white/5 hover:bg-white/10 text-left cursor-pointer transition-colors"
+                  >
+                    <p className="font-semibold text-white">App Tools, EQ &amp; Updates</p>
+                    <p className="text-[11px] text-[#b3b3b3]">
+                      Manage cache, battery settings &amp; APK/OTA updates
+                    </p>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
           {user && rightSidebarCollapsed && hasActiveTrack && (
             <button
               type="button"
               aria-label="Open Now Playing panel"
               onClick={openRightSidebar}
-              className="hidden xl:flex w-8 h-8 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer"
+              className="hidden lg:flex w-8 h-8 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer"
               title="Show Now Playing View"
             >
               <PanelRightOpen className="w-4 h-4" />
@@ -3459,8 +3543,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             <button
               type="button"
               onClick={() => onOpenAuth?.('signin')}
-              className="flex items-center gap-2 p-1 pr-3 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] cursor-pointer transition-colors"
-              title={user.email || 'Account'}
+              aria-label={user.email || 'Account'}
+              className="w-10 h-10 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] flex items-center justify-center cursor-pointer transition-colors shrink-0"
+              title={user.user_metadata?.full_name || user.email || 'Account'}
             >
               {user.user_metadata?.avatar_url ? (
                 <img
@@ -3474,9 +3559,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   {(user.email || 'U')[0].toUpperCase()}
                 </span>
               )}
-              <span className="text-xs font-bold text-white max-w-[100px] truncate">
-                {user.user_metadata?.full_name?.split(' ')[0] || 'Account'}
-              </span>
             </button>
           ) : (
             <div className="flex items-center gap-3">
@@ -3490,7 +3572,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenAuth?.('signin')}
-                className="px-7 py-2.5 rounded-full bg-white hover:bg-neutral-100 hover:scale-105 text-black text-sm font-bold cursor-pointer transition-transform"
+                className="px-7 py-2 rounded-full bg-white hover:bg-neutral-100 hover:scale-105 text-black text-sm font-bold cursor-pointer transition-transform"
               >
                 Log in
               </button>
@@ -3499,46 +3581,46 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         </div>
       </header>
 
-      {/* Desktop 3-Column Shell (#000000 outer frame, 8px panel gaps, resizable sidebars) */}
+      {/* Desktop 3-Column Shell (#000000 outer frame, 8px panel gaps, resizable 260px | 1fr | 320px/xl:340px) */}
       <div
         style={
           {
             '--tm-left': `${(sidebarCollapsed ? 72 : leftSidebarWidth) + 16}px`,
             '--tm-right':
-              !rightSidebarCollapsed && (hasActiveTrack || isXlViewport)
-                ? `${rightSidebarWidth + 16}px`
+              !rightSidebarCollapsed && (hasActiveTrack || isDesktopRightViewport)
+                ? `${effectiveRightSidebarWidth + 16}px`
                 : '44px',
           } as React.CSSProperties
         }
-        className={`lg:fixed lg:inset-x-0 lg:top-16 lg:bottom-0 lg:bg-black lg:px-2 lg:flex lg:gap-2 ${
+        className={`lg:fixed lg:inset-0 lg:pt-16 lg:h-screen lg:overflow-hidden lg:bg-black lg:p-2 lg:flex lg:gap-2 ${
           hasActiveTrack || hasBottomBanner ? 'lg:pb-[76px]' : 'lg:pb-2'
         }`}
       >
-        {/* Left "Your Library" Sidebar (Resizable 180-420px or 72px collapsed, #121212) */}
+        {/* Left "Your Library" Sidebar (260px default or 72px collapsed, #121212 rounded-lg overflow-hidden) */}
         <aside
           style={{ width: sidebarCollapsed ? 72 : leftSidebarWidth }}
-          className={`hidden lg:flex shrink-0 bg-[#121212] rounded-lg flex-col overflow-hidden text-white ${
+          className={`hidden lg:flex shrink-0 h-full bg-[#121212] rounded-lg flex-col overflow-hidden text-white ${
             resizingSide === 'left' ? '' : 'transition-[width] duration-150'
           }`}
         >
-          <div className={`p-4 pb-3 flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between'}`}>
+          <div className={`h-12 shrink-0 flex items-center ${sidebarCollapsed ? 'px-3 justify-center' : 'px-3 justify-between gap-1.5'}`}>
             <button
               type="button"
               onClick={() => setSidebarCollapsed((p) => !p)}
-              className="flex items-center gap-2.5 text-[#b3b3b3] hover:text-white transition-colors cursor-pointer"
+              className="flex items-center gap-2 min-w-0 text-[#b3b3b3] hover:text-white transition-colors cursor-pointer"
               title={sidebarCollapsed ? 'Expand Your Library' : 'Collapse Your Library'}
             >
               {sidebarCollapsed ? (
                 <PanelLeftOpen className="w-5 h-5" />
               ) : (
                 <>
-                  <LibraryBig className="w-5 h-5" />
-                  <span className="text-sm font-bold text-white">Your Library</span>
+                  <LibraryBig className="w-5 h-5 shrink-0" />
+                  <span className="text-[13px] font-bold text-white whitespace-nowrap">Your Library</span>
                 </>
               )}
             </button>
             {!sidebarCollapsed && (
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1 shrink-0">
                 {user && (
                   <button
                     type="button"
@@ -3550,7 +3632,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       setImportStatusMsg(null);
                       setShowImportModal(true);
                     }}
-                    className="w-8 h-8 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
+                    className="w-7 h-7 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
                     title="Import Playlist (JSON / Song List)"
                   >
                     <Upload className="w-3.5 h-3.5" />
@@ -3564,17 +3646,17 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     setNewPlaylistName(`My playlist #${customPlaylists.length + 1}`);
                     setShowNamePrompt(true);
                   }}
-                  className="px-3 h-8 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] flex items-center gap-1.5 text-xs font-bold text-white cursor-pointer transition-colors"
+                  className="px-2.5 h-8 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] flex items-center gap-1 text-[13px] font-semibold text-white whitespace-nowrap cursor-pointer transition-colors"
                   title="Create playlist"
                 >
-                  <Plus className="w-4 h-4" />
+                  <Plus className="w-4 h-4 shrink-0" />
                   <span>Create</span>
                 </button>
                 <button
                   type="button"
                   aria-label="Collapse Your Library"
                   onClick={() => setSidebarCollapsed(true)}
-                  className="w-8 h-8 rounded-full hover:bg-[#1f1f1f] flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
+                  className="w-7 h-7 rounded-full hover:bg-[#1f1f1f] flex items-center justify-center text-[#b3b3b3] hover:text-white cursor-pointer transition-colors"
                   title="Collapse"
                 >
                   <PanelLeftClose className="w-4 h-4" />
@@ -3584,13 +3666,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           </div>
 
           {!sidebarCollapsed && (user || offlineTracks.length > 0) && (
-            <div className="px-4 pb-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <div className="px-4 pb-2 shrink-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               {(['all', 'playlists', 'liked', 'downloaded'] as const).map((f) => (
                 <button
                   key={f}
                   type="button"
                   onClick={() => setLibraryFilter(f)}
-                  className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 cursor-pointer transition-colors ${
+                  className={`h-8 px-3 rounded-full text-sm font-medium shrink-0 cursor-pointer transition-colors flex items-center ${
                     libraryFilter === f
                       ? 'bg-white text-black'
                       : 'bg-white/10 text-white hover:bg-white/20'
@@ -3624,7 +3706,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   setPublicProfile(null);
                   setShowDownloadedView(true);
                 }}
-                className={`w-full h-16 px-2 rounded-md flex items-center gap-3 text-left cursor-pointer transition-colors ${
+                className={`w-full h-14 px-2 rounded-md flex items-center gap-3 text-left cursor-pointer transition-colors ${
                   sidebarCollapsed ? 'justify-center' : ''
                 } ${showDownloadedView ? 'bg-[#242424]' : 'hover:bg-[#1f1f1f]'}`}
                 title="Downloaded"
@@ -3634,7 +3716,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 </div>
                 {!sidebarCollapsed && (
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-white truncate">Downloaded</p>
+                    <p className="text-[14px] font-semibold text-white truncate">Downloaded</p>
                     <p className="text-xs text-[#b3b3b3] truncate">
                       Offline • {offlineTracks.length} {offlineTracks.length === 1 ? 'song' : 'songs'}
                     </p>
@@ -3695,7 +3777,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       setPublicProfile(null);
                       setShowLikedView(true);
                     }}
-                    className={`w-full h-16 px-2 rounded-md flex items-center gap-3 text-left cursor-pointer transition-colors ${
+                    className={`w-full h-14 px-2 rounded-md flex items-center gap-3 text-left cursor-pointer transition-colors ${
                       sidebarCollapsed ? 'justify-center' : ''
                     } ${showLikedView ? 'bg-[#242424]' : 'hover:bg-[#1f1f1f]'}`}
                     title="Liked Songs"
@@ -3705,7 +3787,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     </div>
                     {!sidebarCollapsed && (
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-white truncate">Liked Songs</p>
+                        <p className="text-[14px] font-semibold text-white truncate">Liked Songs</p>
                         <p className="text-xs text-[#b3b3b3] truncate flex items-center gap-1">
                           <Pin className="w-3 h-3 text-[#1ed760] fill-current shrink-0" />
                           <span>
@@ -3721,7 +3803,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   customPlaylists.map((pl) => (
                     <div
                       key={pl.id}
-                      className={`w-full h-16 px-2 rounded-md flex items-center gap-3 group transition-colors ${
+                      className={`w-full h-14 px-2 rounded-md flex items-center gap-3 group transition-colors ${
                         sidebarCollapsed ? 'justify-center' : ''
                       } ${activePlaylistId === pl.id ? 'bg-[#242424]' : 'hover:bg-[#1f1f1f]'}`}
                     >
@@ -3762,7 +3844,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         </div>
                         {!sidebarCollapsed && (
                           <div className="min-w-0">
-                            <p className="text-sm font-semibold text-white truncate">{pl.name}</p>
+                            <p className="text-[14px] font-semibold text-white truncate">{pl.name}</p>
                             <p className="text-xs text-[#b3b3b3] truncate">
                               Playlist • {pl.tracks.length} {pl.tracks.length === 1 ? 'song' : 'songs'}
                             </p>
@@ -3857,7 +3939,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           onMouseDown={(e) => startPanelResize('left', e)}
           onDoubleClick={() => {
             setSidebarCollapsed(false);
-            setLeftSidebarWidth(280);
+            setLeftSidebarWidth(260);
+            try {
+              localStorage.setItem('travel_moods_left_width_v2', '260');
+            } catch {
+              // Ignore
+            }
           }}
           className="hidden lg:flex w-2 -mx-1 z-20 cursor-col-resize items-center justify-center group select-none shrink-0"
           title="Drag to resize (double-click to reset)"
@@ -3870,9 +3957,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         </div>
 
         {/* Center Main Feed Panel (#121212) */}
+        <div className="contents lg:flex lg:flex-1 lg:min-w-0 lg:h-full lg:rounded-lg lg:bg-[#121212] lg:overflow-hidden lg:flex-col">
         <div
           ref={scrollContainerRef}
-          className="fixed inset-x-0 top-0 pt-[var(--tm-mobile-header-h)] bottom-0 [@media(max-height:500px)]:top-0 [@media(max-height:500px)]:pt-[var(--tm-mobile-header-h)] z-20 lg:relative lg:pt-0 lg:flex-1 lg:min-w-0 lg:rounded-lg bg-[#121212] overflow-y-auto overflow-x-hidden no-scrollbar lg:scrollbar-auto"
+          className="fixed inset-x-0 top-0 pt-[var(--tm-mobile-header-h)] bottom-0 [@media(max-height:500px)]:top-0 [@media(max-height:500px)]:pt-[var(--tm-mobile-header-h)] z-20 lg:static lg:pt-0 lg:flex-1 lg:min-h-0 bg-[#121212] overflow-y-auto overflow-x-hidden no-scrollbar lg:scrollbar-auto relative"
         >
           {/* Ambient Spotify-style Top Gradient Tint (Smoothly adapts when hovering Quick-Picks) */}
           <div
@@ -3883,7 +3971,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             className="pointer-events-none absolute inset-x-0 top-0 h-[340px] transition-[background] duration-500 ease-out"
           />
           <div
-            className={`relative z-10 max-w-[1600px] mx-auto px-3.5 sm:px-5 pt-3.5 sm:pt-5 ${
+            className={`relative z-10 max-w-[1600px] mx-auto px-3.5 sm:px-6 pt-3.5 sm:pt-5 ${
               hasBottomBanner ? 'pb-[calc(var(--tm-content-pb)+68px)]' : 'pb-[var(--tm-content-pb)]'
             } lg:pb-10 space-y-6 ${
               showLikedView ||
@@ -3920,10 +4008,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   key={chip.id}
                   type="button"
                   onClick={() => setSelectedVibe(chip.id)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs shrink-0 transition-all cursor-pointer ${
+                  className={`h-8 px-3 rounded-full text-sm font-medium shrink-0 inline-flex items-center justify-center transition-all cursor-pointer ${
                     selectedVibe === chip.id
                       ? 'bg-[#1ed760] text-black font-bold shadow-md'
-                      : 'bg-white/[0.10] text-white/90 font-semibold hover:bg-white/[0.18]'
+                      : 'bg-white/[0.10] text-white/90 hover:bg-white/[0.18]'
                   }`}
                 >
                   {chip.label}
@@ -4374,7 +4462,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               onMouseLeave={() => setHoveredQuickPickAmbient(null)}
               className="space-y-2.5"
             >
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 xl:grid-cols-4 gap-2">
                 {quickPickItems.map((item) => {
                   const isActivePick =
                     item.kind === 'track' && item.track && currentTrackId === item.track.id;
@@ -4393,10 +4481,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           handleQuickPickOpen(item);
                         }
                       }}
-                      className="h-12 sm:h-12 rounded-[4px] overflow-hidden bg-white/[0.08] hover:bg-white/[0.17] flex items-center gap-2.5 text-left transition-colors duration-200 group cursor-pointer relative pr-2"
+                      className="h-14 sm:h-16 rounded-md overflow-hidden bg-white/[0.07] hover:bg-white/[0.12] flex items-center gap-3 text-left transition-colors duration-200 group cursor-pointer relative pr-2"
                     >
                       <div
-                        className={`w-12 h-12 shrink-0 overflow-hidden flex items-center justify-center ${
+                        className={`w-14 h-14 sm:w-16 sm:h-16 shrink-0 overflow-hidden flex items-center justify-center ${
                           item.gradient ? `bg-gradient-to-br ${item.gradient}` : 'bg-[#282828]'
                         }`}
                       >
@@ -4413,11 +4501,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           <Music className="w-5 h-5 text-white/90" />
                         )}
                       </div>
-                      <span
-                        className={`font-bold text-xs sm:text-[13px] line-clamp-2 leading-tight flex-1 min-w-0 pr-0 sm:pr-7 ${
-                          isActivePick ? 'text-[#1ed760]' : 'text-white'
-                        }`}
-                      >
+                      <span className="font-semibold text-[13px] text-white truncate flex-1 min-w-0 pr-0 sm:pr-7">
                         {item.title}
                       </span>
                       <button
@@ -4453,12 +4537,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           const gettingStartedAndRecommendedSection = (
             <section
               key="sec-getting-started-recommended"
-              className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start"
+              className="grid grid-cols-1 xl:grid-cols-[340px_1fr] gap-6 items-start"
             >
               {/* Left: Getting Started Tips Card */}
-              <div className="xl:col-span-5 min-w-0 space-y-3">
+              <div className="min-w-0 space-y-3">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+                  <h2 className="text-lg sm:text-2xl font-bold text-white tracking-tight">
                     Getting started
                   </h2>
                   <div className="flex items-center gap-1.5">
@@ -4487,31 +4571,31 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   </div>
                 </div>
 
-                <div className="relative rounded-lg bg-gradient-to-br from-[#006d7d] via-[#005160] to-[#003948] p-5 min-h-[214px] flex flex-col justify-between overflow-hidden shadow-lg">
+                <div className="relative rounded-lg bg-gradient-to-br from-[#006d7d] via-[#005160] to-[#003948] p-4 min-h-[168px] sm:h-[180px] flex flex-col justify-between overflow-hidden shadow-lg">
                   {/* Decorative Spotify-style side video card emblem */}
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none hidden sm:flex items-center justify-center absolute -right-5 top-1/2 -translate-y-1/2 w-28 h-28 rounded-xl bg-[#002834]/85 border border-white/10 shadow-xl"
+                    className="pointer-events-none hidden sm:flex items-center justify-center absolute -right-4 top-1/2 -translate-y-1/2 w-24 h-24 rounded-xl bg-[#002834]/85 border border-white/10 shadow-xl"
                   >
                     <span className="w-9 h-9 rounded-full bg-white text-[#003948] flex items-center justify-center shadow">
                       <Play className="w-4 h-4 fill-current ml-0.5" />
                     </span>
                   </div>
 
-                  <div className="relative z-10 pr-2 sm:pr-20 space-y-2">
-                    <h3 className="text-2xl sm:text-[26px] font-black text-white leading-[1.15] tracking-tight">
+                  <div className="relative z-10 pr-2 sm:pr-20 space-y-1.5">
+                    <h3 className="text-xl sm:text-[22px] font-black text-white leading-[1.15] tracking-tight line-clamp-2">
                       {activeTip.title}
                     </h3>
-                    <p className="text-sm font-medium text-[#8fe3f2] leading-snug">
+                    <p className="text-xs sm:text-[13px] font-medium text-[#8fe3f2] leading-snug line-clamp-2">
                       {activeTip.subtitle}
                     </p>
                   </div>
 
-                  <div className="relative z-10 flex items-center gap-3 pt-4 flex-wrap">
+                  <div className="relative z-10 flex items-center gap-3 pt-2 flex-wrap">
                     <button
                       type="button"
                       onClick={activeTip.onAction}
-                      className="px-4 py-2 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-[1.03] active:scale-95 text-black text-xs font-bold cursor-pointer transition-all shadow"
+                      className="px-4 py-1.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-[1.03] active:scale-95 text-black text-xs font-bold cursor-pointer transition-all shadow"
                     >
                       {activeTip.ctaLabel}
                     </button>
@@ -4520,7 +4604,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       onClick={() =>
                         setGettingStartedTipIdx((i) => (i + 1) % GETTING_STARTED_TIPS.length)
                       }
-                      className="px-3 py-1.5 rounded-full text-xs font-bold text-[#8fe3f2] hover:text-white cursor-pointer transition-colors"
+                      className="px-2.5 py-1 rounded-full text-xs font-bold text-[#8fe3f2] hover:text-white cursor-pointer transition-colors"
                     >
                       Show more tips
                     </button>
@@ -4529,13 +4613,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               </div>
 
               {/* Right: Recommended for Today (Inspired by your recent activity) */}
-              <div className="xl:col-span-7 min-w-0 space-y-3">
+              <div className="min-w-0 space-y-3">
                 <div className="flex items-end justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-[11px] font-medium text-[#b3b3b3] truncate">
                       Inspired by your recent activity
                     </p>
-                    <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+                    <h2 className="text-lg sm:text-2xl font-bold text-white tracking-tight">
                       Recommended for today
                     </h2>
                   </div>
@@ -4543,7 +4627,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     <button
                       type="button"
                       onClick={() => setExpandedShelf('recommended')}
-                      className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer shrink-0 pb-0.5"
+                      className="text-xs font-bold uppercase tracking-wider text-[#b3b3b3] hover:text-white hover:underline cursor-pointer shrink-0 pb-0.5"
                     >
                       Show all
                     </button>
@@ -4553,7 +4637,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 {isLoading && recommendedForTodayTracks.length === 0 ? (
                   renderSkeletonGrid(4)
                 ) : (
-                  <div className="flex gap-3 sm:gap-3.5 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
+                  <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
                     {recommendedForTodayTracks.slice(0, 10).map((t, idx) => {
                       const isActive = currentTrackId === t.id;
                       return (
@@ -4563,7 +4647,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           onClick={() =>
                             onPlayQueue(recommendedForTodayTracks, idx, 'Recommended for today')
                           }
-                          className={`w-[138px] sm:w-[162px] shrink-0 p-0 sm:p-2.5 rounded-lg text-left transition-colors group cursor-pointer ${
+                          className={`w-[144px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2 rounded-lg text-left transition-colors group cursor-pointer ${
                             isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
                           }`}
                         >
@@ -4582,7 +4666,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                             {isActive && (
                               <Volume2 className="w-3.5 h-3.5 text-[#1ed760] shrink-0" aria-label="Playing" />
                             )}
-                            <h3 className="font-semibold text-sm text-white truncate flex-1">{t.title}</h3>
+                            <h3 className="font-bold text-sm text-white truncate flex-1">{t.title}</h3>
                           </div>
                           <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
                         </button>
@@ -4597,13 +4681,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           const albumsFeaturingLikedSection = albumsFeaturingLikedSongs.length > 0 ? (
             <section key="sec-liked-albums" className="space-y-3">
               <div className="flex items-center justify-between">
-                <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+                <h2 className="text-lg sm:text-2xl font-bold text-white tracking-tight">
                   Albums featuring songs you like
                 </h2>
                 <button
                   type="button"
                   onClick={() => setExpandedShelf('liked-albums')}
-                  className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer shrink-0"
+                  className="text-xs font-bold uppercase tracking-wider text-[#b3b3b3] hover:text-white hover:underline cursor-pointer shrink-0"
                 >
                   Show all
                 </button>
@@ -4629,7 +4713,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         onPlayQueue(alb.tracks, 0, alb.name);
                       }
                     }}
-                    className="w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                    className="w-[144px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2.5 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
                   >
                     <div className="relative w-full aspect-square rounded-md overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
                       <img
@@ -4642,7 +4726,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         <Play className="w-4 h-4 fill-current ml-0.5" />
                       </span>
                     </div>
-                    <h3 className="font-semibold text-sm text-white truncate">{alb.name}</h3>
+                    <h3 className="font-bold text-sm text-white truncate">{alb.name}</h3>
                     <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
                       {alb.year ? `${alb.year} • ` : ''}
                       {alb.artist}
@@ -4656,12 +4740,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           const trendingSongsSection = (
             <section key="sec-trending" className="space-y-3">
               <div className="flex items-center justify-between">
-                <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Trending songs</h2>
+                <h2 className="text-lg sm:text-2xl font-bold text-white tracking-tight">Trending songs</h2>
                 {popularSongs.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setExpandedShelf('popular')}
-                    className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
+                    className="text-xs font-bold uppercase tracking-wider text-[#b3b3b3] hover:text-white hover:underline cursor-pointer shrink-0"
                   >
                     Show all
                   </button>
@@ -4688,7 +4772,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                             onPlayQueue(popularSongs, idx, apiTracks.length > 0 ? 'bgradio' : 'default');
                           }
                         }}
-                        className={`w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg transition-colors group cursor-pointer ${
+                        className={`w-[144px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2.5 rounded-lg transition-colors group cursor-pointer ${
                           isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
                         }`}
                       >
@@ -4707,7 +4791,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           {isActive && (
                             <Volume2 className="w-3.5 h-3.5 text-[#1ed760] shrink-0" aria-label="Playing" />
                           )}
-                          <h3 className="font-semibold text-sm text-white truncate flex-1">
+                          <h3 className="font-bold text-sm text-white truncate flex-1">
                             {t.title}
                           </h3>
                         </div>
@@ -4723,11 +4807,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           const popularArtistsSection = topArtists.length > 0 ? (
             <section key="sec-artists" className="space-y-3">
               <div className="flex items-center justify-between">
-                <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Popular artists</h2>
+                <h2 className="text-lg sm:text-2xl font-bold text-white tracking-tight">Popular artists</h2>
                 <button
                   type="button"
                   onClick={() => setExpandedShelf('artists')}
-                  className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
+                  className="text-xs font-bold uppercase tracking-wider text-[#b3b3b3] hover:text-white hover:underline cursor-pointer shrink-0"
                 >
                   Show all
                 </button>
@@ -4738,7 +4822,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     key={art.id}
                     type="button"
                     onClick={() => openArtistProfile(art.id)}
-                    className="w-[122px] sm:w-[164px] shrink-0 p-0 sm:p-3 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                    className="w-[132px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2.5 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
                   >
                     <div className="relative w-full aspect-square mb-2.5">
                       <div className="w-full h-full rounded-full overflow-hidden bg-[#282828] shadow-lg">
@@ -4760,7 +4844,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         <Play className="w-4 h-4 fill-current ml-0.5" />
                       </span>
                     </div>
-                    <p className="text-sm font-semibold text-white truncate">{art.name}</p>
+                    <p className="text-sm font-bold text-white truncate">{art.name}</p>
                     <p className="text-xs text-[#b3b3b3] truncate mt-0.5">Artist</p>
                   </button>
                 ))}
@@ -4772,7 +4856,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             <section key="sec-followed-artists" className="space-y-3">
               <div className="flex items-center justify-between">
                 <div className="min-w-0">
-                  <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+                  <h2 className="text-lg sm:text-2xl font-bold text-white tracking-tight">
                     From artists you follow
                   </h2>
                   <p className="text-xs text-[#b3b3b3] truncate">
@@ -4783,7 +4867,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setExpandedShelf('artists')}
-                    className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer shrink-0"
+                    className="text-xs font-bold uppercase tracking-wider text-[#b3b3b3] hover:text-white hover:underline cursor-pointer shrink-0"
                   >
                     Artists
                   </button>
@@ -4799,7 +4883,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       onClick={() =>
                         onPlayQueue(followedArtistsTracks, idx, 'From artists you follow')
                       }
-                      className={`w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg text-left transition-colors group cursor-pointer ${
+                      className={`w-[144px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2.5 rounded-lg text-left transition-colors group cursor-pointer ${
                         isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
                       }`}
                     >
@@ -4818,7 +4902,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         {isActive && (
                           <Volume2 className="w-3.5 h-3.5 text-[#1ed760] shrink-0" aria-label="Playing" />
                         )}
-                        <h3 className="font-semibold text-sm text-white truncate flex-1">{t.title}</h3>
+                        <h3 className="font-bold text-sm text-white truncate flex-1">{t.title}</h3>
                       </div>
                       <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
                     </button>
@@ -4832,7 +4916,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             <section key="sec-made-for-you" className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+                  <h2 className="text-lg sm:text-2xl font-bold text-white tracking-tight">
                     Made for you
                   </h2>
                   <p className="text-xs text-[#b3b3b3] truncate">
@@ -4868,7 +4952,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         key={`mfy-trk-${t.id}-${idx}`}
                         type="button"
                         onClick={() => onPlayQueue(madeForYouTracks, idx, 'Made for you')}
-                        className={`w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg text-left transition-colors group cursor-pointer ${
+                        className={`w-[144px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2.5 rounded-lg text-left transition-colors group cursor-pointer ${
                           isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
                         }`}
                       >
@@ -4887,7 +4971,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           {isActive && (
                             <Volume2 className="w-3.5 h-3.5 text-[#1ed760] shrink-0" aria-label="Playing" />
                           )}
-                          <h3 className="font-semibold text-sm text-white truncate flex-1">{t.title}</h3>
+                          <h3 className="font-bold text-sm text-white truncate flex-1">{t.title}</h3>
                         </div>
                         <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{t.artist}</p>
                       </button>
@@ -4903,14 +4987,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           const albumsAndCollectionsSection = (
             <section key="sec-albums-collections" className="space-y-3">
               <div className="flex items-center justify-between">
-                <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+                <h2 className="text-lg sm:text-2xl font-bold text-white tracking-tight">
                   Albums &amp; Collections
                 </h2>
                 {(topAlbums.length > 0 || albumGrid.length > 0) && (
                   <button
                     type="button"
                     onClick={() => setExpandedShelf('albums')}
-                    className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
+                    className="text-xs font-bold uppercase tracking-wider text-[#b3b3b3] hover:text-white hover:underline cursor-pointer shrink-0"
                   >
                     Show all
                   </button>
@@ -4926,7 +5010,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       key={alb.id}
                       type="button"
                       onClick={() => openAlbumDetails(alb.id)}
-                      className="w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                      className="w-[144px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2.5 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
                     >
                       <div className="relative w-full aspect-square rounded-md overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
                         <img
@@ -4939,7 +5023,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           <Play className="w-4 h-4 fill-current ml-0.5" />
                         </span>
                       </div>
-                      <h3 className="font-semibold text-sm text-white truncate">{alb.name}</h3>
+                      <h3 className="font-bold text-sm text-white truncate">{alb.name}</h3>
                       <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
                         {alb.year ? `${alb.year} • ` : ''}
                         {alb.artist}
@@ -4954,7 +5038,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       key={alb.name}
                       type="button"
                       onClick={() => onPlayQueue(alb.tracks, 0, alb.name)}
-                      className="w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                      className="w-[144px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2.5 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
                     >
                       <div className="relative w-full aspect-square rounded-md overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
                         <img
@@ -4967,7 +5051,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           <Play className="w-4 h-4 fill-current ml-0.5" />
                         </span>
                       </div>
-                      <h3 className="font-semibold text-sm text-white truncate">{alb.name}</h3>
+                      <h3 className="font-bold text-sm text-white truncate">{alb.name}</h3>
                       <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
                         {alb.tracks.length} {alb.tracks.length === 1 ? 'track' : 'tracks'}
                       </p>
@@ -4980,7 +5064,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
           const radioAndChartsSection = (
             <section key="sec-radio-charts" className="space-y-3">
-              <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Radio &amp; Charts</h2>
+              <h2 className="text-lg sm:text-2xl font-bold text-white tracking-tight">Radio &amp; Charts</h2>
               <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
                 {[
                   { title: 'Hindi Radio', subtitle: 'Non-stop Bollywood hits', query: 'hindi radio hits', gradient: 'from-amber-700 to-slate-900' },
@@ -4994,7 +5078,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       const res = await searchMusicTracks(ch.query, 15);
                       if (res.tracks.length > 0) onPlayQueue(res.tracks, 0, ch.title);
                     }}
-                    className="w-[138px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                    className="w-[144px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2.5 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
                   >
                     <div
                       className={`relative w-full aspect-square rounded-md bg-gradient-to-br ${ch.gradient} mb-2.5 shadow-lg flex flex-col items-center justify-center p-3`}
@@ -5007,7 +5091,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         <Play className="w-4 h-4 fill-current ml-0.5" />
                       </span>
                     </div>
-                    <h3 className="font-semibold text-sm text-white truncate">{ch.title}</h3>
+                    <h3 className="font-bold text-sm text-white truncate">{ch.title}</h3>
                     <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{ch.subtitle}</p>
                   </button>
                 ))}
@@ -5018,12 +5102,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           const recentSongsSection = (
             <section key="sec-recent-songs" className="space-y-3 pb-4">
               <div className="flex items-center justify-between">
-                <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">Recent Songs</h2>
+                <h2 className="text-lg sm:text-2xl font-bold text-white tracking-tight">Recent Songs</h2>
                 {recentSongs.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setExpandedShelf('recent')}
-                    className="text-xs font-bold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
+                    className="text-xs font-bold uppercase tracking-wider text-[#b3b3b3] hover:text-white hover:underline cursor-pointer shrink-0"
                   >
                     Show all
                   </button>
@@ -5033,7 +5117,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               {isLoading ? (
                 renderSkeletonGrid(8)
               ) : (
-                <div className="flex gap-2.5 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
+                <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
                   {recentSongs.slice(0, recentLimit).map((t, idx) => {
                     const isActive = currentTrackId === t.id;
                     return (
@@ -5043,7 +5127,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         onClick={() =>
                           onPlayQueue(recentSongs, idx, t.audioUrl ? 'bgradio' : 'xali')
                         }
-                        className={`w-[104px] sm:w-[172px] shrink-0 p-0 sm:p-3 rounded-lg text-left transition-colors group cursor-pointer ${
+                        className={`w-[116px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2.5 rounded-lg text-left transition-colors group cursor-pointer ${
                           isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
                         }`}
                       >
@@ -5062,7 +5146,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           {isActive && (
                             <Volume2 className="w-3.5 h-3.5 text-[#1ed760] shrink-0" aria-label="Playing" />
                           )}
-                          <h3 className="font-semibold text-sm text-white truncate flex-1">
+                          <h3 className="font-bold text-sm text-white truncate flex-1">
                             {t.title}
                           </h3>
                         </div>
@@ -5157,11 +5241,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         </footer>
       </div>
     </div>
+    </div>
 
         {/* Right Sidebar (Now Playing View OR Logged-Out/Empty "Find something to play" Card) */}
-        {(hasActiveTrack || isXlViewport) && (
+        {(hasActiveTrack || isDesktopRightViewport) && (
           rightSidebarCollapsed ? (
-            <div className="hidden xl:flex relative z-30 group shrink-0 items-center justify-center">
+            <div className="hidden lg:flex relative z-30 group shrink-0 items-center justify-center">
               <button
                 type="button"
                 aria-label="Show Now Playing view"
@@ -5186,14 +5271,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 aria-label="Resize side panel"
                 onMouseDown={(e) => startPanelResize('right', e)}
                 onDoubleClick={() => {
-                  setRightSidebarWidth(280);
+                  setRightSidebarWidth(null);
                   try {
-                    localStorage.setItem('travel_moods_right_width', '280');
+                    localStorage.removeItem('travel_moods_right_width');
                   } catch {
                     // Ignore
                   }
                 }}
-                className="hidden xl:flex w-2 -mx-1 z-20 cursor-col-resize items-center justify-center group select-none shrink-0"
+                className="hidden lg:flex w-2 -mx-1 z-20 cursor-col-resize items-center justify-center group select-none shrink-0"
                 title="Drag to resize (double-click to reset)"
               >
                 <div
@@ -5203,8 +5288,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 />
               </div>
               <aside
-                style={{ width: rightSidebarWidth }}
-                className={`hidden xl:flex shrink-0 bg-[#121212] rounded-lg flex-col justify-between p-4 text-white relative ${
+                style={{ width: effectiveRightSidebarWidth }}
+                className={`hidden lg:flex shrink-0 h-full bg-[#121212] rounded-lg overflow-hidden flex-col justify-between p-4 text-white relative ${
                   resizingSide === 'right' ? '' : 'transition-[width] duration-150'
                 }`}
               >
@@ -5256,14 +5341,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             aria-label="Resize Now Playing sidebar"
             onMouseDown={(e) => startPanelResize('right', e)}
             onDoubleClick={() => {
-                  setRightSidebarWidth(280);
+                  setRightSidebarWidth(null);
                   try {
-                    localStorage.setItem('travel_moods_right_width', '280');
+                    localStorage.removeItem('travel_moods_right_width');
                   } catch {
                     // Ignore
                   }
                 }}
-            className="hidden xl:flex w-2 -mx-1 z-20 cursor-col-resize items-center justify-center group select-none shrink-0"
+            className="hidden lg:flex w-2 -mx-1 z-20 cursor-col-resize items-center justify-center group select-none shrink-0"
             title="Drag to resize (double-click to reset)"
           >
             <div
@@ -5273,21 +5358,24 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             />
           </div>
           <aside
-            ref={npvScrollRef}
             data-npv-root="true"
-            onScroll={(e) => {
-              const scrolled = e.currentTarget.scrollTop > 18;
-              setNpvScrolled((prev) => (prev === scrolled ? prev : scrolled));
-            }}
             style={{
-              width: rightSidebarWidth,
+              width: effectiveRightSidebarWidth,
               backgroundColor: '#121212',
               fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
             }}
-            className={`hidden xl:flex shrink-0 h-full bg-[#121212] rounded-lg flex-col overflow-y-auto overflow-x-hidden npv-scrollbar text-white group/sidebar ${
+            className={`hidden lg:flex shrink-0 h-full bg-[#121212] rounded-lg overflow-hidden flex-col text-white group/sidebar ${
               resizingSide === 'right' ? '' : 'transition-[width] duration-150'
             }`}
           >
+            <div
+              ref={npvScrollRef}
+              onScroll={(e) => {
+                const scrolled = e.currentTarget.scrollTop > 18;
+                setNpvScrolled((prev) => (prev === scrolled ? prev : scrolled));
+              }}
+              className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden npv-scrollbar flex flex-col"
+            >
             {/* Sticky Top Header Bar (transparent scrim over hero at scroll=0, opaque #121212 when scrolled) */}
             <div
               data-npv-header="true"
@@ -5366,7 +5454,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               <div className="w-full h-full brightness-[0.80] group-hover:brightness-100 transition-all duration-300">
                 <CanvasVideoArt
                   track={activeTrack}
-                  isVisible={!rightSidebarCollapsed && isXlViewport && !isNowPlayingOpen}
+                  isVisible={!rightSidebarCollapsed && isDesktopRightViewport && !isNowPlayingOpen}
                   isPlaying={isPlaying}
                   alt={activeTrack.title}
                   className="w-full h-full object-cover group-hover:scale-[1.03] transition-all duration-300"
@@ -5546,12 +5634,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                               onClick={() =>
                                 window.dispatchEvent(new CustomEvent('travel-moods-seek-to', { detail: line.time }))
                               }
-                              className={`block w-full text-left text-[15px] leading-snug transition-colors cursor-pointer ${
+                              className={`block w-full text-left leading-snug transition-colors cursor-pointer ${
                                 isActive
-                                  ? 'font-extrabold text-[#FFFFFF]'
+                                  ? 'text-base font-bold text-[#FFFFFF]'
                                   : isPast
-                                  ? 'font-bold text-[#B3B3B3]/55 hover:text-white'
-                                  : 'font-bold text-[#B3B3B3]/80 hover:text-white'
+                                  ? 'text-[15px] font-bold text-[#B3B3B3]/55 hover:text-white'
+                                  : 'text-[15px] font-bold text-[#B3B3B3]/80 hover:text-white'
                               }`}
                             >
                               {romanizeLyrics ? romanizeLyricsText(line.text) : line.text}
@@ -5573,8 +5661,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       (line, i) => (
                         <p
                           key={i}
-                          className={`text-[15px] leading-snug ${
-                            i === 0 ? 'font-extrabold text-[#FFFFFF]' : 'font-bold text-[#B3B3B3]/75'
+                          className={`leading-snug ${
+                            i === 0 ? 'text-base font-bold text-[#FFFFFF]' : 'text-[15px] font-bold text-[#B3B3B3]/75'
                           }`}
                         >
                           {romanizeLyrics ? romanizeLyricsText(line) : line}
@@ -5836,6 +5924,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 </>
               );
             })()}
+            </div>
             </div>
           </aside>
           </>

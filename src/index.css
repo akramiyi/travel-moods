@@ -7,7 +7,7 @@
   --tm-safe-right: max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px));
   --tm-mobile-header-h: calc(max(10px, var(--tm-safe-top)) + 44px);
   --tm-nav-h: 58px;
-  --tm-mini-h: 58px;
+  --tm-mini-h: 56px;
   --tm-stack-gap: 4px;
   --tm-mini-bottom: calc(var(--tm-nav-h) + var(--tm-safe-bottom) + var(--tm-stack-gap));
   --tm-content-pb: calc(var(--tm-nav-h) + var(--tm-mini-h) + var(--tm-safe-bottom) + var(--tm-stack-gap) + 28px);
@@ -225,8 +225,8 @@ body {
 }
 
 .spotify-mini-marquee-wrap.is-scrolling {
-  mask-image: linear-gradient(90deg, transparent 0%, #000 3%, #000 92%, transparent 100%);
-  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 3%, #000 92%, transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0%, #000 92%, transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 92%, transparent 100%);
 }
 
 .spotify-mini-marquee-track {

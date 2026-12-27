@@ -4827,11 +4827,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       {/* Spotify-Style Desktop Bottom Player Bar (72px, #000000) */}
       {isMusicPage && currentTrack.id !== 'placeholder' && (
         <div
+          data-tm-bottom-bar="true"
           onClick={(e) => e.stopPropagation()}
-          className="hidden lg:flex fixed bottom-0 inset-x-0 z-40 h-[72px] bg-black px-4 items-center justify-between gap-4 border-t border-white/5 text-white"
+          className="hidden lg:flex fixed bottom-0 inset-x-0 z-40 h-[72px] bg-black px-4 items-center justify-between gap-4 text-white"
         >
-          {/* Left 30%: Square Cover + Title/Artist + Like */}
-          <div className="w-[30%] min-w-0 flex items-center gap-3">
+          {/* Left 30%: Square 56px Cover + Title/Artist + Like */}
+          <div className="w-[30%] min-w-[180px] flex items-center gap-3">
             <button
               type="button"
               aria-label="Open Now Playing"
@@ -4850,10 +4851,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               onClick={() => setShowNowPlaying(true)}
               className="min-w-0 text-left cursor-pointer group"
             >
-              <p className="text-sm font-semibold text-white truncate group-hover:underline">
+              <p className="text-[13px] font-semibold text-white truncate group-hover:underline">
                 {currentTrack.title}
               </p>
-              <p className="text-xs text-[#b3b3b3] truncate">{currentTrack.artist}</p>
+              <p className="text-[11px] text-[#b3b3b3] truncate mt-0.5">{currentTrack.artist}</p>
             </button>
             <button
               type="button"
@@ -4874,8 +4875,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             </button>
           </div>
 
-          {/* Center 40%: Controls + 4px Seekbar */}
-          <div className="w-[40%] max-w-[600px] flex flex-col items-center gap-1.5">
+          {/* Center Controls + max-w-[722px] Seekbar */}
+          <div className="w-full max-w-[722px] flex-1 flex flex-col items-center gap-1.5">
             <div className="flex items-center gap-4">
               <button
                 type="button"
@@ -4934,7 +4935,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               </button>
             </div>
             <div className="w-full flex items-center gap-2">
-              <span className="text-[11px] font-mono text-[#b3b3b3] tabular-nums w-9 text-right">
+              <span className="text-[11px] text-[#b3b3b3] tabular-nums w-9 text-right">
                 {formatTime(
                   miniScrubPreviewPct !== null && duration > 0
                     ? (miniScrubPreviewPct / 100) * duration
@@ -4950,21 +4951,26 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   onScrubEnd={handleScrubEnd}
                   className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
                 />
-                <div className="w-full h-1 bg-[#4d4d4d] rounded-full overflow-hidden">
+                <div className="w-full h-1 bg-white/20 rounded-full overflow-hidden">
                   <div
                     className="h-full bg-white group-hover:bg-[#1ed760] rounded-full transition-colors"
                     style={{ width: `${miniScrubPreviewPct ?? progress}%` }}
                   />
                 </div>
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none w-3 h-3 rounded-full bg-white shadow-md opacity-0 group-hover:opacity-100 transition-opacity -translate-x-1/2 absolute top-1/2 -translate-y-1/2"
+                  style={{ left: `${Math.max(0, Math.min(100, miniScrubPreviewPct ?? progress))}%` }}
+                />
               </div>
-              <span className="text-[11px] font-mono text-[#b3b3b3] tabular-nums w-9">
+              <span className="text-[11px] text-[#b3b3b3] tabular-nums w-9">
                 {displayedDuration}
               </span>
             </div>
           </div>
 
-          {/* Right 30%: Queue, Sleep Timer, Download, Volume, Fullscreen */}
-          <div className="w-[30%] flex items-center justify-end gap-2">
+          {/* Right 30%: Queue, Sleep Timer, Download, Volume, PiP, Fullscreen */}
+          <div className="w-[30%] min-w-[180px] flex items-center justify-end gap-2">
             <button
               type="button"
               aria-label="Toggle queue"
@@ -5018,12 +5024,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   }}
                   className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
                 />
-                <div className="w-full h-1 bg-[#4d4d4d] rounded-full overflow-hidden">
+                <div className="w-full h-1 bg-white/20 rounded-full overflow-hidden">
                   <div
                     className="h-full bg-white group-hover:bg-[#1ed760] rounded-full transition-colors"
                     style={{ width: `${(isMuted ? 0 : volume) * 100}%` }}
                   />
                 </div>
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none w-2.5 h-2.5 rounded-full bg-white shadow opacity-0 group-hover:opacity-100 transition-opacity -translate-x-1/2 absolute top-1/2 -translate-y-1/2"
+                  style={{ left: `${(isMuted ? 0 : volume) * 100}%` }}
+                />
               </div>
             </div>
 

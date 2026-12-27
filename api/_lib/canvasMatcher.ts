@@ -98,19 +98,32 @@ function fetchItunesJsonp(url: string, timeoutMs: number): Promise<any> {
     const cbName = `__tmItunes_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const script = document.createElement('script');
     let settled = false;
-    const cleanup = () => {
+    const cleanup = (timedOut = false) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
-      try {
-        delete (window as any)[cbName];
-      } catch {
-        (window as any)[cbName] = undefined;
+      const win = window as unknown as Record<string, unknown>;
+      if (timedOut) {
+        // Leave a harmless no-op stub briefly so late iTunes responses don't throw ReferenceError
+        win[cbName] = () => {};
+        window.setTimeout(() => {
+          try {
+            delete win[cbName];
+          } catch {
+            win[cbName] = undefined;
+          }
+        }, 15000);
+      } else {
+        try {
+          delete win[cbName];
+        } catch {
+          win[cbName] = undefined;
+        }
       }
       script.remove();
     };
     const timer = window.setTimeout(() => {
-      cleanup();
+      cleanup(true);
       resolve(null);
     }, timeoutMs);
     (window as any)[cbName] = (payload: any) => {
