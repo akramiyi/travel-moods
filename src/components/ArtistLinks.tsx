@@ -1,5 +1,33 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import type { TrackArtistRef } from '../types';
+import { isNativeCapacitor } from '../utils/capacitorAudio';
+
+const DESKTOP_LINK_MQ = '(min-width: 1024px) and (hover: hover) and (pointer: fine)';
+
+function isDesktopArtistLinksAllowed(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (isNativeCapacitor()) return false;
+  if (typeof window.matchMedia !== 'function') return window.innerWidth >= 1024;
+  return window.matchMedia(DESKTOP_LINK_MQ).matches;
+}
+
+function useDesktopArtistLinksEnabled(): boolean {
+  const [enabled, setEnabled] = useState<boolean>(isDesktopArtistLinksAllowed);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || isNativeCapacitor() || typeof window.matchMedia !== 'function') {
+      setEnabled(false);
+      return;
+    }
+    const mq = window.matchMedia(DESKTOP_LINK_MQ);
+    const update = () => setEnabled(mq.matches);
+    update();
+    mq.addEventListener?.('change', update);
+    return () => mq.removeEventListener?.('change', update);
+  }, []);
+
+  return enabled;
+}
 
 const KNOWN_ARTIST_IDS = new Map<string, string>([
   ['alan walker', '1335467'],
@@ -89,10 +117,11 @@ export const ArtistLinks: React.FC<ArtistLinksProps> = ({
   maxArtists = 6,
   separator = ', ',
 }) => {
+  const desktopLinksEnabled = useDesktopArtistLinksEnabled();
   const raw = (artist || '').trim();
   if (!raw) return null;
 
-  if (NON_CLICKABLE_LABELS.has(raw.toLowerCase())) {
+  if (!desktopLinksEnabled || NON_CLICKABLE_LABELS.has(raw.toLowerCase())) {
     return <span className={className}>{raw}</span>;
   }
 

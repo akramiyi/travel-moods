@@ -3,6 +3,7 @@ package com.travelmoods.app;
 import android.Manifest;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -40,9 +41,17 @@ public class MainActivity extends BridgeActivity {
             controller.setAppearanceLightNavigationBars(false);
         }
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
+        getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
 
         // Serve static app assets locally under https://travel-moods.pages.dev, while letting /api/* hit live network
         if (getBridge() != null) {
+            if (getBridge().getWebView() != null) {
+                WebView webView = getBridge().getWebView();
+                webView.setBackgroundColor(Color.BLACK);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+                }
+            }
             getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {

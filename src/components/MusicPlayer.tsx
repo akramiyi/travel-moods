@@ -509,6 +509,42 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [keepScreenAwake, setKeepScreenAwake] = useState<boolean>(true);
   const [wakeLockActive, setWakeLockActive] = useState<boolean>(false);
   const [showBgInfo, setShowBgInfo] = useState<boolean>(false);
+
+  useEffect(() => {
+    const onCloseTopModal = (e: Event) => {
+      if (savePickerTrack) {
+        setSavePickerTrack(null);
+        e.preventDefault();
+        return;
+      }
+      if (showSleepMenu) {
+        setShowSleepMenu(false);
+        e.preventDefault();
+        return;
+      }
+      if (showEqMenu) {
+        setShowEqMenu(false);
+        e.preventDefault();
+        return;
+      }
+      if (showBgInfo) {
+        setShowBgInfo(false);
+        e.preventDefault();
+        return;
+      }
+      if (showLyrics) {
+        setShowLyrics(false);
+        e.preventDefault();
+        return;
+      }
+      if (showNowPlaying) {
+        setShowNowPlaying(false);
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('travel-moods-close-top-modal', onCloseTopModal);
+    return () => window.removeEventListener('travel-moods-close-top-modal', onCloseTopModal);
+  }, [savePickerTrack, showSleepMenu, showEqMenu, showBgInfo, showLyrics, showNowPlaying]);
   const [volume, setVolume] = useState<number>(1);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const volumeRef = useRef<number>(1);
@@ -5105,12 +5141,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         </div>
       )}
 
-      {/* Spotify-Style Mobile Mini-Player Bar + Seamless Dock Backing (no gap/poster bleed underneath!) */}
+      {/* Spotify-Style Mobile Mini-Player Bar + Seamless Solid Black Dock (no gap/poster bleed underneath!) */}
       {isMusicPage && currentTrack.id !== 'placeholder' && (
         <>
           <div
             aria-hidden="true"
-            className="lg:hidden fixed bottom-0 inset-x-0 z-[38] h-[calc(var(--tm-mini-bottom)+18px)] bg-gradient-to-t from-black via-black/95 to-transparent pointer-events-none"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-[38] h-[calc(var(--tm-mini-bottom)+10px)] bg-black pointer-events-none"
+          />
+          <div
+            aria-hidden="true"
+            className="lg:hidden fixed inset-x-0 bottom-[calc(var(--tm-mini-bottom)+10px)] z-[38] h-3.5 bg-gradient-to-t from-black/90 to-transparent pointer-events-none"
           />
           <div
             onClick={(e) => e.stopPropagation()}

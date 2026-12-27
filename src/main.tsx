@@ -1,5 +1,6 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
+import { Capacitor } from '@capacitor/core';
 import '@fontsource/inter/400.css';
 import '@fontsource/inter/500.css';
 import '@fontsource/inter/600.css';
@@ -8,9 +9,19 @@ import '@fontsource/inter/800.css';
 import App from './App.tsx';
 import './index.css';
 
-// Service Worker updates apply cleanly on next fresh launch — NEVER force-reload an active music session on unlock!
+// Never run PWA Service Worker inside native Capacitor WebView (prevents Workbox autoUpdate reloads);
+// keep standard PWA SW registration for web browsers.
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.getRegistration().catch(() => {});
+  if (Capacitor.isNativePlatform()) {
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+      .catch(() => {});
+  } else {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+    });
+  }
 }
 
 // Block two-finger pinch-to-zoom on mobile browsers (Android Chrome & iOS Safari)

@@ -751,7 +751,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [expandedShelf, setExpandedShelf] = useState<
     'popular' | 'albums' | 'artists' | 'recent' | 'recommended' | 'liked-albums' | null
   >(null);
-  const [gettingStartedTipIdx, setGettingStartedTipIdx] = useState(0);
   const [hoveredQuickPickAmbient, setHoveredQuickPickAmbient] = useState<string | null>(null);
   const [quickPickPalettes, setQuickPickPalettes] = useState<Record<string, string>>({});
   const [showEditPlaylistModal, setShowEditPlaylistModal] = useState(false);
@@ -1021,7 +1020,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       return;
     }
 
-    if (window.location.pathname !== targetPath) {
+    if (!isNativeCapacitor() && window.location.pathname !== targetPath) {
       window.history.pushState({ tmMusicRoute: true }, '', targetPath);
     }
   }, [
@@ -2700,6 +2699,101 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       window.requestAnimationFrame(resetScroll);
     }
   }, [closeAllSubViews, clearSearch]);
+
+  useEffect(() => {
+    const onAndroidBackPage = (e: Event) => {
+      if (legalModalTab) {
+        setLegalModalTab(null);
+        e.preventDefault();
+        return;
+      }
+      if (showEditPlaylistModal) {
+        setShowEditPlaylistModal(false);
+        e.preventDefault();
+        return;
+      }
+      if (showImportModal) {
+        setShowImportModal(false);
+        e.preventDefault();
+        return;
+      }
+      if (showNamePrompt) {
+        setShowNamePrompt(false);
+        e.preventDefault();
+        return;
+      }
+      if (showOnboardingModal) {
+        setShowOnboardingModal(false);
+        e.preventDefault();
+        return;
+      }
+      if (showAddToPlaylist) {
+        setShowAddToPlaylist(false);
+        e.preventDefault();
+        return;
+      }
+      if (showAboutModal) {
+        setShowAboutModal(false);
+        e.preventDefault();
+        return;
+      }
+      if (showArtistMoreMenu) {
+        setShowArtistMoreMenu(false);
+        e.preventDefault();
+        return;
+      }
+      if (showFullScreenLyrics) {
+        setShowFullScreenLyrics(false);
+        setShowFullScreenQueue(false);
+        e.preventDefault();
+        return;
+      }
+      if (showLibrarySortSheet) {
+        setShowLibrarySortSheet(false);
+        e.preventDefault();
+        return;
+      }
+      if (showCreateSheet) {
+        setShowCreateSheet(false);
+        e.preventDefault();
+        return;
+      }
+      if (hasMobileSubView) {
+        closeAllSubViews();
+        e.preventDefault();
+        return;
+      }
+      if (activeQuery) {
+        clearSearch();
+        e.preventDefault();
+        return;
+      }
+      if (bottomNav !== 'home') {
+        handleGoHome();
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('travel-moods-close-page-view', onAndroidBackPage);
+    return () => window.removeEventListener('travel-moods-close-page-view', onAndroidBackPage);
+  }, [
+    legalModalTab,
+    showEditPlaylistModal,
+    showImportModal,
+    showNamePrompt,
+    showOnboardingModal,
+    showAddToPlaylist,
+    showAboutModal,
+    showArtistMoreMenu,
+    showFullScreenLyrics,
+    showLibrarySortSheet,
+    showCreateSheet,
+    hasMobileSubView,
+    activeQuery,
+    bottomNav,
+    closeAllSubViews,
+    clearSearch,
+    handleGoHome,
+  ]);
 
   const renderMobileAvatarButton = () => (
     <button
@@ -5029,45 +5123,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         )}
 
         {!activeQuery && (() => {
-          const GETTING_STARTED_TIPS = [
-            {
-              id: 'tip-taste',
-              title: '1. Personalize your feed',
-              subtitle: 'Pick your languages, favorite artists & moods for smarter mixes.',
-              ctaLabel: user ? 'Edit music taste' : 'Explore artists',
-              onAction: () => {
-                if (user) {
-                  setOnboardingMode('edit');
-                  setShowOnboardingModal(true);
-                } else {
-                  setExpandedShelf('artists');
-                }
-              },
-            },
-            {
-              id: 'tip-canvas',
-              title: '2. Watch Canvas loops',
-              subtitle: 'Play trending songs to see Spotify-style Canvas video art & live lyrics.',
-              ctaLabel: 'Play top hit',
-              onAction: () => {
-                const pick = recommendedForTodayTracks[0] || popularSongs[0];
-                if (pick) onPlayQueue(popularSongs.length > 0 ? popularSongs : [pick], 0, 'Trending songs');
-              },
-            },
-            {
-              id: 'tip-offline',
-              title: '3. Listen offline anywhere',
-              subtitle: 'Save tracks directly in the app for uninterrupted highway playback.',
-              ctaLabel: 'View downloads',
-              onAction: () => {
-                closeAllSubViews();
-                setShowDownloadedView(true);
-              },
-            },
-          ];
-          const activeTip =
-            GETTING_STARTED_TIPS[gettingStartedTipIdx % GETTING_STARTED_TIPS.length];
-
           const handleQuickPickPlay = async (item: QuickPickItem) => {
             if (item.kind === 'liked') {
               if (likedSongs.length > 0) {
@@ -5231,160 +5286,81 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             </section>
           );
 
-          const gettingStartedAndRecommendedSection = (
-            <section
-              key="sec-getting-started-recommended"
-              className="grid grid-cols-1 xl:grid-cols-[340px_1fr] gap-6 items-start"
-            >
-              {/* Left: Getting Started Tips Card */}
-              <div className="min-w-0 space-y-3">
-                <div className="flex items-center justify-between">
+          const recommendedForTodaySection = (
+            <section key="sec-recommended-today" className="space-y-3">
+              <div className="flex items-end justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-medium text-[#b3b3b3] truncate">
+                    Inspired by your recent activity
+                  </p>
                   <h2 className="text-lg sm:text-2xl font-bold text-white tracking-tight">
-                    Getting started
+                    Recommended for today
                   </h2>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      aria-label="Previous tip"
-                      onClick={() =>
-                        setGettingStartedTipIdx(
-                          (i) => (i - 1 + GETTING_STARTED_TIPS.length) % GETTING_STARTED_TIPS.length
-                        )
-                      }
-                      className="w-7 h-7 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] text-[#b3b3b3] hover:text-white flex items-center justify-center cursor-pointer transition-colors"
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Next tip"
-                      onClick={() =>
-                        setGettingStartedTipIdx((i) => (i + 1) % GETTING_STARTED_TIPS.length)
-                      }
-                      className="w-7 h-7 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] text-[#b3b3b3] hover:text-white flex items-center justify-center cursor-pointer transition-colors"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
                 </div>
-
-                <div className="relative rounded-lg bg-gradient-to-br from-[#006d7d] via-[#005160] to-[#003948] p-4 min-h-[168px] sm:h-[180px] flex flex-col justify-between overflow-hidden shadow-lg">
-                  {/* Decorative Spotify-style side video card emblem */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none hidden sm:flex items-center justify-center absolute -right-4 top-1/2 -translate-y-1/2 w-24 h-24 rounded-xl bg-[#002834]/85 border border-white/10 shadow-xl"
+                {recommendedForTodayTracks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedShelf('recommended')}
+                    className="text-xs font-bold uppercase tracking-wider text-[#b3b3b3] hover:text-white hover:underline cursor-pointer shrink-0 pb-0.5"
                   >
-                    <span className="w-9 h-9 rounded-full bg-white text-[#003948] flex items-center justify-center shadow">
-                      <Play className="w-4 h-4 fill-current ml-0.5" />
-                    </span>
-                  </div>
-
-                  <div className="relative z-10 pr-2 sm:pr-20 space-y-1.5">
-                    <h3 className="text-xl sm:text-[22px] font-black text-white leading-[1.15] tracking-tight line-clamp-2">
-                      {activeTip.title}
-                    </h3>
-                    <p className="text-xs sm:text-[13px] font-medium text-[#8fe3f2] leading-snug line-clamp-2">
-                      {activeTip.subtitle}
-                    </p>
-                  </div>
-
-                  <div className="relative z-10 flex items-center gap-3 pt-2 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={activeTip.onAction}
-                      className="px-4 py-1.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-[1.03] active:scale-95 text-black text-xs font-bold cursor-pointer transition-all shadow"
-                    >
-                      {activeTip.ctaLabel}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setGettingStartedTipIdx((i) => (i + 1) % GETTING_STARTED_TIPS.length)
-                      }
-                      className="px-2.5 py-1 rounded-full text-xs font-bold text-[#8fe3f2] hover:text-white cursor-pointer transition-colors"
-                    >
-                      Show more tips
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Right: Recommended for Today (Inspired by your recent activity) */}
-              <div className="min-w-0 space-y-3">
-                <div className="flex items-end justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-medium text-[#b3b3b3] truncate">
-                      Inspired by your recent activity
-                    </p>
-                    <h2 className="text-lg sm:text-2xl font-bold text-white tracking-tight">
-                      Recommended for today
-                    </h2>
-                  </div>
-                  {recommendedForTodayTracks.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setExpandedShelf('recommended')}
-                      className="text-xs font-bold uppercase tracking-wider text-[#b3b3b3] hover:text-white hover:underline cursor-pointer shrink-0 pb-0.5"
-                    >
-                      Show all
-                    </button>
-                  )}
-                </div>
-
-                {isLoading && recommendedForTodayTracks.length === 0 ? (
-                  renderSkeletonGrid(4)
-                ) : (
-                  <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
-                    {recommendedForTodayTracks.slice(0, 10).map((t, idx) => {
-                      const isActive = currentTrackId === t.id;
-                      return (
-                        <div
-                          key={`rec-today-${t.id}-${idx}`}
-                          role="button"
-                          tabIndex={0}
-                          onClick={() =>
-                            onPlayQueue(recommendedForTodayTracks, idx, 'Recommended for today')
-                          }
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              onPlayQueue(recommendedForTodayTracks, idx, 'Recommended for today');
-                            }
-                          }}
-                          className={`w-[144px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2 rounded-lg text-left transition-colors group cursor-pointer ${
-                            isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
-                          }`}
-                        >
-                          <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
-                            <img
-                              src={t.coverUrl || '/pwa-512x512.png'}
-                              alt={t.title}
-                              loading="lazy"
-                              className="w-full h-full object-cover"
-                            />
-                            <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-150">
-                              <Play className="w-4 h-4 fill-current ml-0.5" />
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            {isActive && (
-                              <Volume2 className="w-3.5 h-3.5 text-[#1ed760] shrink-0" aria-label="Playing" />
-                            )}
-                            <h3 className="font-bold text-sm text-white truncate flex-1">{t.title}</h3>
-                          </div>
-                          <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
-                            <ArtistLinks
-                              artist={t.artist}
-                              artistRefs={t.artistRefs}
-                              onOpenArtist={openArtistProfileFromLink}
-                            />
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </div>
+                    Show all
+                  </button>
                 )}
               </div>
+
+              {isLoading && recommendedForTodayTracks.length === 0 ? (
+                renderSkeletonGrid(4)
+              ) : (
+                <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
+                  {recommendedForTodayTracks.slice(0, 10).map((t, idx) => {
+                    const isActive = currentTrackId === t.id;
+                    return (
+                      <div
+                        key={`rec-today-${t.id}-${idx}`}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() =>
+                          onPlayQueue(recommendedForTodayTracks, idx, 'Recommended for today')
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onPlayQueue(recommendedForTodayTracks, idx, 'Recommended for today');
+                          }
+                        }}
+                        className={`w-[144px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2 rounded-lg text-left transition-colors group cursor-pointer ${
+                          isActive ? 'sm:bg-[#1c251e] sm:ring-1 sm:ring-[#1ed760]/45' : 'sm:hover:bg-[#1f1f1f]'
+                        }`}
+                      >
+                        <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
+                          <img
+                            src={t.coverUrl || '/pwa-512x512.png'}
+                            alt={t.title}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1ed760] text-black flex items-center justify-center shadow-xl opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-150">
+                            <Play className="w-4 h-4 fill-current ml-0.5" />
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {isActive && (
+                            <Volume2 className="w-3.5 h-3.5 text-[#1ed760] shrink-0" aria-label="Playing" />
+                          )}
+                          <h3 className="font-bold text-sm text-white truncate flex-1">{t.title}</h3>
+                        </div>
+                        <p className="text-xs text-[#b3b3b3] truncate mt-0.5">
+                          <ArtistLinks
+                            artist={t.artist}
+                            artistRefs={t.artistRefs}
+                            onOpenArtist={openArtistProfileFromLink}
+                          />
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </section>
           );
 
@@ -5943,8 +5919,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         {/* Row 2: 2x4 Dynamic Quick-Picks Grid */}
         {quickPicksSection}
 
-        {/* Row 3: Getting Started + Recommended for Today (Inspired by your recent activity) */}
-        {gettingStartedAndRecommendedSection}
+        {/* Row 3: Recommended for Today (Inspired by your recent activity) */}
+        {recommendedForTodaySection}
 
         {/* Row 4: Albums featuring songs you like */}
         {albumsFeaturingLikedSection}
@@ -12130,7 +12106,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         return (
           <nav
             aria-label="Music navigation"
-            className="lg:hidden fixed bottom-0 inset-x-0 z-50 min-h-[calc(56px+var(--tm-safe-bottom))] h-[calc(var(--tm-nav-h)+var(--tm-safe-bottom))] pb-[var(--tm-safe-bottom)] pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] bg-black/95 backdrop-blur-xl border-t border-white/[0.06] grid grid-cols-5 items-stretch select-none"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-50 min-h-[calc(56px+var(--tm-safe-bottom))] h-[calc(var(--tm-nav-h)+var(--tm-safe-bottom))] pb-[var(--tm-safe-bottom)] pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] bg-black border-t border-white/[0.06] grid grid-cols-5 items-stretch select-none"
           >
             <button
               type="button"

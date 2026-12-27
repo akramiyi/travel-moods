@@ -7,6 +7,7 @@ const config: CapacitorConfig = {
   appId: 'com.travelmoods.app',
   appName: 'Travel Moods',
   webDir: 'dist',
+  backgroundColor: '#000000',
   plugins: {
     SystemBars: {
       style: 'DARK',

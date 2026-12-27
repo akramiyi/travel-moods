@@ -12,7 +12,7 @@
   --tm-mobile-header-h: calc(max(10px, var(--tm-safe-top)) + 44px);
   --tm-nav-h: 58px;
   --tm-mini-h: 56px;
-  --tm-stack-gap: 4px;
+  --tm-stack-gap: 0px;
   --tm-mini-bottom: calc(var(--tm-nav-h) + var(--tm-safe-bottom) + var(--tm-stack-gap));
   --tm-content-pb: calc(var(--tm-nav-h) + var(--tm-mini-h) + var(--tm-safe-bottom) + var(--tm-stack-gap) + 28px);
   --tm-overlay-bottom: calc(var(--tm-nav-h) + var(--tm-safe-bottom));
@@ -24,7 +24,7 @@
     --tm-mobile-header-h: calc(max(6px, var(--tm-safe-top)) + 38px);
     --tm-nav-h: 48px;
     --tm-mini-h: 50px;
-    --tm-stack-gap: 4px;
+    --tm-stack-gap: 0px;
   }
 }
 

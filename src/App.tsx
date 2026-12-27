@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
 import { Navbar } from './components/Navbar';
 import { MusicPlayer } from './components/MusicPlayer';
 import { MusicPage } from './components/MusicPage';
 import { InstallPrompt } from './components/InstallPrompt';
 import { AuthModal } from './components/AuthModal';
-import { GITHUB_REPO_URL } from './utils/capacitorAudio';
+import { GITHUB_REPO_URL, isNativeCapacitor } from './utils/capacitorAudio';
 import {
   isAndroidNativeApp,
   notifyOtaReadyOnBoot,
@@ -180,8 +182,19 @@ export default function App() {
   const lastChangeTime = useRef<number>(0);
   const lastBackPressAtRef = useRef<number>(0);
   const exitToastTimerRef = useRef<number | null>(null);
+  const showAuthModalRef = useRef(showAuthModal);
+  const activeTabRef = useRef(activeTab);
 
   useEffect(() => {
+    showAuthModalRef.current = showAuthModal;
+  }, [showAuthModal]);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (isNativeCapacitor()) return;
     if (typeof window !== 'undefined' && !window.history.state?.tmGuard) {
       window.history.pushState(
         { ...(window.history.state || {}), tmGuard: true },
@@ -225,10 +238,41 @@ export default function App() {
     setActiveTab(tab);
     if (tab !== 'music') setHideMusicMobileHeader(false);
     const targetPath = tab === 'music' ? '/music' : '/moods';
-    if (typeof window !== 'undefined' && window.location.pathname !== targetPath) {
+    if (!isNativeCapacitor() && typeof window !== 'undefined' && window.location.pathname !== targetPath) {
       window.history.pushState({ tmGuard: true }, '', targetPath);
     }
   }, []);
+
+  // Native Android Back button: close top modal/overlay first, then minimize task cleanly (no Activity destroy/reload!)
+  useEffect(() => {
+    if (!isNativeCapacitor() || !Capacitor.isPluginAvailable('App')) return;
+    let active = true;
+    const subPromise = CapApp.addListener('backButton', () => {
+      if (!active) return;
+      if (showAuthModalRef.current) {
+        setShowAuthModal(false);
+        setAuthNotice(null);
+        return;
+      }
+      const modalEv = new CustomEvent('travel-moods-close-top-modal', { cancelable: true });
+      window.dispatchEvent(modalEv);
+      if (modalEv.defaultPrevented) return;
+
+      const pageEv = new CustomEvent('travel-moods-close-page-view', { cancelable: true });
+      window.dispatchEvent(pageEv);
+      if (pageEv.defaultPrevented) return;
+
+      if (activeTabRef.current === 'moods') {
+        handleTabChange('music');
+        return;
+      }
+      void CapApp.minimizeApp();
+    });
+    return () => {
+      active = false;
+      void subPromise.then((h) => h.remove()).catch(() => {});
+    };
+  }, [handleTabChange]);
 
   useEffect(() => {
     const onOpenArtist = (e: Event) => {
