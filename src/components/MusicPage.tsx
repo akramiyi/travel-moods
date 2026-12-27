@@ -2151,6 +2151,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     return () => window.removeEventListener('travel-moods-open-artist', onOpenArtist);
   }, []);
 
+  useEffect(() => {
+    const syncFollowed = () => setLikedArtists(readLocalFollowedArtists());
+    window.addEventListener('travel-moods-followed-artists-updated', syncFollowed);
+    return () => window.removeEventListener('travel-moods-followed-artists-updated', syncFollowed);
+  }, []);
+
   const handleLoadMoreArtistSongs = async () => {
     if (!selectedArtist || artistLoadingMore) return;
     if (selectedArtist.topSongs.length >= artistVisibleCount + 5) {
@@ -4711,8 +4717,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         <div className="contents lg:relative lg:flex lg:flex-1 lg:min-w-0 lg:h-full lg:rounded-lg lg:bg-[#121212] lg:overflow-hidden lg:flex-col">
         <div
           ref={scrollContainerRef}
-          className="fixed inset-x-0 top-0 pt-[var(--tm-mobile-header-h)] bottom-0 [@media(max-height:500px)]:top-0 [@media(max-height:500px)]:pt-[var(--tm-mobile-header-h)] z-20 lg:z-auto lg:relative lg:pt-0 lg:flex-1 lg:min-h-0 bg-[#121212] overflow-y-auto overflow-x-hidden no-scrollbar lg:scrollbar-auto"
+          className="fixed inset-x-0 top-0 pt-[max(0.55rem,var(--tm-safe-top))] bottom-0 [@media(max-height:500px)]:top-0 [@media(max-height:500px)]:pt-[max(0.35rem,var(--tm-safe-top))] z-20 lg:z-auto lg:relative lg:pt-0 lg:flex-1 lg:min-h-0 bg-[#121212] overflow-y-auto overflow-x-hidden no-scrollbar lg:scrollbar-auto"
         >
+          {renderMobileStatusBarScrim('')}
           {/* Spotify-Style Ambient Top Backdrop (muted charcoal at rest -> smooth 1s ease color fade on Quick-Pick hover) */}
           <div
             data-tm-home-ambient="true"
@@ -4751,35 +4758,56 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 : ''
             }`}
           >
-        {/* Home Header & Moods/Genres Filter Chips */}
+        {/* Home Header: Spotify Mobile Pic 1 (Left Avatar + Green Active Filter Chips) + Desktop Filter Chips */}
         <div className="space-y-4">
-          {/* Moods & Genres Filter Chips (White Active Pill — Exact Spotify Style) */}
-          {!activeQuery && (
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-1">
-              {[
-                { id: 'all', label: 'All' },
-                { id: 'romance', label: 'Romance' },
-                { id: 'party', label: 'Party' },
-                { id: 'lofi', label: 'Lo-Fi' },
-                { id: 'sad', label: 'Sad' },
-                { id: 'workout', label: 'Workout' },
-                { id: 'retro', label: 'Retro' },
-              ].map((chip) => (
-                <button
-                  key={chip.id}
-                  type="button"
-                  onClick={() => setSelectedVibe(chip.id)}
-                  className={`h-8 px-3 rounded-full text-sm shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer ${
-                    selectedVibe === chip.id
-                      ? 'bg-white text-black font-semibold'
-                      : 'bg-white/10 text-white font-normal hover:bg-white/[0.18]'
-                  }`}
-                >
-                  {chip.label}
-                </button>
-              ))}
-            </div>
-          )}
+          {!activeQuery && (() => {
+            const HOME_FILTER_CHIPS = [
+              { id: 'all', label: 'All' },
+              { id: 'romance', label: 'Romance' },
+              { id: 'party', label: 'Party' },
+              { id: 'lofi', label: 'Lo-Fi' },
+              { id: 'sad', label: 'Sad' },
+              { id: 'workout', label: 'Workout' },
+              { id: 'retro', label: 'Retro' },
+            ];
+            return (
+              <>
+                <div className="flex lg:hidden items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap -mx-3.5 px-3.5 pb-1">
+                  {renderMobileAvatarButton()}
+                  {HOME_FILTER_CHIPS.map((chip) => (
+                    <button
+                      key={`mob-chip-${chip.id}`}
+                      type="button"
+                      onClick={() => setSelectedVibe(chip.id)}
+                      className={`h-8 px-3.5 rounded-full text-[13px] shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer active:scale-95 [-webkit-tap-highlight-color:transparent] ${
+                        selectedVibe === chip.id
+                          ? 'bg-[#1ed760] text-black font-bold'
+                          : 'bg-[#232323] text-white font-medium hover:bg-[#2a2a2a]'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="hidden lg:flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap pb-1">
+                  {HOME_FILTER_CHIPS.map((chip) => (
+                    <button
+                      key={`desk-chip-${chip.id}`}
+                      type="button"
+                      onClick={() => setSelectedVibe(chip.id)}
+                      className={`h-8 px-3 rounded-full text-sm shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer ${
+                        selectedVibe === chip.id
+                          ? 'bg-white text-black font-semibold'
+                          : 'bg-white/10 text-white font-normal hover:bg-white/[0.18]'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            );
+          })()}
 
           {errorMsg && (
             <div className="p-3 rounded-xl bg-amber-950/50 border border-amber-500/35 text-xs text-amber-200 flex items-center justify-between gap-2">

@@ -95,7 +95,7 @@ export default function App() {
   const [openNowPlayingNonce, setOpenNowPlayingNonce] = useState(0);
   const [isNowPlayingOpen, setIsNowPlayingOpen] = useState(false);
   const [hideMusicMobileHeader, setHideMusicMobileHeader] = useState(false);
-  const [menuAction, setMenuAction] = useState<{ type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools' | 'taste'; nonce: number } | null>(null);
+  const [menuAction, setMenuAction] = useState<{ type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools' | 'taste' | 'moods'; nonce: number } | null>(null);
   const [otaBannerManifest, setOtaBannerManifest] = useState<OtaManifest | null>(null);
   const [apkBannerInfo, setApkBannerInfo] = useState<ApkUpdateStatus | null>(null);
   const [apkInstallProgress, setApkInstallProgress] = useState<number | null>(null);
@@ -427,9 +427,9 @@ export default function App() {
         </div>
       )}
 
-      {/* Top Header Navbar with Moods | Music Toggle */}
+      {/* Top Header Navbar (Moods tab only on mobile so Music tab renders Spotify's clean top avatar + chips row) */}
       <Navbar
-        isHidden={(activeTab === 'moods' && isZenMode) || (activeTab === 'music' && hideMusicMobileHeader)}
+        isHidden={activeTab === 'music' || (activeTab === 'moods' && isZenMode) || (activeTab === 'music' && hideMusicMobileHeader)}
         activeTab={activeTab}
         onTabChange={handleTabChange}
         user={user}
@@ -446,6 +446,10 @@ export default function App() {
         initialMode={authModalMode}
         notice={authNotice}
         onNavigateMenu={(type) => {
+          if (type === 'moods') {
+            handleTabChange('moods');
+            return;
+          }
           setActiveTab('music');
           setMenuAction({ type, nonce: Date.now() });
         }}

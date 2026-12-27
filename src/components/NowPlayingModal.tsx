@@ -1,9 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  FileText,
   Play,
   Pause,
   SkipBack,
@@ -17,9 +14,15 @@ import {
   Download,
   SlidersHorizontal,
   Check,
-  Heart,
+  Plus,
   Sparkles,
   Loader2,
+  MoreVertical,
+  Languages,
+  BadgeCheck,
+  Gauge,
+  UserRound,
+  X,
 } from 'lucide-react';
 import { Track } from '../types';
 import { AudioEqualizer, EQ_PRESETS, EqPresetKey } from '../utils/backgroundAudio';
@@ -31,6 +34,20 @@ import {
 } from '../utils/capacitorAudio';
 import { buildSongShareUrl, openWhatsAppShare, copyShareLink, nativeShare } from '../utils/shareUtils';
 import { fetchLyricsCached } from '../utils/lyricsCache';
+import {
+  fetchArtistDetails,
+  fetchCatalogArtists,
+  searchMusicTracks,
+  fetchSongSuggestions,
+  type ArtistProfileData,
+} from '../utils/musicApi';
+import {
+  type User as SupabaseUser,
+  readLocalFollowedArtists,
+  followArtistInDb,
+  unfollowArtistInDb,
+} from '../utils/supabaseClient';
+import { clearRecommendationCache } from '../utils/recommendationFeedback';
 import { CanvasVideoArt } from './CanvasVideoArt';
 import { romanizeLyricsText } from '../utils/romanizeLyrics';
 import { ScrubSeekSlider } from './ScrubSeekSlider';
@@ -42,6 +59,8 @@ interface SyncedLine {
   time: number;
   text: string;
 }
+
+const modalArtistCache = new Map<string, ArtistProfileData>();
 
 function parseLrc(lrcText: string): SyncedLine[] {
   const lines: SyncedLine[] = [];
@@ -66,10 +85,34 @@ function formatClock(sec: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+function formatCompactListeners(raw?: string | number): string {
+  const n = Number(raw || 0);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  return n.toLocaleString('en-US');
+}
+
+function slugArtistId(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .trim()
+      .replace(/&/g, 'and')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'artist'
+  );
+}
+
 interface NowPlayingModalProps {
   isOpen: boolean;
   onClose: () => void;
   track: Track;
+  prevTrack?: Track | null;
+  nextTrack?: Track | null;
+  user?: SupabaseUser | null;
+  onRequireAuth?: (msg?: string) => void;
+  onPlayTracks?: (tracks: Track[], index: number, label: string) => void;
   isPlaying: boolean;
   isBuffering: boolean;
   currentTime: number;
@@ -104,6 +147,11 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   isOpen,
   onClose,
   track,
+  prevTrack = null,
+  nextTrack = null,
+  user,
+  onRequireAuth,
+  onPlayTracks,
   isPlaying,
   isBuffering,
   currentTime,
@@ -116,7 +164,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   eqPreset,
   sleepTimerDisplay,
   isLiked,
-  equalizer,
   onTogglePlay,
   onNext,
   onPrev,
@@ -141,7 +188,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const [plainLyrics, setPlainLyrics] = useState<string | null>(null);
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [showFullLyrics, setShowFullLyrics] = useState(false);
-  const [showLyrics, setShowLyrics] = useState(false);
   const [romanizeLyrics, setRomanizeLyrics] = useState<boolean>(() => {
     try {
       return localStorage.getItem('travel_moods_romanize_lyrics') === 'true';
@@ -149,24 +195,135 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
       return false;
     }
   });
+  const [showMoreSheet, setShowMoreSheet] = useState(false);
   const [showSleepOptions, setShowSleepOptions] = useState(false);
   const [showEqOptions, setShowEqOptions] = useState(false);
+  const [showShareOptions, setShowShareOptions] = useState(false);
+  const [showAllCredits, setShowAllCredits] = useState(false);
+  const [expandBio, setExpandBio] = useState(false);
   const [downloadProgressPct, setDownloadProgressPct] = useState<number | null>(null);
   const [isDownloadingTrack, setIsDownloadingTrack] = useState(false);
   const [offlineSavedIds, setOfflineSavedIds] = useState<Set<string>>(
     () => new Set(readCachedOfflineTracks().map((t) => t.trackId || t.id))
   );
   const [shareToast, setShareToast] = useState<string | null>(null);
-  const [showShareOptions, setShowShareOptions] = useState(false);
   const [scrubPreviewPct, setScrubPreviewPct] = useState<number | null>(null);
-  const lyricsContainerRef = useRef<HTMLDivElement | null>(null);
-  const activeLineRef = useRef<HTMLButtonElement | null>(null);
-  const touchStartXRef = useRef<number | null>(null);
+  const [isScrolledPastHero, setIsScrolledPastHero] = useState(false);
+  const [artistProfile, setArtistProfile] = useState<ArtistProfileData | null>(null);
+  const [followedIds, setFollowedIds] = useState<Set<string>>(
+    () => new Set(readLocalFollowedArtists().map((a) => a.id))
+  );
 
+  // Pull-down sheet gesture state
+  const [sheetDragY, setSheetDragY] = useState(0);
+  const [isDraggingSheet, setIsDraggingSheet] = useState(false);
+  const [sheetAnimState, setSheetAnimState] = useState<'entering' | 'idle' | 'closing'>('idle');
+
+  // Horizontal poster carousel swipe state
+  const [posterDragX, setPosterDragX] = useState(0);
+  const [posterAnimating, setPosterAnimating] = useState(false);
+  const [posterSuppressAnim, setPosterSuppressAnim] = useState(false);
+  const [posterWidth, setPosterWidth] = useState(340);
+
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const headerDragZoneRef = useRef<HTMLDivElement | null>(null);
+  const posterStageRef = useRef<HTMLDivElement | null>(null);
+  const fullLyricsRef = useRef<HTMLDivElement | null>(null);
+  const activeFullLineRef = useRef<HTMLButtonElement | null>(null);
+  const closeTimeoutRef = useRef<number | null>(null);
+  const posterResetTimeoutRef = useRef<number | null>(null);
+
+  const gestureRef = useRef<{
+    mode: 'none' | 'dismiss' | 'poster' | 'scroll';
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    startTime: number;
+    startedInHeader: boolean;
+    startedInPoster: boolean;
+    lastDragY: number;
+    lastPosterDx: number;
+  }>({
+    mode: 'none',
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastY: 0,
+    startTime: 0,
+    startedInHeader: false,
+    startedInPoster: false,
+    lastDragY: 0,
+    lastPosterDx: 0,
+  });
+
+  const primaryArtistName = (track.artist || '').split(',')[0]?.trim() || track.artist || 'Artist';
+  const matchedArtistRef = track.artistRefs?.find(
+    (r) => r.name.trim().toLowerCase() === primaryArtistName.toLowerCase()
+  );
+
+  // Clean slide-up entrance & reset when opening
+  useEffect(() => {
+    if (!isOpen) {
+      setShowMoreSheet(false);
+      setShowSleepOptions(false);
+      setShowEqOptions(false);
+      setShowShareOptions(false);
+      setShowFullLyrics(false);
+      setSheetDragY(0);
+      setIsDraggingSheet(false);
+      setSheetAnimState('idle');
+      setPosterDragX(0);
+      setPosterAnimating(false);
+      setIsScrolledPastHero(false);
+      return;
+    }
+    setSheetAnimState('entering');
+    const raf = window.requestAnimationFrame(() => {
+      setSheetAnimState('idle');
+    });
+    if (sheetRef.current) sheetRef.current.scrollTop = 0;
+    return () => window.cancelAnimationFrame(raf);
+  }, [isOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimeoutRef.current) window.clearTimeout(closeTimeoutRef.current);
+      if (posterResetTimeoutRef.current) window.clearTimeout(posterResetTimeoutRef.current);
+    };
+  }, []);
+
+  // Measure artwork viewport width accurately for slide stride
+  useEffect(() => {
+    if (!isOpen) return;
+    const measure = () => {
+      const w = posterStageRef.current?.clientWidth;
+      if (w && w > 120) setPosterWidth(w);
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [isOpen]);
+
+  // Reset poster carousel smoothly whenever track changes
+  useEffect(() => {
+    if (posterResetTimeoutRef.current) window.clearTimeout(posterResetTimeoutRef.current);
+    setPosterSuppressAnim(true);
+    setPosterAnimating(false);
+    setPosterDragX(0);
+    setShowAllCredits(false);
+    setExpandBio(false);
+    const raf = window.requestAnimationFrame(() => {
+      setPosterSuppressAnim(false);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [track.id]);
+
+  // Fetch synced + plain lyrics for active track
   useEffect(() => {
     setSyncedLines([]);
     setPlainLyrics(null);
-    if (!track.title || track.id === 'placeholder') return;
+    if (!isOpen || !track.title || track.id === 'placeholder') return;
     let active = true;
     setLyricsLoading(true);
 
@@ -184,21 +341,67 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     return () => {
       active = false;
     };
-  }, [track.id, track.title, track.artist]);
+  }, [isOpen, track.id, track.title, track.artist]);
+
+  // Fetch cached artist profile details (for About the artist & Explore sections)
+  useEffect(() => {
+    if (!isOpen || !track.id || track.id === 'placeholder') return;
+    const cacheKey = matchedArtistRef?.id || primaryArtistName.toLowerCase();
+    const cached = modalArtistCache.get(cacheKey);
+    if (cached) {
+      setArtistProfile(cached);
+      return;
+    }
+
+    let cancelled = false;
+    const hydrate = async () => {
+      try {
+        let profile: ArtistProfileData | null = null;
+        if (matchedArtistRef?.id) {
+          profile = await fetchArtistDetails(matchedArtistRef.id);
+        }
+        if (!profile && primaryArtistName) {
+          const hits = await fetchCatalogArtists(primaryArtistName, 4);
+          const best =
+            hits.find((a) => a.name.trim().toLowerCase() === primaryArtistName.toLowerCase()) ||
+            hits[0];
+          if (best?.id) {
+            profile = await fetchArtistDetails(best.id);
+            if (profile && !profile.coverUrl && best.coverUrl) {
+              profile.coverUrl = best.coverUrl;
+            }
+          }
+        }
+        if (!cancelled && profile) {
+          modalArtistCache.set(cacheKey, profile);
+          modalArtistCache.set(profile.name.toLowerCase(), profile);
+          setArtistProfile(profile);
+        } else if (!cancelled) {
+          setArtistProfile(null);
+        }
+      } catch {
+        if (!cancelled) setArtistProfile(null);
+      }
+    };
+    void hydrate();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, track.id, primaryArtistName, matchedArtistRef?.id]);
 
   const activeLineIdx = syncedLines.reduce((acc, line, idx) => {
     return line.time <= currentTime ? idx : acc;
   }, -1);
 
   useEffect(() => {
-    const container = lyricsContainerRef.current;
-    const activeEl = activeLineRef.current;
-    if (container && activeEl) {
+    const container = fullLyricsRef.current;
+    const activeEl = activeFullLineRef.current;
+    if (showFullLyrics && container && activeEl) {
       const targetTop =
         activeEl.offsetTop - container.clientHeight / 2 + activeEl.clientHeight / 2;
       container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
     }
-  }, [activeLineIdx]);
+  }, [activeLineIdx, showFullLyrics]);
 
   useEffect(() => {
     const syncRomanize = () => {
@@ -211,11 +414,16 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     const syncOffline = () => {
       setOfflineSavedIds(new Set(readCachedOfflineTracks().map((t) => t.trackId || t.id)));
     };
+    const syncFollowed = () => {
+      setFollowedIds(new Set(readLocalFollowedArtists().map((a) => a.id)));
+    };
     syncOffline();
+    syncFollowed();
     window.addEventListener('travel-moods-offline-updated', syncOffline);
     window.addEventListener('travel-moods-romanize-updated', syncRomanize);
+    window.addEventListener('travel-moods-followed-artists-updated', syncFollowed);
     const offlineKey = track.track_id || (track.id !== 'placeholder' ? track.id : '');
-    let handlePromise = addNativeDownloadProgressListener((ev) => {
+    const handlePromise = addNativeDownloadProgressListener((ev) => {
       if (offlineKey && ev.trackId === offlineKey) {
         if (ev.status === 'downloading') {
           setDownloadProgressPct(ev.percent);
@@ -227,9 +435,140 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     return () => {
       window.removeEventListener('travel-moods-offline-updated', syncOffline);
       window.removeEventListener('travel-moods-romanize-updated', syncRomanize);
+      window.removeEventListener('travel-moods-followed-artists-updated', syncFollowed);
       handlePromise.then((h) => h?.remove()).catch(() => {});
     };
   }, [track.track_id, track.id]);
+
+  const animateCloseDown = useCallback(() => {
+    if (sheetAnimState === 'closing') return;
+    setSheetAnimState('closing');
+    setIsDraggingSheet(false);
+    setSheetDragY(window.innerHeight || 900);
+    if (closeTimeoutRef.current) window.clearTimeout(closeTimeoutRef.current);
+    closeTimeoutRef.current = window.setTimeout(() => {
+      onClose();
+    }, 220);
+  }, [onClose, sheetAnimState]);
+
+  // Native non-passive touch gestures: Pull-down dismiss + smooth 3-slide poster swipe
+  useEffect(() => {
+    const el = sheetRef.current;
+    if (!isOpen || !el) return;
+
+    const slideGap = 20;
+    const stride = posterWidth + slideGap;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-no-sheet-drag]')) return;
+      const t = e.touches[0];
+      const inHeader = Boolean(headerDragZoneRef.current?.contains(target));
+      const inPoster = Boolean(posterStageRef.current?.contains(target));
+      gestureRef.current = {
+        mode: 'none',
+        startX: t.clientX,
+        startY: t.clientY,
+        lastX: t.clientX,
+        lastY: t.clientY,
+        startTime: Date.now(),
+        startedInHeader: inHeader,
+        startedInPoster: inPoster,
+        lastDragY: 0,
+        lastPosterDx: 0,
+      };
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      const g = gestureRef.current;
+      if (!e.touches[0] || gestureRef.current.startTime === 0) return;
+      const t = e.touches[0];
+      const dx = t.clientX - g.startX;
+      const dy = t.clientY - g.startY;
+      g.lastX = t.clientX;
+      g.lastY = t.clientY;
+
+      if (g.mode === 'none') {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        if (g.startedInPoster && Math.abs(dx) > Math.abs(dy) * 1.1) {
+          g.mode = 'poster';
+          setPosterAnimating(false);
+        } else if (dy > 0 && (el.scrollTop <= 2 || g.startedInHeader) && Math.abs(dy) >= Math.abs(dx)) {
+          g.mode = 'dismiss';
+          setIsDraggingSheet(true);
+        } else {
+          g.mode = 'scroll';
+        }
+      }
+
+      if (g.mode === 'poster') {
+        e.preventDefault();
+        let resistedDx = dx;
+        if ((dx < 0 && !nextTrack) || (dx > 0 && !prevTrack)) {
+          resistedDx = dx * 0.25;
+        }
+        g.lastPosterDx = resistedDx;
+        setPosterDragX(resistedDx);
+      } else if (g.mode === 'dismiss') {
+        e.preventDefault();
+        const clampedY = Math.max(0, dy);
+        g.lastDragY = clampedY;
+        setSheetDragY(clampedY);
+      }
+    };
+
+    const onTouchEnd = () => {
+      const g = gestureRef.current;
+      if (g.startTime === 0) return;
+      const elapsed = Math.max(16, Date.now() - g.startTime);
+
+      if (g.mode === 'dismiss') {
+        const velY = g.lastDragY / elapsed;
+        if (g.lastDragY > 110 || velY > 0.55) {
+          animateCloseDown();
+        } else {
+          setIsDraggingSheet(false);
+          setSheetDragY(0);
+        }
+      } else if (g.mode === 'poster') {
+        const vx = g.lastPosterDx / elapsed;
+        const goNext = (g.lastPosterDx < -58 || (g.lastPosterDx < -24 && vx < -0.4)) && Boolean(nextTrack);
+        const goPrev = (g.lastPosterDx > 58 || (g.lastPosterDx > 24 && vx > 0.4)) && Boolean(prevTrack);
+
+        setPosterAnimating(true);
+        if (goNext) {
+          setPosterDragX(-stride);
+          if (posterResetTimeoutRef.current) window.clearTimeout(posterResetTimeoutRef.current);
+          posterResetTimeoutRef.current = window.setTimeout(() => {
+            onNext();
+          }, 190);
+        } else if (goPrev) {
+          setPosterDragX(stride);
+          if (posterResetTimeoutRef.current) window.clearTimeout(posterResetTimeoutRef.current);
+          posterResetTimeoutRef.current = window.setTimeout(() => {
+            onPrev();
+          }, 190);
+        } else {
+          setPosterDragX(0);
+        }
+      }
+
+      gestureRef.current.mode = 'none';
+      gestureRef.current.startTime = 0;
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [isOpen, posterWidth, nextTrack, prevTrack, onNext, onPrev, animateCloseDown]);
 
   const toggleRomanizeLyrics = () => {
     const next = !romanizeLyrics;
@@ -250,27 +589,26 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     return { shareText, shareUrl };
   };
 
-  const handleShare = async () => {
-    setShowShareOptions((prev) => !prev);
-  };
-
   const offlineLookupKey = track.track_id || (track.id !== 'placeholder' ? track.id : '');
   const isTrackDownloadedOffline = Boolean(
     offlineLookupKey && offlineSavedIds.has(offlineLookupKey)
   );
   const downloadableUrl = track.rawAudioUrl || track.audioUrl;
 
+  const flashToast = (msg: string) => {
+    setShareToast(msg);
+    window.setTimeout(() => setShareToast(null), 2400);
+  };
+
   const handleDownload = async () => {
     if ((!downloadableUrl && !isTrackDownloadedOffline) || isDownloadingTrack) return;
-
     setIsDownloadingTrack(true);
     if (isNativeQueueAvailable() && offlineLookupKey && !isTrackDownloadedOffline) {
       setDownloadProgressPct(0);
-      setShareToast('Downloading for offline playback...');
+      flashToast('Downloading for offline playback...');
     } else if (!isTrackDownloadedOffline) {
-      setShareToast('Preparing download...');
+      flashToast('Preparing download...');
     }
-
     try {
       const result = await triggerTrackDownload({
         id: track.id,
@@ -283,83 +621,315 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         artworkUrl: track.coverUrl,
         duration: track.duration,
       });
-      setShareToast(result.message);
+      flashToast(result.message);
     } catch {
-      setShareToast(isNativeQueueAvailable() ? 'Offline download failed' : 'Download failed');
+      flashToast(isNativeQueueAvailable() ? 'Offline download failed' : 'Download failed');
     } finally {
       setIsDownloadingTrack(false);
       setDownloadProgressPct(null);
-      window.setTimeout(() => setShareToast(null), 2500);
     }
   };
 
+  const handleOpenArtistPage = (artistName: string, artistId?: string) => {
+    animateCloseDown();
+    window.setTimeout(() => {
+      window.dispatchEvent(
+        new CustomEvent('travel-moods-open-artist', {
+          detail: { id: artistId || slugArtistId(artistName), name: artistName },
+        })
+      );
+    }, 180);
+  };
+
+  const isArtistFollowed = (artistName: string, artistId?: string): boolean => {
+    const resolvedId = artistId || slugArtistId(artistName);
+    if (followedIds.has(resolvedId)) return true;
+    const local = readLocalFollowedArtists();
+    return local.some(
+      (a) => a.id === resolvedId || a.name.trim().toLowerCase() === artistName.trim().toLowerCase()
+    );
+  };
+
+  const handleToggleFollowArtist = async (artistName: string, explicitId?: string, explicitImg?: string) => {
+    if (!user) {
+      onRequireAuth?.('Please sign in to follow artists.');
+      return;
+    }
+    let resolvedId = explicitId || slugArtistId(artistName);
+    let resolvedCover = explicitImg || track.coverUrl || '';
+
+    if (!explicitId) {
+      const hits = await fetchCatalogArtists(artistName, 4).catch(() => []);
+      const match =
+        hits.find((a) => a.name.trim().toLowerCase() === artistName.trim().toLowerCase()) || hits[0];
+      if (match?.id) {
+        resolvedId = match.id;
+        resolvedCover = match.coverUrl || resolvedCover;
+      }
+    }
+
+    const currentlyFollowed = isArtistFollowed(artistName, resolvedId);
+    if (currentlyFollowed) {
+      await unfollowArtistInDb(user.id, resolvedId);
+      flashToast(`Unfollowed ${artistName}`);
+    } else {
+      await followArtistInDb(user.id, {
+        id: resolvedId,
+        name: artistName,
+        coverUrl: resolvedCover,
+        role: 'Artist',
+      });
+      flashToast(`Following ${artistName}`);
+    }
+    clearRecommendationCache();
+    setFollowedIds(new Set(readLocalFollowedArtists().map((a) => a.id)));
+    window.dispatchEvent(new CustomEvent('travel-moods-followed-artists-updated'));
+  };
+
+  const handleExploreTilePlay = async (mode: 'artist' | 'similar-artist' | 'similar-track') => {
+    if (mode === 'artist') {
+      if (artistProfile?.topSongs && artistProfile.topSongs.length > 0 && onPlayTracks) {
+        onPlayTracks(artistProfile.topSongs, 0, `Songs by ${primaryArtistName}`);
+        flashToast(`Playing ${primaryArtistName} mix`);
+        return;
+      }
+      handleOpenArtistPage(primaryArtistName, artistProfile?.id || matchedArtistRef?.id);
+      return;
+    }
+
+    if (mode === 'similar-artist') {
+      const res = await searchMusicTracks(`${primaryArtistName} hits`, 12).catch(() => ({ tracks: [] }));
+      if (res.tracks.length > 0 && onPlayTracks) {
+        onPlayTracks(res.tracks, 0, `Similar to ${primaryArtistName}`);
+        flashToast(`Playing similar to ${primaryArtistName}`);
+        return;
+      }
+    }
+
+    const tid = track.track_id || track.id;
+    const suggestions = await fetchSongSuggestions(tid, 12, track.title, track.artist).catch(() => []);
+    if (suggestions.length > 0 && onPlayTracks) {
+      onPlayTracks(suggestions, 0, `Similar to ${track.title}`);
+      flashToast(`Playing similar to ${track.title}`);
+      return;
+    }
+    handleOpenArtistPage(primaryArtistName, artistProfile?.id || matchedArtistRef?.id);
+  };
+
   const speeds = [0.5, 1, 1.5, 2];
+  const activeLyricText =
+    syncedLines.length > 0
+      ? syncedLines[activeLineIdx >= 0 ? activeLineIdx : 0]?.text || ''
+      : plainLyrics?.split('\n').map((l) => l.trim()).find(Boolean) || '';
+  const displayLyricLine = activeLyricText
+    ? romanizeLyrics
+      ? romanizeLyricsText(activeLyricText)
+      : activeLyricText
+    : '';
+
+  const artistNames = (track.artist || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const creditsRows = (showAllCredits ? artistNames : artistNames.slice(0, 3)).map((name, idx) => {
+    const refMatch = track.artistRefs?.find(
+      (r) => r.name.trim().toLowerCase() === name.toLowerCase()
+    );
+    return {
+      name,
+      id: refMatch?.id || (idx === 0 ? artistProfile?.id : undefined),
+      role: idx === 0 ? 'Main Artist' : 'Featured Artist',
+      cover: idx === 0 ? artistProfile?.coverUrl || track.coverUrl : track.coverUrl,
+    };
+  });
+
+  const slideGap = 20;
+  const stride = posterWidth + slideGap;
+  const carouselOffsetX = -stride + posterDragX;
+  const artistBannerUrl = artistProfile?.coverUrl || track.coverUrl || '/pwa-512x512.png';
+  const monthlyListeners = formatCompactListeners(artistProfile?.fanCount);
+  const exploreCards = [
+    {
+      key: 'artist',
+      label: `Songs by ${primaryArtistName}`,
+      image: artistBannerUrl,
+    },
+    {
+      key: 'similar-artist',
+      label: `Similar to ${primaryArtistName}`,
+      image:
+        artistProfile?.topAlbums?.[0]?.coverUrl ||
+        artistProfile?.topSongs?.[1]?.coverUrl ||
+        nextTrack?.coverUrl ||
+        track.coverUrl ||
+        '/pwa-512x512.png',
+    },
+    {
+      key: 'similar-track',
+      label: `Similar to ${track.title}`,
+      image: nextTrack?.coverUrl || prevTrack?.coverUrl || track.coverUrl || '/pwa-512x512.png',
+    },
+  ] as const;
+
+  const sheetTranslate =
+    sheetAnimState === 'entering'
+      ? 'translateY(100%)'
+      : `translateY(${Math.max(0, sheetDragY)}px)`;
 
   return (
     <div
-      className="fixed inset-0 z-50 overflow-y-auto overscroll-none text-white transition-colors duration-700"
+      ref={sheetRef}
+      onScroll={(e) => setIsScrolledPastHero(e.currentTarget.scrollTop > 360)}
+      className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden overscroll-none text-white no-scrollbar"
       style={{
-        background: `linear-gradient(180deg, ${coverPalette.primaryHex} 0%, ${coverPalette.ambientHex} 42%, #0a0d14 100%)`,
+        background: `linear-gradient(180deg, ${coverPalette.primaryHex} 0%, ${coverPalette.ambientHex} 38%, #121212 64%, #0b0b0b 100%)`,
+        transform: sheetTranslate,
+        borderTopLeftRadius: sheetDragY > 0 ? '20px' : '0px',
+        borderTopRightRadius: sheetDragY > 0 ? '20px' : '0px',
+        transition: isDraggingSheet
+          ? 'none'
+          : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), background 600ms ease',
+        willChange: 'transform',
       }}
     >
-      <div className="max-w-lg mx-auto min-h-[100dvh] flex flex-col justify-between px-5 pt-[max(1rem,var(--tm-safe-top))] pb-[max(1.5rem,var(--tm-safe-bottom))] gap-3 sm:gap-4">
-        {/* Top Bar */}
-        <div className="flex items-center justify-between gap-3">
+      {/* Sticky Scrolled Top Transport Bar (Exact Spotify Pics 5 & 6 when scrolling Lyrics/About/Credits) */}
+      <div
+        data-no-sheet-drag
+        style={{ backgroundColor: coverPalette.ambientHex }}
+        className={`fixed top-0 inset-x-0 z-30 backdrop-blur-xl transition-all duration-200 ${
+          isScrolledPastHero
+            ? 'opacity-100 translate-y-0 pointer-events-auto shadow-[0_8px_24px_rgba(0,0,0,0.45)]'
+            : 'opacity-0 -translate-y-3 pointer-events-none'
+        }`}
+      >
+        <div className="max-w-lg mx-auto px-4 pt-[max(0.7rem,var(--tm-safe-top))] pb-2.5 flex items-center justify-between gap-3">
           <button
             type="button"
-            onClick={onClose}
+            onClick={animateCloseDown}
+            className="min-w-0 flex-1 text-left cursor-pointer"
+          >
+            <MiniMarqueeText
+              text={track.title}
+              trackKey={`npm-sticky-${track.id}-title`}
+              isPlaying={isPlaying}
+              alwaysScroll
+              className="text-[14px] font-bold text-white leading-tight"
+            />
+            <p className="text-[12px] text-white/75 truncate leading-tight mt-0.5">
+              {track.artist}
+            </p>
+          </button>
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => onToggleLike(track)}
+              aria-label={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+              className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-all ${
+                isLiked
+                  ? 'bg-[#1ed760] text-black'
+                  : 'border-[1.8px] border-white/80 text-white hover:bg-white/10'
+              }`}
+            >
+              {isLiked ? <Check className="w-4 h-4 stroke-[3]" /> : <Plus className="w-4 h-4 stroke-[2.2]" />}
+            </button>
+            <button
+              type="button"
+              onClick={onTogglePlay}
+              aria-label={isPlaying ? 'Pause' : 'Play'}
+              className="p-1.5 text-white cursor-pointer active:scale-95 transition-transform"
+            >
+              {isBuffering ? (
+                <Loader2 className="w-6 h-6 animate-spin" />
+              ) : isPlaying ? (
+                <Pause className="w-6 h-6 fill-current" />
+              ) : (
+                <Play className="w-6 h-6 fill-current" />
+              )}
+            </button>
+          </div>
+        </div>
+        <div className="h-[2px] w-full bg-white/15 overflow-hidden">
+          <div
+            className="h-full bg-white transition-all duration-150"
+            style={{ width: `${Math.max(0, Math.min(100, progress || 0))}%` }}
+          />
+        </div>
+      </div>
+
+      <div className="max-w-lg mx-auto px-5 pt-[max(0.85rem,var(--tm-safe-top))] pb-[max(2.25rem,var(--tm-safe-bottom))] space-y-5">
+        {/* Top Bar (Pull down anywhere here or at scrollTop=0 to dismiss) */}
+        <div
+          ref={headerDragZoneRef}
+          className="flex items-center justify-between gap-3 py-1"
+        >
+          <button
+            type="button"
+            onClick={animateCloseDown}
             aria-label="Close Now Playing"
-            className="p-2 rounded-full bg-black/25 hover:bg-black/45 transition-colors cursor-pointer"
+            className="p-2 -ml-2 rounded-full hover:bg-white/10 transition-colors cursor-pointer text-white"
           >
             <ChevronDown className="w-6 h-6" />
           </button>
-          <div className="text-center min-w-0 flex-1">
-            <p className="text-[10px] font-mono uppercase tracking-widest text-white/70">
+          <div className="text-center min-w-0 flex-1 select-none">
+            <p className="text-[11px] font-medium tracking-wide text-white/75 truncate">
               Playing from Album
             </p>
-            <p className="text-xs font-bold truncate">{track.album || 'Travel Moods'}</p>
+            <p className="text-xs font-bold text-white truncate">
+              {track.album || 'Travel Moods'}
+            </p>
           </div>
           <button
             type="button"
-            onClick={() => {
-              onClose();
-              onOpenQueue();
-            }}
-            aria-label="Open Queue"
-            className="p-2 rounded-full bg-black/25 hover:bg-black/45 transition-colors cursor-pointer"
-            title="Queue"
+            onClick={() => setShowMoreSheet(true)}
+            aria-label="More options"
+            className="p-2 -mr-2 rounded-full hover:bg-white/10 transition-colors cursor-pointer text-white"
+            title="More options (EQ, Speed, Crossfade, Download)"
           >
-            <ListMusic className="w-5 h-5" />
+            <MoreVertical className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Centered Album Art (Swipe Left/Right to Change Song) */}
+        {/* Interactive Horizontal Poster Carousel (Swipe left/right shows Prev/Next poster sliding in; NO arrow overlay buttons!) */}
         <div
-          className="flex flex-col items-center justify-center flex-1 my-auto py-1"
-          onTouchStart={(e) => {
-            touchStartXRef.current = e.touches[0]?.clientX ?? null;
-          }}
-          onTouchEnd={(e) => {
-            if (touchStartXRef.current === null) return;
-            const endX = e.changedTouches[0]?.clientX ?? touchStartXRef.current;
-            const deltaX = endX - touchStartXRef.current;
-            touchStartXRef.current = null;
-            if (deltaX < -50) onNext();
-            else if (deltaX > 50) onPrev();
-          }}
+          ref={posterStageRef}
+          className="relative w-full overflow-hidden rounded-xl select-none touch-pan-y"
         >
-          <div className="relative flex items-center justify-center w-[min(82vw,340px)] h-[min(82vw,340px)] sm:w-[340px] sm:h-[340px] [@media(max-height:720px)]:w-[min(66vw,250px)] [@media(max-height:720px)]:h-[min(66vw,250px)]">
-            <button
-              type="button"
-              onClick={onPrev}
-              aria-label="Previous song"
-              className="absolute left-2 top-1/2 -translate-y-1/2 z-10 w-9 h-9 rounded-full bg-black/45 hover:bg-black/70 text-white/90 hover:text-white flex items-center justify-center transition-all cursor-pointer backdrop-blur-sm"
-              title="Previous Song"
+          <div
+            className="flex items-center"
+            style={{
+              gap: `${slideGap}px`,
+              width: `${stride * 3}px`,
+              transform: `translate3d(${carouselOffsetX}px, 0, 0)`,
+              transition: posterSuppressAnim
+                ? 'none'
+                : posterAnimating
+                ? 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1)'
+                : 'none',
+              willChange: 'transform',
+            }}
+          >
+            {/* Slide 0: Previous Track Poster */}
+            <div
+              style={{ width: `${posterWidth}px`, height: `${posterWidth}px` }}
+              className="shrink-0 rounded-xl overflow-hidden shadow-2xl bg-[#181818]"
             >
-              <ChevronLeft className="w-5 h-5" />
-            </button>
+              {prevTrack ? (
+                <img
+                  src={prevTrack.coverUrl || '/pwa-512x512.png'}
+                  alt={prevTrack.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full bg-white/5" />
+              )}
+            </div>
 
-            <div className="w-full h-full rounded-2xl overflow-hidden shadow-2xl border border-white/15 bg-black/30 select-none">
+            {/* Slide 1: Active Track Poster / Canvas */}
+            <div
+              style={{ width: `${posterWidth}px`, height: `${posterWidth}px` }}
+              className="shrink-0 rounded-xl overflow-hidden shadow-[0_18px_45px_rgba(0,0,0,0.55)] bg-black/30"
+            >
               <CanvasVideoArt
                 track={track}
                 isVisible={isOpen}
@@ -369,66 +939,40 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               />
             </div>
 
-            <button
-              type="button"
-              onClick={onNext}
-              aria-label="Next song"
-              className="absolute right-2 top-1/2 -translate-y-1/2 z-10 w-9 h-9 rounded-full bg-black/45 hover:bg-black/70 text-white/90 hover:text-white flex items-center justify-center transition-all cursor-pointer backdrop-blur-sm"
-              title="Next Song"
+            {/* Slide 2: Next Track Poster */}
+            <div
+              style={{ width: `${posterWidth}px`, height: `${posterWidth}px` }}
+              className="shrink-0 rounded-xl overflow-hidden shadow-2xl bg-[#181818]"
             >
-              <ChevronRight className="w-5 h-5" />
-            </button>
-          </div>
-
-          {/* Video-Style Smooth Vertical Sliding Lyrics Carousel (Always shown below Poster) */}
-          {syncedLines.length > 0 && (
-            <div className="mt-3 w-full h-[108px] overflow-hidden relative px-4">
-              <div
-                className="will-change-transform transition-transform duration-[750ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
-                style={{
-                  transform: `translateY(${(1 - (activeLineIdx < 0 ? 0 : activeLineIdx + 1)) * 36}px)`,
-                }}
-              >
-                <div
-                  className={`h-[36px] w-full flex items-center justify-center text-center transition-all duration-[750ms] ${
-                    activeLineIdx < 0
-                      ? 'opacity-100 scale-[1.04] text-sm sm:text-base font-bold text-white/90 tracking-widest'
-                      : 'opacity-40 scale-95 text-xs text-white/70'
-                  }`}
-                >
-                  <span>♪ • • • ♪</span>
-                </div>
-                {syncedLines.map((line, idx) => {
-                  const visualIndex = idx + 1;
-                  const activeVisual = activeLineIdx < 0 ? 0 : activeLineIdx + 1;
-                  const isActive = visualIndex === activeVisual;
-                  const isNear = Math.abs(visualIndex - activeVisual) === 1;
-                  return (
-                    <button
-                      key={`${line.time}-${idx}`}
-                      type="button"
-                      onClick={() => onSeekSeconds(line.time)}
-                      className={`h-[36px] w-full flex items-center justify-center text-center transition-all duration-[750ms] cursor-pointer ${
-                        isActive
-                          ? 'opacity-100 scale-[1.04] text-sm sm:text-base font-extrabold text-white drop-shadow-md'
-                          : isNear
-                          ? 'opacity-45 scale-95 text-xs sm:text-sm font-medium text-white/90'
-                          : 'opacity-0 scale-90 text-xs text-white/70 pointer-events-none'
-                      }`}
-                    >
-                      <span className="truncate max-w-full px-2">
-                        {romanizeLyrics ? romanizeLyricsText(line.text) : line.text}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              {nextTrack ? (
+                <img
+                  src={nextTrack.coverUrl || '/pwa-512x512.png'}
+                  alt={nextTrack.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full bg-white/5" />
+              )}
             </div>
-          )}
+          </div>
         </div>
 
-        {/* Title, Artist & Like Button */}
-        <div className="flex items-center justify-between gap-3">
+        {/* Single Clean Active Live Lyric Line Below Poster (Matches Spotify Pic 3) */}
+        {displayLyricLine && (
+          <button
+            type="button"
+            onClick={() => setShowFullLyrics(true)}
+            className="w-full text-left pt-0.5 cursor-pointer group"
+          >
+            <p className="text-[15px] font-bold text-white truncate transition-opacity duration-300 group-hover:opacity-85">
+              {displayLyricLine}
+            </p>
+          </button>
+        )}
+
+        {/* Title, Artist & Circular + / Check Button */}
+        <div className="flex items-center justify-between gap-3 pt-1">
           <div className="min-w-0 flex-1 overflow-hidden">
             <MiniMarqueeText
               as="h2"
@@ -437,7 +981,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               isPlaying={isPlaying}
               alwaysScroll
               title={track.title}
-              className="text-xl sm:text-2xl font-black text-white leading-tight"
+              className="text-[22px] sm:text-2xl font-bold text-white leading-tight tracking-tight"
             />
             <MiniMarqueeText
               as="p"
@@ -446,12 +990,12 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               isPlaying={isPlaying}
               alwaysScroll
               title={track.artist}
-              className="text-sm text-white/80 mt-0.5"
+              className="text-[15px] text-white/75 mt-0.5"
             >
               <ArtistLinks
                 artist={track.artist}
                 artistRefs={track.artistRefs}
-                onAfterNavigate={onClose}
+                onAfterNavigate={animateCloseDown}
               />
             </MiniMarqueeText>
           </div>
@@ -459,18 +1003,18 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             type="button"
             onClick={() => onToggleLike(track)}
             aria-label={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
-            className={`w-10 h-10 rounded-full flex items-center justify-center transition-all cursor-pointer shrink-0 ${
+            className={`w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer shrink-0 active:scale-95 ${
               isLiked
-                ? 'bg-emerald-500 text-black shadow-lg'
-                : 'bg-white/10 text-white hover:bg-white/20'
+                ? 'bg-[#1ed760] text-black shadow-lg'
+                : 'border-[1.8px] border-white/80 text-white hover:border-white hover:bg-white/10'
             }`}
           >
-            {isLiked ? <Check className="w-5 h-5 stroke-[3]" /> : <Heart className="w-5 h-5" />}
+            {isLiked ? <Check className="w-5 h-5 stroke-[3]" /> : <Plus className="w-5 h-5 stroke-[2.2]" />}
           </button>
         </div>
 
-        {/* Seekable Progress Bar (Scrub-Preview while dragging, Commit on release to prevent ExoPlayer bounce) */}
-        <div className="space-y-1.5">
+        {/* Seekbar (Scrub-Preview while dragging, Commit on release to prevent ExoPlayer bounce) */}
+        <div data-no-sheet-drag className="space-y-1">
           {(() => {
             const displayCurrent =
               scrubPreviewPct !== null && duration > 0
@@ -486,7 +1030,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                   onScrubEnd={onScrubEnd}
                   className="w-full accent-white cursor-pointer h-1.5 touch-none"
                 />
-                <div className="flex justify-between text-[11px] font-mono text-white/70">
+                <div className="flex justify-between text-[11px] font-medium tabular-nums text-white/70">
                   <span>{formatClock(displayCurrent)}</span>
                   <span>{formatClock(duration)}</span>
                 </div>
@@ -495,28 +1039,36 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           })()}
         </div>
 
-        {/* Primary Controls */}
-        <div className="flex items-center justify-between px-2">
+        {/* Primary Transport Row (Exact Spotify Pic 3: Shuffle | Prev | Play/Pause | Next | Sleep Timer) */}
+        <div className="flex items-center justify-between px-1">
           <button
             type="button"
             onClick={onToggleShuffle}
-            className={`p-2 rounded-full cursor-pointer ${isShuffle ? 'text-emerald-400' : 'text-white/75 hover:text-white'}`}
+            aria-label="Shuffle"
+            className={`relative p-2 rounded-full cursor-pointer transition-colors ${
+              isShuffle ? 'text-[#1ed760]' : 'text-white/85 hover:text-white'
+            }`}
             title="Shuffle"
           >
-            <Shuffle className="w-5 h-5" />
+            <Shuffle className="w-6 h-6" />
+            {isShuffle && (
+              <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-[#1ed760]" />
+            )}
           </button>
           <button
             type="button"
             onClick={onPrev}
-            className="p-2 rounded-full text-white hover:scale-110 transition-transform cursor-pointer"
+            aria-label="Previous"
+            className="p-2 rounded-full text-white active:scale-90 transition-transform cursor-pointer"
             title="Previous"
           >
-            <SkipBack className="w-7 h-7 fill-current" />
+            <SkipBack className="w-8 h-8 fill-current" />
           </button>
           <button
             type="button"
             onClick={onTogglePlay}
-            className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-white text-black flex items-center justify-center shadow-xl hover:scale-105 transition-transform cursor-pointer"
+            aria-label={isPlaying ? 'Pause' : 'Play'}
+            className="w-16 h-16 rounded-full bg-white text-black flex items-center justify-center shadow-xl hover:scale-105 active:scale-95 transition-transform cursor-pointer"
             title={isPlaying ? 'Pause' : 'Play'}
           >
             {isBuffering ? (
@@ -530,30 +1082,103 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           <button
             type="button"
             onClick={onNext}
-            className="p-2 rounded-full text-white hover:scale-110 transition-transform cursor-pointer"
+            aria-label="Next"
+            className="p-2 rounded-full text-white active:scale-90 transition-transform cursor-pointer"
             title="Next"
           >
-            <SkipForward className="w-7 h-7 fill-current" />
+            <SkipForward className="w-8 h-8 fill-current" />
           </button>
           <button
             type="button"
-            onClick={onCycleRepeat}
-            className={`p-2 rounded-full cursor-pointer ${repeatMode !== 'off' ? 'text-emerald-400' : 'text-white/75 hover:text-white'}`}
-            title={`Repeat: ${repeatMode}`}
+            onClick={() => setShowSleepOptions((p) => !p)}
+            aria-label="Sleep Timer"
+            className={`relative p-2 rounded-full cursor-pointer transition-colors ${
+              sleepTimerDisplay ? 'text-[#1ed760]' : 'text-white/85 hover:text-white'
+            }`}
+            title={sleepTimerDisplay ? `Sleep timer: ${sleepTimerDisplay}` : 'Sleep timer'}
           >
-            {repeatMode === 'one' ? <Repeat1 className="w-5 h-5" /> : <Repeat className="w-5 h-5" />}
+            <Timer className="w-6 h-6" />
+            {sleepTimerDisplay && (
+              <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 text-[9px] font-bold text-[#1ed760] whitespace-nowrap">
+                {sleepTimerDisplay}
+              </span>
+            )}
           </button>
         </div>
 
+        {/* Minimal Bottom Accessory Row (Exact Spotify Pic 3: Left Download/Offline | Right Share + Queue) */}
+        <div className="flex items-center justify-between px-1 pt-0.5">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              disabled={isDownloadingTrack || (!downloadableUrl && !isTrackDownloadedOffline)}
+              onClick={handleDownload}
+              aria-label={isTrackDownloadedOffline ? 'Saved offline' : 'Download'}
+              className={`inline-flex items-center gap-1 p-1.5 rounded-full cursor-pointer transition-colors disabled:opacity-40 ${
+                isTrackDownloadedOffline ? 'text-[#1ed760]' : 'text-white/80 hover:text-white'
+              }`}
+              title={
+                isTrackDownloadedOffline
+                  ? 'Saved offline (tap to remove)'
+                  : isNativeQueueAvailable()
+                  ? 'Save for offline playback'
+                  : 'Download'
+              }
+            >
+              {isDownloadingTrack || downloadProgressPct !== null ? (
+                <Loader2 className="w-5 h-5 animate-spin" />
+              ) : isTrackDownloadedOffline ? (
+                <Check className="w-5 h-5 stroke-[2.6]" />
+              ) : (
+                <Download className="w-5 h-5" />
+              )}
+              {downloadProgressPct !== null && (
+                <span className="text-[11px] font-mono">{downloadProgressPct}%</span>
+              )}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setShowShareOptions((p) => !p)}
+              aria-label="Share"
+              className={`p-1.5 rounded-full cursor-pointer transition-colors ${
+                showShareOptions ? 'text-[#1ed760]' : 'text-white/80 hover:text-white'
+              }`}
+              title="Share"
+            >
+              <Share2 className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenQueue();
+              }}
+              aria-label="Open Queue"
+              className="p-1.5 rounded-full text-white/80 hover:text-white cursor-pointer transition-colors"
+              title="Go to Queue"
+            >
+              <ListMusic className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Transient Share / Timer / FX Drawers when explicitly tapped */}
+        {shareToast && (
+          <p className="text-center text-xs font-medium text-[#1ed760]">{shareToast}</p>
+        )}
+
         {showShareOptions && (
-          <div className="flex items-center justify-center gap-2 flex-wrap p-2 rounded-2xl bg-black/65 border border-white/15">
+          <div className="flex items-center justify-center gap-2 flex-wrap p-2.5 rounded-2xl bg-black/55 border border-white/10">
             <button
               type="button"
               onClick={() => {
                 const { shareText, shareUrl } = getSongSharePayload();
                 openWhatsAppShare(shareText, shareUrl);
-                setShareToast('Opened WhatsApp share');
-                window.setTimeout(() => setShareToast(null), 2000);
+                setShowShareOptions(false);
+                flashToast('Opened WhatsApp share');
               }}
               className="px-3.5 py-1.5 rounded-full bg-[#25D366] hover:brightness-110 text-black text-xs font-bold cursor-pointer"
             >
@@ -564,8 +1189,8 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               onClick={async () => {
                 const { shareUrl } = getSongSharePayload();
                 const ok = await copyShareLink(shareUrl);
-                setShareToast(ok ? 'Link copied!' : 'Copy failed');
-                window.setTimeout(() => setShareToast(null), 2000);
+                setShowShareOptions(false);
+                flashToast(ok ? 'Link copied!' : 'Copy failed');
               }}
               className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
             >
@@ -576,6 +1201,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                 type="button"
                 onClick={async () => {
                   const { shareText, shareUrl } = getSongSharePayload();
+                  setShowShareOptions(false);
                   await nativeShare(track.title, shareText, shareUrl);
                 }}
                 className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
@@ -586,119 +1212,8 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           </div>
         )}
 
-        {/* Utility Row: Speed, Crossfade, EQ, Sleep Timer, Lyrics, Download, Share */}
-        <div className="flex items-center justify-between flex-nowrap gap-1 pt-1 overflow-x-auto no-scrollbar">
-          <button
-            type="button"
-            onClick={() => {
-              const nextIdx = (speeds.indexOf(playbackSpeed) + 1) % speeds.length;
-              onChangeSpeed(speeds[nextIdx]);
-            }}
-            className="px-2 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-mono cursor-pointer shrink-0"
-          >
-            {playbackSpeed}x
-          </button>
-          <button
-            type="button"
-            onClick={onToggleCrossfade}
-            aria-label="Toggle Crossfade"
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-mono cursor-pointer transition-colors shrink-0 ${
-              crossfadeEnabled
-                ? 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/40'
-                : 'bg-white/10 hover:bg-white/20 text-white'
-            }`}
-            title={crossfadeEnabled ? 'Crossfade ON (3s)' : 'Crossfade OFF'}
-          >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>{crossfadeEnabled ? 'Fade ON' : 'Fade'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setShowSleepOptions(false);
-              setShowEqOptions((p) => !p);
-            }}
-            aria-label="Equalizer"
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-mono cursor-pointer transition-colors shrink-0 ${
-              eqPreset !== 'flat' || showEqOptions
-                ? 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/40'
-                : 'bg-white/10 hover:bg-white/20 text-white'
-            }`}
-            title="Equalizer Presets"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-            <span>{eqPreset !== 'flat' ? EQ_PRESETS[eqPreset].label.split(' ')[0] : 'EQ'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setShowEqOptions(false);
-              setShowSleepOptions((p) => !p);
-            }}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-mono cursor-pointer shrink-0"
-          >
-            <Timer className="w-3.5 h-3.5 shrink-0" />
-            <span>{sleepTimerDisplay || 'Timer'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowLyrics((p) => !p)}
-            aria-label="Toggle Lyrics Preview"
-            className={`p-1.5 rounded-full transition-colors cursor-pointer shrink-0 ${
-              showLyrics
-                ? 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/40'
-                : 'bg-white/10 hover:bg-white/20 text-white'
-            }`}
-            title={showLyrics ? 'Hide Lyrics Preview' : 'Show Lyrics Preview'}
-          >
-            <FileText className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            disabled={isDownloadingTrack || (!downloadableUrl && !isTrackDownloadedOffline)}
-            onClick={handleDownload}
-            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-full transition-colors cursor-pointer disabled:opacity-40 shrink-0 ${
-              isTrackDownloadedOffline
-                ? 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/40'
-                : 'bg-white/10 hover:bg-white/20 text-white'
-            }`}
-            title={
-              isTrackDownloadedOffline
-                ? 'Saved offline (tap to remove)'
-                : isNativeQueueAvailable()
-                ? 'Save for offline playback'
-                : 'Download'
-            }
-          >
-            {isDownloadingTrack || downloadProgressPct !== null ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : isTrackDownloadedOffline ? (
-              <Check className="w-4 h-4" />
-            ) : (
-              <Download className="w-4 h-4" />
-            )}
-            {downloadProgressPct !== null && (
-              <span className="text-[10px] font-mono">{downloadProgressPct}%</span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={handleShare}
-            className={`p-1.5 rounded-full cursor-pointer transition-colors shrink-0 ${
-              showShareOptions ? 'bg-emerald-500/25 text-emerald-300' : 'bg-white/10 hover:bg-white/20'
-            }`}
-            title="Share"
-          >
-            <Share2 className="w-4 h-4" />
-          </button>
-        </div>
-
-        {shareToast && (
-          <p className="text-center text-xs font-mono text-emerald-300">{shareToast}</p>
-        )}
-
         {showSleepOptions && (
-          <div className="flex items-center justify-center gap-2 flex-wrap p-3 rounded-2xl bg-black/40 border border-white/10">
+          <div className="flex items-center justify-center gap-2 flex-wrap p-3 rounded-2xl bg-black/55 border border-white/10">
             {[
               { label: 'Off', mins: 0 },
               { label: '15 min', mins: 15 },
@@ -712,7 +1227,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                   onSetSleepTimer(opt.mins);
                   setShowSleepOptions(false);
                 }}
-                className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-mono cursor-pointer"
+                className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
               >
                 {opt.label}
               </button>
@@ -720,167 +1235,469 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           </div>
         )}
 
-        {showEqOptions && (
-          <div className="flex items-center justify-center gap-2 flex-wrap p-3 rounded-2xl bg-black/40 border border-white/10">
-            {(Object.keys(EQ_PRESETS) as EqPresetKey[]).map((key) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => {
-                  onChangeEq(key);
-                  setShowEqOptions(false);
-                }}
-                className={`px-3 py-1 rounded-full text-xs font-mono cursor-pointer ${
-                  eqPreset === key ? 'bg-white text-black font-bold' : 'bg-white/10 text-white'
-                }`}
-              >
-                {EQ_PRESETS[key].label}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* Adaptive Cover-Colored Spotify Lyrics Preview / Expand Card */}
-        {(showLyrics || syncedLines.length > 0 || Boolean(plainLyrics) || lyricsLoading) && (
-          <div
-            onClick={() => {
-              if (!showLyrics) setShowLyrics(true);
-            }}
+        {/* Scrollable Spotify Card 1: Adaptive Cover-Colored Lyrics Preview (Pic 4) */}
+        {(syncedLines.length > 0 || Boolean(plainLyrics) || lyricsLoading) && (
+          <section
             style={{ backgroundColor: coverPalette.lyricsBg }}
-            className={`rounded-2xl border border-white/15 p-4 space-y-3 shadow-xl transition-colors duration-500 ${
-              !showLyrics ? 'cursor-pointer hover:brightness-110' : ''
-            }`}
+            className="rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl transition-colors duration-500"
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-white/90" />
-                <span className="text-xs font-bold tracking-wide text-white">
-                  Lyrics preview
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                <button
-                  type="button"
-                  onClick={toggleRomanizeLyrics}
-                  className={`text-xs font-bold px-2.5 py-1 rounded-full cursor-pointer transition-colors ${
-                    romanizeLyrics
-                      ? 'bg-white text-black'
-                      : 'bg-black/25 hover:bg-black/40 text-white'
-                  }`}
-                  title="Romanize Hindi/Devanagari lyrics to Hinglish"
-                >
-                  Ab
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!showLyrics) {
-                      setShowLyrics(true);
-                      setShowFullLyrics(true);
-                    } else {
-                      setShowFullLyrics((p) => !p);
-                    }
-                  }}
-                  className="text-xs font-bold px-3 py-1 rounded-full bg-white text-black hover:scale-105 cursor-pointer transition-transform"
-                >
-                  {showFullLyrics ? 'Compact' : 'Show lyrics'}
-                </button>
-              </div>
+              <h3 className="text-[15px] font-bold text-white">Lyrics preview</h3>
+              <button
+                type="button"
+                onClick={toggleRomanizeLyrics}
+                aria-label="Romanize lyrics"
+                className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                  romanizeLyrics
+                    ? 'bg-white text-black'
+                    : 'bg-black/25 hover:bg-black/40 text-white'
+                }`}
+                title="Romanize Hindi/Devanagari lyrics to Hinglish"
+              >
+                <Languages className="w-4 h-4" />
+              </button>
             </div>
 
-            {showLyrics && (
-              lyricsLoading ? (
-                <p className="text-xs text-white/75 py-4 text-center">Loading synced lyrics...</p>
-              ) : syncedLines.length > 0 ? (
-                <div
-                  ref={lyricsContainerRef}
-                  className={`relative space-y-2.5 overflow-y-auto overflow-x-hidden no-scrollbar pr-1 ${
-                    showFullLyrics
-                      ? 'fixed inset-0 z-50 bg-black/65 backdrop-blur-xl p-6 pt-16 pb-20 text-center'
-                      : 'max-h-56'
-                  }`}
-                >
-                  {showFullLyrics && (
-                    <button
-                      type="button"
-                      onClick={() => setShowFullLyrics(false)}
-                      className="fixed top-4 right-4 z-50 px-3.5 py-1.5 rounded-full bg-white text-black text-xs font-bold cursor-pointer shadow-lg"
-                    >
-                      Close
-                    </button>
-                  )}
-                  {syncedLines.map((line, idx) => {
-                    const isActive = idx === activeLineIdx;
-                    const dist = activeLineIdx >= 0 ? Math.abs(idx - activeLineIdx) : 2;
-                    const opacityClass = isActive
-                      ? 'opacity-100 scale-[1.04]'
-                      : dist === 1
-                      ? 'opacity-70 hover:opacity-95'
-                      : 'opacity-40 hover:opacity-75';
+            {lyricsLoading ? (
+              <p className="text-sm text-white/70 py-4">Loading synced lyrics...</p>
+            ) : syncedLines.length > 0 ? (
+              <div
+                onClick={() => setShowFullLyrics(true)}
+                className="space-y-2.5 cursor-pointer"
+              >
+                {(() => {
+                  const baseIdx = Math.max(0, activeLineIdx >= 0 ? activeLineIdx : 0);
+                  const sliceStart = Math.max(0, baseIdx - 1);
+                  return syncedLines.slice(sliceStart, sliceStart + 5).map((line, i) => {
+                    const globalIdx = sliceStart + i;
+                    const isHighlighted =
+                      globalIdx <= (activeLineIdx >= 0 ? activeLineIdx : 0);
                     return (
-                      <button
-                        key={`${line.time}-${idx}`}
-                        ref={isActive ? activeLineRef : null}
-                        type="button"
-                        onClick={() => onSeekSeconds(line.time)}
-                        className={`block w-full text-left origin-left transition-all duration-500 ease-out cursor-pointer ${opacityClass} ${
-                          isActive
-                            ? showFullLyrics
-                              ? 'text-2xl sm:text-3xl font-black text-white'
-                              : 'text-lg sm:text-xl font-bold text-white'
-                            : showFullLyrics
-                            ? 'text-base sm:text-lg text-white/80'
-                            : 'text-sm text-white/80'
-                        }`}
-                      >
-                        {romanizeLyrics ? romanizeLyricsText(line.text) : line.text}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : plainLyrics ? (
-                <pre
-                  className={`whitespace-pre-wrap font-sans text-sm text-white/85 overflow-y-auto ${
-                    showFullLyrics ? 'max-h-96' : 'max-h-48'
-                  }`}
-                >
-                  {romanizeLyrics ? romanizeLyricsText(plainLyrics) : plainLyrics}
-                </pre>
-              ) : (
-                <p className="text-xs text-white/70 py-3 text-center">
-                  No synced lyrics available for this track.
-                </p>
-              )
-            )}
-
-            {!showLyrics && (
-              <div className="space-y-1">
-                {lyricsLoading ? (
-                  <p className="text-xs text-white/75">Loading lyrics...</p>
-                ) : syncedLines.length > 0 ? (
-                  (() => {
-                    const startIdx = Math.max(0, activeLineIdx >= 0 ? activeLineIdx : 0);
-                    return syncedLines.slice(startIdx, startIdx + 2).map((line, i) => (
                       <p
-                        key={`preview-${line.time}-${i}`}
-                        className={`truncate leading-snug ${
-                          i === 0 ? 'text-sm sm:text-base font-bold text-white' : 'text-xs sm:text-sm font-medium text-white/75'
+                        key={`np-lyr-${line.time}-${globalIdx}`}
+                        className={`text-[17px] leading-[1.32] font-extrabold transition-colors duration-300 ${
+                          isHighlighted ? 'text-white' : 'text-white/55'
                         }`}
                       >
                         {romanizeLyrics ? romanizeLyricsText(line.text) : line.text}
                       </p>
-                    ));
-                  })()
-                ) : plainLyrics ? (
-                  <p className="text-sm font-semibold text-white line-clamp-2">
-                    {romanizeLyrics ? romanizeLyricsText(plainLyrics) : plainLyrics}
-                  </p>
-                ) : null}
+                    );
+                  });
+                })()}
               </div>
+            ) : plainLyrics ? (
+              <div
+                onClick={() => setShowFullLyrics(true)}
+                className="space-y-2 cursor-pointer"
+              >
+                {plainLyrics
+                  .split('\n')
+                  .map((l) => l.trim())
+                  .filter(Boolean)
+                  .slice(0, 5)
+                  .map((line, idx) => (
+                    <p
+                      key={`np-plain-${idx}`}
+                      className={`text-[17px] leading-[1.32] font-extrabold ${
+                        idx < 2 ? 'text-white' : 'text-white/60'
+                      }`}
+                    >
+                      {romanizeLyrics ? romanizeLyricsText(line) : line}
+                    </p>
+                  ))}
+              </div>
+            ) : null}
+
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setShowFullLyrics(true)}
+                className="px-4 py-1.5 rounded-full bg-white hover:scale-105 active:scale-95 text-black text-xs font-bold cursor-pointer transition-transform shadow"
+              >
+                Show lyrics
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* Scrollable Spotify Card 2: About the artist (Pic 5) */}
+        <section className="rounded-2xl bg-[#1f1f1f] overflow-hidden shadow-xl">
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() =>
+              handleOpenArtistPage(primaryArtistName, artistProfile?.id || matchedArtistRef?.id)
+            }
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                handleOpenArtistPage(primaryArtistName, artistProfile?.id || matchedArtistRef?.id);
+              }
+            }}
+            className="relative h-56 w-full bg-[#282828] overflow-hidden cursor-pointer group"
+          >
+            <img
+              src={artistBannerUrl}
+              alt={primaryArtistName}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover object-[50%_20%] group-hover:scale-105 transition-transform duration-500"
+            />
+            <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-transparent to-black/75 p-4 flex flex-col justify-between">
+              <h3 className="text-[15px] font-bold text-white drop-shadow">About the artist</h3>
+            </div>
+          </div>
+
+          <div className="p-4 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <button
+                type="button"
+                onClick={() =>
+                  handleOpenArtistPage(primaryArtistName, artistProfile?.id || matchedArtistRef?.id)
+                }
+                className="min-w-0 flex-1 text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-1.5">
+                  <span className="text-lg font-bold text-white truncate">
+                    {artistProfile?.name || primaryArtistName}
+                  </span>
+                  <BadgeCheck className="w-4 h-4 text-[#1ed760] shrink-0" />
+                </div>
+                <p className="text-xs text-[#b3b3b3] mt-0.5">
+                  {monthlyListeners
+                    ? `${monthlyListeners} monthly listeners`
+                    : 'Verified Artist • Travel Moods'}
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleToggleFollowArtist(
+                    primaryArtistName,
+                    artistProfile?.id || matchedArtistRef?.id,
+                    artistBannerUrl
+                  )
+                }
+                className={`px-4 py-1.5 rounded-full text-xs font-bold shrink-0 cursor-pointer transition-all ${
+                  isArtistFollowed(primaryArtistName, artistProfile?.id || matchedArtistRef?.id)
+                    ? 'border border-[#1ed760] text-[#1ed760] hover:bg-[#1ed760]/10'
+                    : 'border border-white/40 hover:border-white text-white'
+                }`}
+              >
+                {isArtistFollowed(primaryArtistName, artistProfile?.id || matchedArtistRef?.id)
+                  ? 'Following'
+                  : 'Follow'}
+              </button>
+            </div>
+
+            <div className="text-xs text-[#b3b3b3] leading-relaxed">
+              <p className={expandBio ? '' : 'line-clamp-3'}>
+                {artistProfile?.bio ||
+                  `${primaryArtistName} is featured on "${track.album || track.title}". Listen to top songs, playlists, and curated mixes ad-free on Travel Moods.`}
+              </p>
+              <button
+                type="button"
+                onClick={() => setExpandBio((p) => !p)}
+                className="mt-1 text-white font-bold cursor-pointer"
+              >
+                {expandBio ? 'show less' : 'see more'}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Scrollable Spotify Card 3: Credits (Pics 5 & 6) */}
+        {creditsRows.length > 0 && (
+          <section className="rounded-2xl bg-[#1f1f1f] p-4 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[15px] font-bold text-white">Credits</h3>
+              {artistNames.length > 3 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllCredits((p) => !p)}
+                  className="text-xs font-bold text-[#1ed760] cursor-pointer"
+                >
+                  {showAllCredits ? 'Show less' : 'Show all'}
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-3.5">
+              {creditsRows.map((row, idx) => {
+                const followed = isArtistFollowed(row.name, row.id);
+                return (
+                  <div key={`cred-${row.name}-${idx}`} className="flex items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenArtistPage(row.name, row.id)}
+                      className="min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <p className="text-sm font-bold text-white truncate">{row.name}</p>
+                      <p className="text-xs text-[#b3b3b3] truncate">{row.role}</p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleFollowArtist(row.name, row.id, row.cover)}
+                      className={`px-4 py-1.5 rounded-full text-xs font-bold shrink-0 cursor-pointer transition-all ${
+                        followed
+                          ? 'border border-[#1ed760] text-[#1ed760] hover:bg-[#1ed760]/10'
+                          : 'border border-white/40 hover:border-white text-white'
+                      }`}
+                    >
+                      {followed ? 'Following' : 'Follow'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Scrollable Spotify Card 4: Explore [Artist] (Pic 6) */}
+        <section className="rounded-2xl bg-[#1f1f1f] p-4 space-y-3 shadow-xl">
+          <h3 className="text-[15px] font-bold text-white">Explore {primaryArtistName}</h3>
+          <div className="grid grid-cols-3 gap-2.5">
+            {exploreCards.map((card) => (
+              <button
+                key={card.key}
+                type="button"
+                onClick={() => void handleExploreTilePlay(card.key)}
+                className="relative aspect-[3/4] rounded-xl overflow-hidden bg-[#282828] text-left cursor-pointer group active:scale-[0.98] transition-transform"
+              >
+                <img
+                  src={card.image}
+                  alt={card.label}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-transparent p-2.5 flex items-end">
+                  <p className="text-[11px] font-bold text-white leading-tight line-clamp-2 drop-shadow">
+                    {card.label}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      </div>
+
+      {/* Immersive Full-Screen Synced Lyrics Viewer ("Show lyrics" button) */}
+      {showFullLyrics && (
+        <div
+          data-no-sheet-drag
+          style={{ backgroundColor: coverPalette.lyricsBg }}
+          className="fixed inset-0 z-[70] flex flex-col text-white"
+        >
+          <div className="px-5 pt-[max(1rem,var(--tm-safe-top))] pb-3 flex items-center justify-between gap-3 bg-gradient-to-b from-black/35 to-transparent">
+            <button
+              type="button"
+              onClick={() => setShowFullLyrics(false)}
+              aria-label="Close full lyrics"
+              className="p-2 -ml-2 rounded-full bg-black/25 hover:bg-black/45 cursor-pointer"
+            >
+              <ChevronDown className="w-6 h-6" />
+            </button>
+            <div className="min-w-0 flex-1 text-center">
+              <p className="text-sm font-bold truncate">{track.title}</p>
+              <p className="text-xs text-white/75 truncate">{track.artist}</p>
+            </div>
+            <button
+              type="button"
+              onClick={toggleRomanizeLyrics}
+              aria-label="Romanize lyrics"
+              className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer ${
+                romanizeLyrics ? 'bg-white text-black' : 'bg-black/25 text-white'
+              }`}
+            >
+              <Languages className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div
+            ref={fullLyricsRef}
+            className="flex-1 overflow-y-auto px-6 py-4 space-y-4 no-scrollbar"
+          >
+            {syncedLines.length > 0 ? (
+              syncedLines.map((line, idx) => {
+                const isActive = idx === activeLineIdx || (activeLineIdx < 0 && idx === 0);
+                return (
+                  <button
+                    key={`fl-${line.time}-${idx}`}
+                    ref={isActive ? activeFullLineRef : null}
+                    type="button"
+                    onClick={() => onSeekSeconds(line.time)}
+                    className={`block w-full text-left text-2xl leading-[1.3] font-extrabold transition-all duration-300 cursor-pointer ${
+                      isActive
+                        ? 'text-white'
+                        : idx < activeLineIdx
+                        ? 'text-white/50 hover:text-white/85'
+                        : 'text-white/40 hover:text-white/80'
+                    }`}
+                  >
+                    {romanizeLyrics ? romanizeLyricsText(line.text) : line.text}
+                  </button>
+                );
+              })
+            ) : (
+              <pre className="whitespace-pre-wrap font-sans text-lg font-bold leading-relaxed text-white/90">
+                {plainLyrics ? (romanizeLyrics ? romanizeLyricsText(plainLyrics) : plainLyrics) : 'No lyrics available.'}
+              </pre>
             )}
           </div>
-        )}
-      </div>
+
+          <div className="px-6 pt-3 pb-[max(1.5rem,var(--tm-safe-bottom))] bg-gradient-to-t from-black/55 to-transparent flex items-center justify-center">
+            <button
+              type="button"
+              onClick={onTogglePlay}
+              aria-label={isPlaying ? 'Pause' : 'Play'}
+              className="w-14 h-14 rounded-full bg-white text-black flex items-center justify-center shadow-xl cursor-pointer active:scale-95"
+            >
+              {isPlaying ? <Pause className="w-6 h-6 fill-current" /> : <Play className="w-6 h-6 fill-current ml-0.5" />}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Clean Three-Dot More Options Bottom Sheet (Keeps Repeat, EQ, Crossfade, Speed, Download, View Artist accessible without cluttering the screen) */}
+      {showMoreSheet && (
+        <div
+          data-no-sheet-drag
+          onClick={() => setShowMoreSheet(false)}
+          className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-[2px] flex flex-col justify-end"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg mx-auto rounded-t-3xl bg-[#212121] border-t border-white/10 p-5 pb-[max(1.5rem,var(--tm-safe-bottom))] space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/10">
+              <div className="flex items-center gap-3 min-w-0">
+                <img
+                  src={track.coverUrl || '/pwa-512x512.png'}
+                  alt={track.title}
+                  className="w-11 h-11 rounded object-cover shrink-0 bg-[#282828]"
+                />
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-white truncate">{track.title}</p>
+                  <p className="text-xs text-[#b3b3b3] truncate">{track.artist}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMoreSheet(false)}
+                aria-label="Close options"
+                className="p-2 rounded-full hover:bg-white/10 text-[#b3b3b3] hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5 text-sm">
+              <button
+                type="button"
+                onClick={onCycleRepeat}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-white/10 cursor-pointer"
+              >
+                <span className="flex items-center gap-3">
+                  {repeatMode === 'one' ? (
+                    <Repeat1 className="w-5 h-5 text-[#1ed760]" />
+                  ) : (
+                    <Repeat className={`w-5 h-5 ${repeatMode !== 'off' ? 'text-[#1ed760]' : 'text-[#b3b3b3]'}`} />
+                  )}
+                  <span className="font-semibold">Repeat Mode</span>
+                </span>
+                <span className="text-xs font-mono text-[#1ed760] uppercase">{repeatMode}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowEqOptions((p) => !p)}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-white/10 cursor-pointer"
+              >
+                <span className="flex items-center gap-3">
+                  <SlidersHorizontal className={`w-5 h-5 ${eqPreset !== 'flat' ? 'text-[#1ed760]' : 'text-[#b3b3b3]'}`} />
+                  <span className="font-semibold">Equalizer</span>
+                </span>
+                <span className="text-xs font-mono text-[#b3b3b3]">{EQ_PRESETS[eqPreset].label}</span>
+              </button>
+
+              {showEqOptions && (
+                <div className="flex items-center gap-2 flex-wrap px-3 py-2">
+                  {(Object.keys(EQ_PRESETS) as EqPresetKey[]).map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => onChangeEq(key)}
+                      className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer ${
+                        eqPreset === key ? 'bg-[#1ed760] text-black' : 'bg-white/10 text-white'
+                      }`}
+                    >
+                      {EQ_PRESETS[key].label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={onToggleCrossfade}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-white/10 cursor-pointer"
+              >
+                <span className="flex items-center gap-3">
+                  <Sparkles className={`w-5 h-5 ${crossfadeEnabled ? 'text-[#1ed760]' : 'text-[#b3b3b3]'}`} />
+                  <span className="font-semibold">Crossfade (3s)</span>
+                </span>
+                <span className={`text-xs font-mono ${crossfadeEnabled ? 'text-[#1ed760]' : 'text-[#b3b3b3]'}`}>
+                  {crossfadeEnabled ? 'ON' : 'OFF'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const nextIdx = (speeds.indexOf(playbackSpeed) + 1) % speeds.length;
+                  onChangeSpeed(speeds[nextIdx]);
+                }}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-white/10 cursor-pointer"
+              >
+                <span className="flex items-center gap-3">
+                  <Gauge className="w-5 h-5 text-[#b3b3b3]" />
+                  <span className="font-semibold">Playback Speed</span>
+                </span>
+                <span className="text-xs font-mono text-white">{playbackSpeed}x</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMoreSheet(false);
+                  void handleDownload();
+                }}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-white/10 cursor-pointer"
+              >
+                <span className="flex items-center gap-3">
+                  <Download className={`w-5 h-5 ${isTrackDownloadedOffline ? 'text-[#1ed760]' : 'text-[#b3b3b3]'}`} />
+                  <span className="font-semibold">
+                    {isTrackDownloadedOffline ? 'Saved Offline (Remove)' : 'Save Offline / Download'}
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMoreSheet(false);
+                  handleOpenArtistPage(primaryArtistName, artistProfile?.id || matchedArtistRef?.id);
+                }}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-white/10 cursor-pointer"
+              >
+                <span className="flex items-center gap-3">
+                  <UserRound className="w-5 h-5 text-[#b3b3b3]" />
+                  <span className="font-semibold">Go to Artist ({primaryArtistName})</span>
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

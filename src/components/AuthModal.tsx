@@ -34,7 +34,7 @@ interface AuthModalProps {
   user: User | null;
   initialMode?: 'signin' | 'signup';
   notice?: string | null;
-  onNavigateMenu?: (type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools' | 'taste') => void;
+  onNavigateMenu?: (type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools' | 'taste' | 'moods') => void;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -423,6 +423,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     className="mt-1 w-full py-1.5 px-2.5 rounded bg-white/10 hover:bg-white/15 text-[#1ed760] font-semibold text-left cursor-pointer"
                   >
                     Edit Music Taste (Languages &amp; Artists)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onNavigateMenu?.('moods');
+                      onClose();
+                    }}
+                    className="w-full py-1.5 px-2.5 rounded bg-white/5 hover:bg-white/15 text-white/85 font-semibold text-left cursor-pointer"
+                  >
+                    Travel Moods Wallpapers Mode
                   </button>
                 </div>
               )}

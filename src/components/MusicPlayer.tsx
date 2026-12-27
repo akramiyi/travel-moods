@@ -5481,6 +5481,48 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         isOpen={showNowPlaying}
         onClose={() => setShowNowPlaying(false)}
         track={currentTrack}
+        prevTrack={(() => {
+          const hist = playHistoryRef.current;
+          if (hist.length > 0) {
+            const candidate = currentPlaylist[hist[hist.length - 1]];
+            if (candidate && candidate.id !== 'placeholder' && candidate.id !== currentTrack.id) {
+              return candidate;
+            }
+          }
+          if (currentPlaylist.length > 1) {
+            const pIdx = (currentTrackIndex - 1 + currentPlaylist.length) % currentPlaylist.length;
+            const candidate = currentPlaylist[pIdx];
+            if (candidate && candidate.id !== 'placeholder' && candidate.id !== currentTrack.id) {
+              return candidate;
+            }
+          }
+          return null;
+        })()}
+        nextTrack={(() => {
+          if (currentPlaylist.length <= 1) return null;
+          const planned = plannedNextIdxRef.current;
+          if (
+            isShuffle &&
+            typeof planned === 'number' &&
+            planned >= 0 &&
+            planned < currentPlaylist.length &&
+            planned !== currentTrackIndex
+          ) {
+            const candidate = currentPlaylist[planned];
+            if (candidate && candidate.id !== 'placeholder' && candidate.id !== currentTrack.id) {
+              return candidate;
+            }
+          }
+          const nIdx = (currentTrackIndex + 1) % currentPlaylist.length;
+          const candidate = currentPlaylist[nIdx];
+          if (candidate && candidate.id !== 'placeholder' && candidate.id !== currentTrack.id) {
+            return candidate;
+          }
+          return null;
+        })()}
+        user={user}
+        onRequireAuth={onRequireAuth}
+        onPlayTracks={(tracks, index, label) => handlePlaylistSwitch(label, tracks, index)}
         isPlaying={isPlaying}
         isBuffering={isBuffering}
         currentTime={currentTime}
