@@ -587,14 +587,14 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         )}
 
         {/* Utility Row: Speed, Crossfade, EQ, Sleep Timer, Lyrics, Download, Share */}
-        <div className="flex items-center justify-between flex-wrap gap-1.5 pt-1">
+        <div className="flex items-center justify-between flex-nowrap gap-1 pt-1 overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={() => {
               const nextIdx = (speeds.indexOf(playbackSpeed) + 1) % speeds.length;
               onChangeSpeed(speeds[nextIdx]);
             }}
-            className="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-mono cursor-pointer"
+            className="px-2 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-mono cursor-pointer shrink-0"
           >
             {playbackSpeed}x
           </button>
@@ -602,14 +602,14 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             type="button"
             onClick={onToggleCrossfade}
             aria-label="Toggle Crossfade"
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-mono cursor-pointer transition-colors ${
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-mono cursor-pointer transition-colors shrink-0 ${
               crossfadeEnabled
                 ? 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/40'
                 : 'bg-white/10 hover:bg-white/20 text-white'
             }`}
             title={crossfadeEnabled ? 'Crossfade ON (3s)' : 'Crossfade OFF'}
           >
-            <Sparkles className="w-3.5 h-3.5" />
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
             <span>{crossfadeEnabled ? 'Fade ON' : 'Fade'}</span>
           </button>
           <button
@@ -619,14 +619,14 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               setShowEqOptions((p) => !p);
             }}
             aria-label="Equalizer"
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-mono cursor-pointer transition-colors ${
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-mono cursor-pointer transition-colors shrink-0 ${
               eqPreset !== 'flat' || showEqOptions
                 ? 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/40'
                 : 'bg-white/10 hover:bg-white/20 text-white'
             }`}
             title="Equalizer Presets"
           >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
             <span>{eqPreset !== 'flat' ? EQ_PRESETS[eqPreset].label.split(' ')[0] : 'EQ'}</span>
           </button>
           <button
@@ -635,16 +635,16 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               setShowEqOptions(false);
               setShowSleepOptions((p) => !p);
             }}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-mono cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-mono cursor-pointer shrink-0"
           >
-            <Timer className="w-3.5 h-3.5" />
+            <Timer className="w-3.5 h-3.5 shrink-0" />
             <span>{sleepTimerDisplay || 'Timer'}</span>
           </button>
           <button
             type="button"
             onClick={() => setShowLyrics((p) => !p)}
             aria-label="Toggle Lyrics Preview"
-            className={`p-2 rounded-full transition-colors cursor-pointer ${
+            className={`p-1.5 rounded-full transition-colors cursor-pointer shrink-0 ${
               showLyrics
                 ? 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/40'
                 : 'bg-white/10 hover:bg-white/20 text-white'
@@ -657,7 +657,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             type="button"
             disabled={isDownloadingTrack || (!downloadableUrl && !isTrackDownloadedOffline)}
             onClick={handleDownload}
-            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-full transition-colors cursor-pointer disabled:opacity-40 ${
+            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-full transition-colors cursor-pointer disabled:opacity-40 shrink-0 ${
               isTrackDownloadedOffline
                 ? 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/40'
                 : 'bg-white/10 hover:bg-white/20 text-white'
@@ -684,7 +684,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           <button
             type="button"
             onClick={handleShare}
-            className={`p-2 rounded-full cursor-pointer transition-colors ${
+            className={`p-1.5 rounded-full cursor-pointer transition-colors shrink-0 ${
               showShareOptions ? 'bg-emerald-500/25 text-emerald-300' : 'bg-white/10 hover:bg-white/20'
             }`}
             title="Share"

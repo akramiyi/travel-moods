@@ -2725,6 +2725,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     </button>
   );
 
+  const renderMobileStatusBarScrim = (edgeClass = '-mx-4 sm:-mx-8') => (
+    <div
+      aria-hidden="true"
+      className={`lg:hidden sticky top-0 z-30 h-[var(--tm-safe-top)] -mb-[var(--tm-safe-top)] ${edgeClass} bg-gradient-to-b from-black/85 via-black/45 to-transparent pointer-events-none`}
+    />
+  );
+
   const popularSongs = useMemo(() => {
     if (apiTracks.length > 0) return apiTracks;
     return TRACK_LIST;
@@ -6903,8 +6910,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
       {/* Spotify-Style Dedicated Search Tab Overlay */}
       {bottomNav === 'search' && !activeCustomPlaylist && (
-        <div className="lg:hidden fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] pb-[var(--tm-overlay-pb)]">
-          <div className="max-w-4xl mx-auto space-y-5">
+        <div className="lg:hidden fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)]">
+          {renderMobileStatusBarScrim()}
+          <div className="max-w-4xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] space-y-5">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 {renderMobileAvatarButton()}
@@ -7294,8 +7302,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
       {/* Spotify-Style Your Library View Overlay */}
       {bottomNav === 'library' && !activeCustomPlaylist && (
-        <div className="lg:hidden fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] pb-[var(--tm-overlay-pb)] space-y-4">
-          <div className="max-w-4xl mx-auto space-y-3.5">
+        <div className="lg:hidden fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)]">
+          {renderMobileStatusBarScrim()}
+          <div className="max-w-4xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] space-y-3.5">
             {/* Top Header Row: Avatar + Title + Recents / Search / Create(+) */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-3 min-w-0">
@@ -7691,9 +7700,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
         return (
           <div
-            className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#2a1f45] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+            className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#2a1f45] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
           >
-            <div className="max-w-3xl mx-auto space-y-5">
+            {renderMobileStatusBarScrim()}
+            <div className="max-w-3xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-5">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <button
@@ -8049,12 +8059,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           onScroll={(e) => setArtistScrollTop(e.currentTarget.scrollTop)}
           className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] overflow-y-auto overflow-x-hidden pb-[var(--tm-overlay-pb)] lg:pb-12 ${
             selectedCollection || detailLoading
-              ? 'px-4 sm:px-6 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 bg-gradient-to-b from-[#1a3338] via-[#121212] to-[#121212]'
+              ? 'px-4 sm:px-6 bg-gradient-to-b from-[#1a3338] via-[#121212] to-[#121212]'
               : ''
           }`}
         >
+          {(detailLoading || selectedCollection) && renderMobileStatusBarScrim('-mx-4 sm:-mx-6')}
           {detailLoading ? (
-            <div className="max-w-3xl mx-auto space-y-5">
+            <div className="max-w-3xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-5">
               <button
                 type="button"
                 onClick={() => {
@@ -8073,7 +8084,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               </div>
             </div>
           ) : selectedCollection ? (
-            <div className="max-w-4xl mx-auto space-y-5">
+            <div className="max-w-4xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-5">
               <button
                 type="button"
                 onClick={() => {
@@ -9129,9 +9140,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Admin-Only Status of All Users Dashboard (Visible ONLY to meakramiyi@gmail.com) */}
       {showAdminUsersView && user && isAdminEmail(user.email) && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#133828] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#133828] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
-          <div className="max-w-4xl mx-auto space-y-5">
+          {renderMobileStatusBarScrim()}
+          <div className="max-w-4xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-5">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-3">
                 <button
@@ -9451,9 +9463,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Spotify-Style User Profile Inline View */}
       {showProfileView && user && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#2b3a42] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#2b3a42] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
-          <div className="max-w-4xl mx-auto space-y-6">
+          {renderMobileStatusBarScrim()}
+          <div className="max-w-4xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-6">
             <button
               type="button"
               onClick={() => setShowProfileView(false)}
@@ -9702,9 +9715,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Public Profile View (/@username) & Follow / Public Playlists */}
       {(publicProfileLoading || publicProfile || publicProfileError) && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1f3b3d] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1f3b3d] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
-          <div className="max-w-4xl mx-auto space-y-6">
+          {renderMobileStatusBarScrim()}
+          <div className="max-w-4xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-6">
             <button
               type="button"
               onClick={() => {
@@ -9876,9 +9890,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Offline Downloaded Songs View */}
       {showDownloadedView && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-emerald-950 via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-emerald-950 via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
-          <div className="max-w-4xl mx-auto space-y-6">
+          {renderMobileStatusBarScrim()}
+          <div className="max-w-4xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-6">
             <button
               type="button"
               onClick={() => setShowDownloadedView(false)}
@@ -10023,9 +10038,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Spotify-Style Liked Songs Inline Center View */}
       {showLikedView && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#3b208c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#3b208c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
-          <div className="max-w-4xl mx-auto space-y-6">
+          {renderMobileStatusBarScrim()}
+          <div className="max-w-4xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-6">
             <button
               type="button"
               onClick={() => setShowLikedView(false)}
@@ -10128,9 +10144,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Spotify-Style "Show all" Expanded Grid View */}
       {expandedShelf && !activeCustomPlaylist && !showLikedView && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1a2a2c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1a2a2c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
-          <div className="max-w-5xl mx-auto space-y-5">
+          {renderMobileStatusBarScrim('-mx-4 sm:-mx-6')}
+          <div className="max-w-5xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-5">
             <div className="flex items-center gap-3">
               <button
                 type="button"
@@ -10612,9 +10629,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Shared Playlist Deep-Link View */}
       {sharedPlaylistView && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1e3a4a] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1e3a4a] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
-          <div className="max-w-3xl mx-auto space-y-5">
+          {renderMobileStatusBarScrim()}
+          <div className="max-w-3xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-5">
             <button
               type="button"
               onClick={() => setSharedPlaylistView(null)}
@@ -10730,9 +10748,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Pic-1 Spotify Playlist Detail View (Full-width Center Panel Proportions) */}
       {activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#175c67] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-6 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#175c67] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-6 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
-          <div className="w-full space-y-5">
+          {renderMobileStatusBarScrim('-mx-4 sm:-mx-6')}
+          <div className="w-full pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-5">
             <div className="flex items-end gap-4 sm:gap-6 pt-1">
               {/* 192x192px Spotify Cover with auto 2x2 collage or custom photo */}
               <button
