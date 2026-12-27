@@ -3592,7 +3592,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 : '44px',
           } as React.CSSProperties
         }
-        className={`lg:fixed lg:inset-0 lg:pt-16 lg:h-screen lg:overflow-hidden lg:bg-black lg:p-2 lg:flex lg:gap-2 ${
+        className={`lg:fixed lg:top-16 lg:inset-x-0 lg:bottom-0 lg:overflow-hidden lg:bg-black lg:p-2 lg:flex lg:gap-2 ${
           hasActiveTrack || hasBottomBanner ? 'lg:pb-[76px]' : 'lg:pb-2'
         }`}
       >
@@ -3957,10 +3957,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         </div>
 
         {/* Center Main Feed Panel (#121212) */}
-        <div className="contents lg:flex lg:flex-1 lg:min-w-0 lg:h-full lg:rounded-lg lg:bg-[#121212] lg:overflow-hidden lg:flex-col">
+        <div className="contents lg:relative lg:flex lg:flex-1 lg:min-w-0 lg:h-full lg:rounded-lg lg:bg-[#121212] lg:overflow-hidden lg:flex-col">
         <div
           ref={scrollContainerRef}
-          className="fixed inset-x-0 top-0 pt-[var(--tm-mobile-header-h)] bottom-0 [@media(max-height:500px)]:top-0 [@media(max-height:500px)]:pt-[var(--tm-mobile-header-h)] z-20 lg:static lg:pt-0 lg:flex-1 lg:min-h-0 bg-[#121212] overflow-y-auto overflow-x-hidden no-scrollbar lg:scrollbar-auto relative"
+          className="fixed inset-x-0 top-0 pt-[var(--tm-mobile-header-h)] bottom-0 [@media(max-height:500px)]:top-0 [@media(max-height:500px)]:pt-[var(--tm-mobile-header-h)] z-20 lg:z-auto lg:relative lg:pt-0 lg:flex-1 lg:min-h-0 bg-[#121212] overflow-y-auto overflow-x-hidden no-scrollbar lg:scrollbar-auto"
         >
           {/* Ambient Spotify-style Top Gradient Tint (Smoothly adapts when hovering Quick-Picks) */}
           <div
