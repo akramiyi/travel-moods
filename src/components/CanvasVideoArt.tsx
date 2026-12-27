@@ -9,7 +9,9 @@ interface CanvasVideoArtProps {
   isPlaying: boolean;
   alt?: string;
   className?: string;
+  showFallbackImg?: boolean;
   onClick?: () => void;
+  onVideoReadyChange?: (ready: boolean) => void;
 }
 
 export const CanvasVideoArt: React.FC<CanvasVideoArtProps> = ({
@@ -18,7 +20,9 @@ export const CanvasVideoArt: React.FC<CanvasVideoArtProps> = ({
   isPlaying,
   alt,
   className = 'w-full h-full object-cover',
+  showFallbackImg = true,
   onClick,
+  onVideoReadyChange,
 }) => {
   const [canvasUrl, setCanvasUrl] = useState<string | null>(null);
   const [usedProxy, setUsedProxy] = useState(false);
@@ -56,6 +60,10 @@ export const CanvasVideoArt: React.FC<CanvasVideoArtProps> = ({
         ? buildProxyStreamUrl(canvasUrl) || null
         : canvasUrl
       : null;
+
+  useEffect(() => {
+    onVideoReadyChange?.(Boolean(isVisible && activeVideoSrc && videoReady && !videoFailed));
+  }, [isVisible, activeVideoSrc, videoReady, videoFailed, onVideoReadyChange]);
 
   const syncPlayback = () => {
     const el = videoRef.current;
@@ -113,19 +121,21 @@ export const CanvasVideoArt: React.FC<CanvasVideoArtProps> = ({
 
   return (
     <div className="relative w-full h-full">
-      <img
-        src={coverSrc}
-        alt={alt || track.title}
-        referrerPolicy="no-referrer"
-        onClick={onClick}
-        className={className}
-      />
+      {showFallbackImg && (
+        <img
+          src={coverSrc}
+          alt={alt || track.title}
+          referrerPolicy="no-referrer"
+          onClick={onClick}
+          className={className}
+        />
+      )}
       {activeVideoSrc && (
         <video
           ref={videoRef}
           key={`${track.id}:${activeVideoSrc}`}
           src={activeVideoSrc}
-          poster={coverSrc}
+          poster={showFallbackImg ? coverSrc : undefined}
           autoPlay={isPlaying}
           loop
           muted

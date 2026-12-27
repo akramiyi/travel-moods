@@ -574,7 +574,7 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
         {creatingNew && (
           <form
             onSubmit={handleMobileCreateNamedPlaylist}
-            className="fixed inset-0 z-[130] bg-gradient-to-b from-[#4a4a4a] via-[#2b2b2b] to-[#1a1a1a] flex flex-col items-center justify-center px-8 gap-8"
+            className="fixed inset-0 z-[130] bg-gradient-to-b from-[#4a4a4a] via-[#2b2b2b] to-[#1a1a1a] flex flex-col items-center justify-center px-8 pt-[max(1rem,var(--tm-safe-top))] pb-[max(1rem,var(--tm-safe-bottom))] gap-8"
           >
             <h3 className="text-xl font-black text-white text-center">
               Give your playlist a name

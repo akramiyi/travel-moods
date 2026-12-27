@@ -106,7 +106,7 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-6"
+      className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 pt-[max(0.75rem,var(--tm-safe-top))] pb-[max(0.75rem,var(--tm-safe-bottom))]"
     >
       <div
         onClick={(e) => e.stopPropagation()}

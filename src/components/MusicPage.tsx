@@ -2828,8 +2828,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const renderMobileStatusBarScrim = (edgeClass = '-mx-4 sm:-mx-8') => (
     <div
       aria-hidden="true"
-      className={`lg:hidden sticky top-0 z-30 h-[var(--tm-safe-top)] -mb-[var(--tm-safe-top)] ${edgeClass} bg-gradient-to-b from-black/85 via-black/45 to-transparent pointer-events-none`}
-    />
+      className={`lg:hidden sticky top-0 z-40 h-[var(--tm-safe-top)] -mb-[var(--tm-safe-top)] ${edgeClass} pointer-events-none`}
+    >
+      <div className="h-[var(--tm-safe-top)] w-full bg-[#121212]" />
+      <div className="h-3 w-full bg-gradient-to-b from-[#121212]/90 to-transparent" />
+    </div>
   );
 
   const popularSongs = useMemo(() => {
@@ -4717,9 +4720,41 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         <div className="contents lg:relative lg:flex lg:flex-1 lg:min-w-0 lg:h-full lg:rounded-lg lg:bg-[#121212] lg:overflow-hidden lg:flex-col">
         <div
           ref={scrollContainerRef}
-          className="fixed inset-x-0 top-0 pt-[max(0.55rem,var(--tm-safe-top))] bottom-0 [@media(max-height:500px)]:top-0 [@media(max-height:500px)]:pt-[max(0.35rem,var(--tm-safe-top))] z-20 lg:z-auto lg:relative lg:pt-0 lg:flex-1 lg:min-h-0 bg-[#121212] overflow-y-auto overflow-x-hidden no-scrollbar lg:scrollbar-auto"
+          className={`fixed inset-x-0 top-0 bottom-0 z-20 lg:z-auto lg:relative lg:pt-0 lg:flex-1 lg:min-h-0 bg-[#121212] overflow-y-auto overflow-x-hidden no-scrollbar lg:scrollbar-auto ${
+            activeQuery
+              ? 'pt-[max(0.55rem,var(--tm-safe-top))] [@media(max-height:500px)]:pt-[max(0.35rem,var(--tm-safe-top))]'
+              : 'pt-0'
+          }`}
         >
-          {renderMobileStatusBarScrim('')}
+          {activeQuery && renderMobileStatusBarScrim('')}
+          {/* Mobile Home Sticky Header (Opaque Safe-Area Shield + Avatar + Green Chips, Matches Spotify Mobile) */}
+          {!activeQuery && (
+            <div className="flex lg:hidden sticky top-0 z-30 bg-[#121212] pt-[calc(max(8px,var(--tm-safe-top))+4px)] [@media(max-height:500px)]:pt-[max(4px,var(--tm-safe-top))] pb-2.5 px-3.5 items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap">
+              {renderMobileAvatarButton()}
+              {[
+                { id: 'all', label: 'All' },
+                { id: 'romance', label: 'Romance' },
+                { id: 'party', label: 'Party' },
+                { id: 'lofi', label: 'Lo-Fi' },
+                { id: 'sad', label: 'Sad' },
+                { id: 'workout', label: 'Workout' },
+                { id: 'retro', label: 'Retro' },
+              ].map((chip) => (
+                <button
+                  key={`mob-chip-${chip.id}`}
+                  type="button"
+                  onClick={() => setSelectedVibe(chip.id)}
+                  className={`h-8 px-3.5 rounded-full text-[13px] shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer active:scale-95 [-webkit-tap-highlight-color:transparent] ${
+                    selectedVibe === chip.id
+                      ? 'bg-[#1ed760] text-black font-bold'
+                      : 'bg-[#232323] text-white font-medium hover:bg-[#2a2a2a]'
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          )}
           {/* Spotify-Style Ambient Top Backdrop (muted charcoal at rest -> smooth 1s ease color fade on Quick-Pick hover) */}
           <div
             data-tm-home-ambient="true"
@@ -4739,7 +4774,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             />
           </div>
           <div
-            className={`relative z-10 max-w-[1600px] mx-auto px-3.5 sm:px-6 lg:px-10 pt-3.5 sm:pt-4 ${
+            className={`relative z-10 max-w-[1600px] mx-auto px-3.5 sm:px-6 lg:px-10 pt-2 lg:pt-4 ${
               hasBottomBanner ? 'pb-[calc(var(--tm-content-pb)+68px)]' : 'pb-[var(--tm-content-pb)]'
             } lg:pb-10 space-y-5 ${
               showLikedView ||
@@ -4758,56 +4793,34 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 : ''
             }`}
           >
-        {/* Home Header: Spotify Mobile Pic 1 (Left Avatar + Green Active Filter Chips) + Desktop Filter Chips */}
+        {/* Home Header: Desktop Filter Chips (Mobile Sticky Header lives directly above so scroll never clips status bar) */}
         <div className="space-y-4">
-          {!activeQuery && (() => {
-            const HOME_FILTER_CHIPS = [
-              { id: 'all', label: 'All' },
-              { id: 'romance', label: 'Romance' },
-              { id: 'party', label: 'Party' },
-              { id: 'lofi', label: 'Lo-Fi' },
-              { id: 'sad', label: 'Sad' },
-              { id: 'workout', label: 'Workout' },
-              { id: 'retro', label: 'Retro' },
-            ];
-            return (
-              <>
-                <div className="flex lg:hidden items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap -mx-3.5 px-3.5 pb-1">
-                  {renderMobileAvatarButton()}
-                  {HOME_FILTER_CHIPS.map((chip) => (
-                    <button
-                      key={`mob-chip-${chip.id}`}
-                      type="button"
-                      onClick={() => setSelectedVibe(chip.id)}
-                      className={`h-8 px-3.5 rounded-full text-[13px] shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer active:scale-95 [-webkit-tap-highlight-color:transparent] ${
-                        selectedVibe === chip.id
-                          ? 'bg-[#1ed760] text-black font-bold'
-                          : 'bg-[#232323] text-white font-medium hover:bg-[#2a2a2a]'
-                      }`}
-                    >
-                      {chip.label}
-                    </button>
-                  ))}
-                </div>
-                <div className="hidden lg:flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap pb-1">
-                  {HOME_FILTER_CHIPS.map((chip) => (
-                    <button
-                      key={`desk-chip-${chip.id}`}
-                      type="button"
-                      onClick={() => setSelectedVibe(chip.id)}
-                      className={`h-8 px-3 rounded-full text-sm shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer ${
-                        selectedVibe === chip.id
-                          ? 'bg-white text-black font-semibold'
-                          : 'bg-white/10 text-white font-normal hover:bg-white/[0.18]'
-                      }`}
-                    >
-                      {chip.label}
-                    </button>
-                  ))}
-                </div>
-              </>
-            );
-          })()}
+          {!activeQuery && (
+            <div className="hidden lg:flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap pb-1">
+              {[
+                { id: 'all', label: 'All' },
+                { id: 'romance', label: 'Romance' },
+                { id: 'party', label: 'Party' },
+                { id: 'lofi', label: 'Lo-Fi' },
+                { id: 'sad', label: 'Sad' },
+                { id: 'workout', label: 'Workout' },
+                { id: 'retro', label: 'Retro' },
+              ].map((chip) => (
+                <button
+                  key={`desk-chip-${chip.id}`}
+                  type="button"
+                  onClick={() => setSelectedVibe(chip.id)}
+                  className={`h-8 px-3 rounded-full text-sm shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer ${
+                    selectedVibe === chip.id
+                      ? 'bg-white text-black font-semibold'
+                      : 'bg-white/10 text-white font-normal hover:bg-white/[0.18]'
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           {errorMsg && (
             <div className="p-3 rounded-xl bg-amber-950/50 border border-amber-500/35 text-xs text-amber-200 flex items-center justify-between gap-2">
@@ -6915,61 +6928,62 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Spotify-Style Dedicated Search Tab Overlay */}
       {bottomNav === 'search' && !activeCustomPlaylist && (
         <div className="lg:hidden fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)]">
-          {renderMobileStatusBarScrim()}
-          <div className="max-w-4xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] space-y-5">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                {renderMobileAvatarButton()}
-                <h2 className="text-[22px] font-black text-white tracking-tight truncate">Search</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => searchInputRef.current?.focus()}
-                aria-label="Focus search input"
-                title="Search songs, artists, albums"
-                className="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
-              >
-                <Camera className="w-6 h-6 stroke-[1.8]" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSearch} className="relative">
-              <Search className="w-5 h-5 text-black/75 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                ref={searchInputRef}
-                id="music-page-search"
-                name="musicSearch"
-                type="text"
-                autoComplete="off"
-                spellCheck={false}
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="What do you want to listen to?"
-                className="w-full bg-white text-black placeholder:text-neutral-600 font-semibold rounded-lg pl-11 pr-20 py-3 text-sm focus:outline-none shadow-lg"
-              />
-              <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+          <div className="max-w-4xl mx-auto space-y-4">
+            <div className="sticky top-0 z-30 bg-[#121212] -mx-4 sm:-mx-8 px-4 sm:px-8 pt-[calc(max(8px,var(--tm-safe-top))+4px)] pb-3 space-y-3.5 border-b border-white/[0.04]">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  {renderMobileAvatarButton()}
+                  <h2 className="text-[22px] font-black text-white tracking-tight truncate">Search</h2>
+                </div>
                 <button
                   type="button"
-                  onClick={handleVoiceSearch}
-                  aria-label="Voice search"
-                  className={`p-1.5 rounded-full cursor-pointer ${
-                    isListeningVoice ? 'bg-[#1ed760] text-black animate-pulse' : 'text-black/70 hover:text-black'
-                  }`}
+                  onClick={() => searchInputRef.current?.focus()}
+                  aria-label="Focus search input"
+                  title="Search songs, artists, albums"
+                  className="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
                 >
-                  <Mic className="w-4 h-4" />
+                  <Camera className="w-6 h-6 stroke-[1.8]" />
                 </button>
-                {searchInput && (
+              </div>
+
+              <form onSubmit={handleSearch} className="relative">
+                <Search className="w-5 h-5 text-black/75 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  ref={searchInputRef}
+                  id="music-page-search"
+                  name="musicSearch"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="What do you want to listen to?"
+                  className="w-full bg-white text-black placeholder:text-neutral-600 font-semibold rounded-lg pl-11 pr-20 py-3 text-sm focus:outline-none shadow-lg"
+                />
+                <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
                   <button
                     type="button"
-                    aria-label="Clear search"
-                    onClick={clearSearch}
-                    className="p-1 rounded-full text-black/60 hover:text-black cursor-pointer"
+                    onClick={handleVoiceSearch}
+                    aria-label="Voice search"
+                    className={`p-1.5 rounded-full cursor-pointer ${
+                      isListeningVoice ? 'bg-[#1ed760] text-black animate-pulse' : 'text-black/70 hover:text-black'
+                    }`}
                   >
-                    <X className="w-4 h-4" />
+                    <Mic className="w-4 h-4" />
                   </button>
-                )}
-              </div>
-            </form>
+                  {searchInput && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={clearSearch}
+                      className="p-1 rounded-full text-black/60 hover:text-black cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </form>
+            </div>
 
             {activeQuery ? (
               <div className="space-y-3">
@@ -7307,117 +7321,118 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Spotify-Style Your Library View Overlay */}
       {bottomNav === 'library' && !activeCustomPlaylist && (
         <div className="lg:hidden fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)]">
-          {renderMobileStatusBarScrim()}
-          <div className="max-w-4xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] space-y-3.5">
-            {/* Top Header Row: Avatar + Title + Recents / Search / Create(+) */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-3 min-w-0">
-                {renderMobileAvatarButton()}
-                <h2 className="text-[22px] font-black text-white tracking-tight truncate">
-                  Your Library
-                </h2>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setExpandedShelf('recent')}
-                  aria-label="Recently played"
-                  title="Recently played"
-                  className="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
-                >
-                  <History className="w-5 h-5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLibrarySearchOpen((prev) => {
-                      if (prev) setLibrarySearchText('');
-                      return !prev;
-                    });
-                  }}
-                  aria-label="Search in Your Library"
-                  title="Search in Your Library"
-                  className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-colors [-webkit-tap-highlight-color:transparent] ${
-                    librarySearchOpen ? 'bg-white/15 text-[#1ed760]' : 'hover:bg-white/10 text-white'
-                  }`}
-                >
-                  <Search className="w-5 h-5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowCreateSheet((p) => !p)}
-                  aria-label="Create playlist"
-                  title="Create playlist"
-                  className="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
-                >
-                  <Plus className="w-6 h-6" />
-                </button>
-              </div>
-            </div>
-
-            {librarySearchOpen && (
-              <div className="relative">
-                <Search className="w-4 h-4 text-[#b3b3b3] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  autoFocus
-                  value={librarySearchText}
-                  onChange={(e) => setLibrarySearchText(e.target.value)}
-                  placeholder="Find in Your Library..."
-                  className="w-full rounded-lg bg-[#242424] text-sm text-white placeholder:text-[#b3b3b3] pl-9 pr-9 py-2.5 focus:outline-none focus:ring-1 focus:ring-white/30"
-                />
-                {librarySearchText && (
+          <div className="max-w-4xl mx-auto space-y-3.5">
+            <div className="sticky top-0 z-30 bg-[#121212] -mx-4 sm:-mx-8 px-4 sm:px-8 pt-[calc(max(8px,var(--tm-safe-top))+4px)] pb-2.5 space-y-3 border-b border-white/[0.04]">
+              {/* Top Header Row: Avatar + Title + Recents / Search / Create(+) */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-3 min-w-0">
+                  {renderMobileAvatarButton()}
+                  <h2 className="text-[22px] font-black text-white tracking-tight truncate">
+                    Your Library
+                  </h2>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setLibrarySearchText('')}
-                    aria-label="Clear library search"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#b3b3b3] hover:text-white cursor-pointer"
+                    onClick={() => setExpandedShelf('recent')}
+                    aria-label="Recently played"
+                    title="Recently played"
+                    className="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
                   >
-                    <X className="w-4 h-4" />
+                    <History className="w-5 h-5" />
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLibrarySearchOpen((prev) => {
+                        if (prev) setLibrarySearchText('');
+                        return !prev;
+                      });
+                    }}
+                    aria-label="Search in Your Library"
+                    title="Search in Your Library"
+                    className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-colors [-webkit-tap-highlight-color:transparent] ${
+                      librarySearchOpen ? 'bg-white/15 text-[#1ed760]' : 'hover:bg-white/10 text-white'
+                    }`}
+                  >
+                    <Search className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateSheet((p) => !p)}
+                    aria-label="Create playlist"
+                    title="Create playlist"
+                    className="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
+                  >
+                    <Plus className="w-6 h-6" />
+                  </button>
+                </div>
+              </div>
+
+              {librarySearchOpen && (
+                <div className="relative">
+                  <Search className="w-4 h-4 text-[#b3b3b3] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={librarySearchText}
+                    onChange={(e) => setLibrarySearchText(e.target.value)}
+                    placeholder="Find in Your Library..."
+                    className="w-full rounded-lg bg-[#242424] text-sm text-white placeholder:text-[#b3b3b3] pl-9 pr-9 py-2.5 focus:outline-none focus:ring-1 focus:ring-white/30"
+                  />
+                  {librarySearchText && (
+                    <button
+                      type="button"
+                      onClick={() => setLibrarySearchText('')}
+                      aria-label="Clear library search"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#b3b3b3] hover:text-white cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Spotify Library Filter Pills */}
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                {libraryFilter !== 'all' ? (
+                  <>
+                    <button
+                      type="button"
+                      aria-label="Reset filter"
+                      onClick={() => setLibraryFilter('all')}
+                      className="w-8 h-8 rounded-full bg-[#242424] hover:bg-[#333333] text-white flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLibraryFilter('all')}
+                      className="px-3.5 py-1.5 rounded-full text-xs bg-white text-black font-bold shrink-0 capitalize cursor-pointer [-webkit-tap-highlight-color:transparent]"
+                    >
+                      {libraryFilter}
+                    </button>
+                  </>
+                ) : (
+                  (
+                    [
+                      { id: 'playlists', label: 'Playlists' },
+                      { id: 'albums', label: 'Albums' },
+                      { id: 'artists', label: 'Artists' },
+                      { id: 'downloaded', label: 'Downloaded' },
+                    ] as const
+                  ).map((chip) => (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setLibraryFilter(chip.id)}
+                      className="px-3.5 py-1.5 rounded-full text-xs shrink-0 transition-colors cursor-pointer [-webkit-tap-highlight-color:transparent] bg-[#232323] text-white font-normal hover:bg-[#2a2a2a]"
+                    >
+                      {chip.label}
+                    </button>
+                  ))
                 )}
               </div>
-            )}
-
-            {/* Spotify Library Filter Pills */}
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-              {libraryFilter !== 'all' ? (
-                <>
-                  <button
-                    type="button"
-                    aria-label="Reset filter"
-                    onClick={() => setLibraryFilter('all')}
-                    className="w-8 h-8 rounded-full bg-[#242424] hover:bg-[#333333] text-white flex items-center justify-center shrink-0 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLibraryFilter('all')}
-                    className="px-3.5 py-1.5 rounded-full text-xs bg-white text-black font-bold shrink-0 capitalize cursor-pointer [-webkit-tap-highlight-color:transparent]"
-                  >
-                    {libraryFilter}
-                  </button>
-                </>
-              ) : (
-                (
-                  [
-                    { id: 'playlists', label: 'Playlists' },
-                    { id: 'albums', label: 'Albums' },
-                    { id: 'artists', label: 'Artists' },
-                    { id: 'downloaded', label: 'Downloaded' },
-                  ] as const
-                ).map((chip) => (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    onClick={() => setLibraryFilter(chip.id)}
-                    className="px-3.5 py-1.5 rounded-full text-xs shrink-0 transition-colors cursor-pointer [-webkit-tap-highlight-color:transparent] bg-[#232323] text-white font-normal hover:bg-[#2a2a2a]"
-                  >
-                    {chip.label}
-                  </button>
-                ))
-              )}
             </div>
 
             {/* Sort Trigger + Grid/List Toggle Row */}
@@ -7707,7 +7722,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#2a1f45] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
           >
             {renderMobileStatusBarScrim()}
-            <div className="max-w-3xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-5">
+            <div className="max-w-3xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-5">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <button
@@ -8069,7 +8084,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         >
           {(detailLoading || selectedCollection) && renderMobileStatusBarScrim('-mx-4 sm:-mx-6')}
           {detailLoading ? (
-            <div className="max-w-3xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-5">
+            <div className="max-w-3xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-5">
               <button
                 type="button"
                 onClick={() => {
@@ -8088,7 +8103,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               </div>
             </div>
           ) : selectedCollection ? (
-            <div className="max-w-4xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-5">
+            <div className="max-w-4xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-5">
               <button
                 type="button"
                 onClick={() => {
@@ -8267,10 +8282,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 <div
                   data-artist-sticky-header="true"
                   style={{
-                    backgroundColor: artistCoverPalette.ambientHex || '#202024',
-                    backgroundImage: 'linear-gradient(rgba(0,0,0,0.45), rgba(0,0,0,0.45))',
+                    backgroundColor: artistCoverPalette.ambientHex || '#18181b',
+                    backgroundImage: 'linear-gradient(rgba(18,18,18,0.88), rgba(18,18,18,0.88))',
                   }}
-                  className={`sticky top-0 z-30 min-h-[calc(60px+var(--tm-safe-top))] lg:min-h-16 lg:h-16 -mb-[calc(60px+var(--tm-safe-top))] lg:-mb-16 pt-[max(0.45rem,var(--tm-safe-top))] pb-2 lg:py-0 px-4 sm:px-6 flex items-center gap-3.5 transition-opacity duration-200 ${
+                  className={`sticky top-0 z-40 min-h-[calc(60px+var(--tm-safe-top))] lg:min-h-16 lg:h-16 -mb-[calc(60px+var(--tm-safe-top))] lg:-mb-16 pt-[calc(max(8px,var(--tm-safe-top))+6px)] pb-2.5 lg:py-0 px-4 sm:px-6 flex items-center gap-3.5 transition-opacity duration-200 ${
                     showStickyHeader
                       ? 'opacity-100 pointer-events-auto shadow-[0_8px_24px_rgba(0,0,0,0.55)]'
                       : 'opacity-0 pointer-events-none'
@@ -8341,7 +8356,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   />
 
                   {/* Top Back Navigation Control */}
-                  <div className="relative z-10 px-4 sm:px-6 pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-4 flex items-center justify-between">
+                  <div className="relative z-10 px-4 sm:px-6 pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-4 flex items-center justify-between">
                     <button
                       type="button"
                       onClick={() => {
@@ -9147,7 +9162,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#133828] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           {renderMobileStatusBarScrim()}
-          <div className="max-w-4xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-5">
+          <div className="max-w-4xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-5">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-3">
                 <button
@@ -9470,7 +9485,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#2b3a42] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           {renderMobileStatusBarScrim()}
-          <div className="max-w-4xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-6">
+          <div className="max-w-4xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-6">
             <button
               type="button"
               onClick={() => setShowProfileView(false)}
@@ -9722,7 +9737,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1f3b3d] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           {renderMobileStatusBarScrim()}
-          <div className="max-w-4xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-6">
+          <div className="max-w-4xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-6">
             <button
               type="button"
               onClick={() => {
@@ -9897,7 +9912,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-emerald-950 via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           {renderMobileStatusBarScrim()}
-          <div className="max-w-4xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-6">
+          <div className="max-w-4xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-6">
             <button
               type="button"
               onClick={() => setShowDownloadedView(false)}
@@ -10045,7 +10060,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#3b208c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           {renderMobileStatusBarScrim()}
-          <div className="max-w-4xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-6">
+          <div className="max-w-4xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-6">
             <button
               type="button"
               onClick={() => setShowLikedView(false)}
@@ -10151,7 +10166,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1a2a2c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           {renderMobileStatusBarScrim('-mx-4 sm:-mx-6')}
-          <div className="max-w-5xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-5">
+          <div className="max-w-5xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-5">
             <div className="flex items-center gap-3">
               <button
                 type="button"
@@ -10636,7 +10651,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1e3a4a] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           {renderMobileStatusBarScrim()}
-          <div className="max-w-3xl mx-auto pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-5">
+          <div className="max-w-3xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-5">
             <button
               type="button"
               onClick={() => setSharedPlaylistView(null)}
@@ -10686,34 +10701,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         setCustomPlaylists((prev) => [created, ...prev]);
                         setSharedPlaylistView(null);
                         setActivePlaylistId(created.id);
-                      }
-                    }}
-                    className="px-4 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
-                  >
-                    Save to My Library
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {sharedPlaylistView.loading ? (
-              <div className="py-12 text-center text-sm text-[#b3b3b3]">
-                Loading shared playlist tracks...
-              </div>
-            ) : sharedPlaylistView.tracks.length === 0 ? (
-              <div className="p-6 rounded-xl bg-white/5 border border-white/10 text-center text-xs text-[#b3b3b3]">
-                This shared playlist has no tracks yet.
-              </div>
-            ) : (
-              <div className="space-y-1">
-                {sharedPlaylistView.tracks.map((t, idx) => (
-                  <div
-                    key={`sh-${t.id}-${idx}`}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() =>
-                      onPlayQueue(sharedPlaylistView.tracks, idx, sharedPlaylistView.name)
-                    }
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
@@ -10755,7 +10742,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#175c67] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-6 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           {renderMobileStatusBarScrim('-mx-4 sm:-mx-6')}
-          <div className="w-full pt-[max(0.85rem,var(--tm-safe-top))] lg:pt-5 space-y-5">
+          <div className="w-full pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-5">
             <div className="flex items-end gap-4 sm:gap-6 pt-1">
               {/* 192x192px Spotify Cover with auto 2x2 collage or custom photo */}
               <button

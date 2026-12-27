@@ -491,7 +491,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[110] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-[110] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 pt-[max(1rem,var(--tm-safe-top))] pb-[max(1rem,var(--tm-safe-bottom))] overflow-y-auto"
     >
       <div
         role="dialog"

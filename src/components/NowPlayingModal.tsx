@@ -22,6 +22,7 @@ import {
   BadgeCheck,
   Gauge,
   UserRound,
+  Film,
   X,
 } from 'lucide-react';
 import { Track } from '../types';
@@ -188,6 +189,8 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const [plainLyrics, setPlainLyrics] = useState<string | null>(null);
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [showFullLyrics, setShowFullLyrics] = useState(false);
+  const [canvasEnabled, setCanvasEnabled] = useState(true);
+  const [isCanvasVideoReady, setIsCanvasVideoReady] = useState(false);
   const [romanizeLyrics, setRomanizeLyrics] = useState<boolean>(() => {
     try {
       return localStorage.getItem('travel_moods_romanize_lyrics') === 'true';
@@ -270,6 +273,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
       setShowEqOptions(false);
       setShowShareOptions(false);
       setShowFullLyrics(false);
+      setIsCanvasVideoReady(false);
       setSheetDragY(0);
       setIsDraggingSheet(false);
       setSheetAnimState('idle');
@@ -303,7 +307,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     measure();
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
-  }, [isOpen]);
+  }, [isOpen, isCanvasVideoReady, canvasEnabled]);
 
   // Reset poster carousel smoothly whenever track changes
   useEffect(() => {
@@ -313,6 +317,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     setPosterDragX(0);
     setShowAllCredits(false);
     setExpandBio(false);
+    setIsCanvasVideoReady(false);
     const raf = window.requestAnimationFrame(() => {
       setPosterSuppressAnim(false);
     });
@@ -777,6 +782,10 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
       ? rawBio
       : `${primaryArtistName} is featured on "${track.album || track.title}". Listen to top songs, playlists, and curated mixes ad-free on Travel Moods.`;
 
+  const showFullScreenCanvas = Boolean(isOpen && canvasEnabled && isCanvasVideoReady);
+  const displayScrubCurrent =
+    scrubPreviewPct !== null && duration > 0 ? (scrubPreviewPct / 100) * duration : currentTime;
+
   const isSheetTransformed = sheetAnimState !== 'idle' || sheetDragY > 0;
   const sheetTranslate =
     sheetAnimState === 'entering'
@@ -788,7 +797,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   return (
     <div
       ref={sheetRef}
-      onScroll={(e) => setIsScrolledPastHero(e.currentTarget.scrollTop > 320)}
+      onScroll={(e) => setIsScrolledPastHero(e.currentTarget.scrollTop > 260)}
       className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden overscroll-none text-white no-scrollbar"
       style={{
         background: `linear-gradient(180deg, ${coverPalette.primaryHex} 0%, ${coverPalette.ambientHex} 38%, #121212 64%, #0b0b0b 100%)`,
@@ -804,7 +813,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
       {/* Top Android Status Bar Scrim when scrolled */}
       <div
         aria-hidden="true"
-        className="lg:hidden sticky top-0 inset-x-0 z-20 h-[var(--tm-safe-top)] -mb-[var(--tm-safe-top)] bg-gradient-to-b from-black/75 via-black/35 to-transparent pointer-events-none"
+        className="lg:hidden sticky top-0 inset-x-0 z-20 h-[var(--tm-safe-top)] -mb-[var(--tm-safe-top)] bg-gradient-to-b from-black/80 via-black/45 to-transparent pointer-events-none"
       />
 
       {/* Sticky Scrolled Top Transport Bar (Exact Spotify Pics 5 & 6 when scrolling Lyrics/About/Credits) */}
@@ -871,384 +880,488 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         </div>
       </div>
 
-      <div className="max-w-lg mx-auto px-5 pt-[calc(max(10px,var(--tm-safe-top))+14px)] pb-[max(2.25rem,var(--tm-safe-bottom))] space-y-5">
-        {/* Top Bar (Pull down anywhere here or at scrollTop=0 to dismiss) */}
-        <div
-          ref={headerDragZoneRef}
-          className="flex items-center justify-between gap-3 py-1"
-        >
-          <button
-            type="button"
-            onClick={animateCloseDown}
-            aria-label="Close Now Playing"
-            className="p-2 -ml-2 rounded-full hover:bg-white/10 transition-colors cursor-pointer text-white"
-          >
-            <ChevronDown className="w-6 h-6" />
-          </button>
-          <div className="text-center min-w-0 flex-1 select-none">
-            <p className="text-[11px] font-medium tracking-wide text-white/75 truncate">
-              Playing from Album
-            </p>
-            <p className="text-xs font-bold text-white truncate">
-              {track.album || 'Travel Moods'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowMoreSheet(true)}
-            aria-label="More options"
-            className="p-2 -mr-2 rounded-full hover:bg-white/10 transition-colors cursor-pointer text-white"
-            title="More options (EQ, Speed, Crossfade, Download)"
-          >
-            <MoreVertical className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Interactive Horizontal Poster Carousel (Swipe left/right shows Prev/Next poster sliding in; NO arrow overlay buttons!) */}
-        <div
-          ref={posterStageRef}
-          className="relative w-full overflow-hidden rounded-xl select-none touch-pan-y"
-        >
+      {/* Upper Now Playing Hero (Full-Bleed Spotify Canvas Video Stage when available, or Classic Poster Carousel) */}
+      <div className="relative w-full overflow-hidden">
+        {isOpen && canvasEnabled && (
           <div
-            className="flex items-center"
-            style={{
-              gap: `${slideGap}px`,
-              width: `${stride * 3}px`,
-              transform: `translate3d(${carouselOffsetX}px, 0, 0)`,
-              transition: posterSuppressAnim
-                ? 'none'
-                : posterAnimating
-                ? 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1)'
-                : 'none',
-              willChange: 'transform',
-            }}
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-500 ${
+              showFullScreenCanvas ? 'opacity-100' : 'opacity-0'
+            }`}
           >
-            {/* Slide 0: Previous Track Poster */}
-            <div
-              style={{ width: `${posterWidth}px`, height: `${posterWidth}px` }}
-              className="shrink-0 rounded-xl overflow-hidden shadow-2xl bg-[#181818]"
-            >
-              {prevTrack ? (
-                <img
-                  src={prevTrack.coverUrl || '/pwa-512x512.png'}
-                  alt={prevTrack.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <div className="w-full h-full bg-white/5" />
-              )}
-            </div>
-
-            {/* Slide 1: Active Track Poster / Canvas */}
-            <div
-              style={{ width: `${posterWidth}px`, height: `${posterWidth}px` }}
-              className="shrink-0 rounded-xl overflow-hidden shadow-[0_18px_45px_rgba(0,0,0,0.55)] bg-black/30"
-            >
-              <CanvasVideoArt
-                track={track}
-                isVisible={isOpen}
-                isPlaying={isPlaying}
-                alt={track.title}
-                className="w-full h-full object-cover"
-              />
-            </div>
-
-            {/* Slide 2: Next Track Poster */}
-            <div
-              style={{ width: `${posterWidth}px`, height: `${posterWidth}px` }}
-              className="shrink-0 rounded-xl overflow-hidden shadow-2xl bg-[#181818]"
-            >
-              {nextTrack ? (
-                <img
-                  src={nextTrack.coverUrl || '/pwa-512x512.png'}
-                  alt={nextTrack.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <div className="w-full h-full bg-white/5" />
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Single Clean Active Live Lyric Line Below Poster (Matches Spotify Pic 3) */}
-        {displayLyricLine && (
-          <button
-            type="button"
-            onClick={() => setShowFullLyrics(true)}
-            className="w-full text-left pt-0.5 cursor-pointer group"
-          >
-            <p className="text-[15px] font-bold text-white truncate transition-opacity duration-300 group-hover:opacity-85">
-              {displayLyricLine}
-            </p>
-          </button>
-        )}
-
-        {/* Title, Artist & Circular + / Check Button */}
-        <div className="flex items-center justify-between gap-3 pt-1">
-          <div className="min-w-0 flex-1 overflow-hidden">
-            <MiniMarqueeText
-              as="h2"
-              text={track.title}
-              trackKey={`npm-${track.id}-title`}
+            <CanvasVideoArt
+              track={track}
+              isVisible={isOpen && canvasEnabled}
               isPlaying={isPlaying}
-              alwaysScroll
-              title={track.title}
-              className="text-[22px] sm:text-2xl font-bold text-white leading-tight tracking-tight"
+              showFallbackImg={false}
+              onVideoReadyChange={setIsCanvasVideoReady}
+              className="w-full h-full object-cover brightness-[0.86]"
             />
-            <MiniMarqueeText
-              as="p"
-              text={track.artist}
-              trackKey={`npm-${track.id}-artist`}
-              isPlaying={isPlaying}
-              alwaysScroll
-              title={track.artist}
-              className="text-[15px] text-white/75 mt-0.5"
+            <div className="absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-black/80 via-black/35 to-transparent" />
+            <div className="absolute inset-x-0 bottom-0 h-[62%] bg-gradient-to-t from-[#121212] via-[#121212]/78 to-transparent" />
+            <div className="absolute inset-0 bg-black/15" />
+          </div>
+        )}
+
+        <div
+          className={`relative z-10 max-w-lg mx-auto px-5 pt-[calc(max(10px,var(--tm-safe-top))+14px)] pb-5 flex flex-col ${
+            showFullScreenCanvas ? 'min-h-[min(89dvh,810px)] justify-between gap-3.5' : 'space-y-4'
+          }`}
+        >
+          {/* Top Bar (Pull down anywhere here or at scrollTop=0 to dismiss) */}
+          <div
+            ref={headerDragZoneRef}
+            className="flex items-center justify-between gap-3 py-1"
+          >
+            <button
+              type="button"
+              onClick={animateCloseDown}
+              aria-label="Close Now Playing"
+              className="p-2 -ml-2 rounded-full hover:bg-white/10 transition-colors cursor-pointer text-white"
             >
-              <ArtistLinks
-                artist={track.artist}
-                artistRefs={track.artistRefs}
-                onAfterNavigate={animateCloseDown}
+              <ChevronDown className="w-6 h-6" />
+            </button>
+            <div className="text-center min-w-0 flex-1 select-none">
+              <p className="text-[11px] font-medium tracking-wide text-white/75 truncate">
+                Playing from Album
+              </p>
+              <p className="text-xs font-bold text-white truncate">
+                {track.album || 'Travel Moods'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowMoreSheet(true)}
+              aria-label="More options"
+              className="p-2 -mr-2 rounded-full hover:bg-white/10 transition-colors cursor-pointer text-white"
+              title="More options (EQ, Speed, Crossfade, Download)"
+            >
+              <MoreVertical className="w-5 h-5" />
+            </button>
+          </div>
+
+          {/* Middle Stage: Swipeable Square Poster Carousel OR Full-Screen Canvas Open Window */}
+          <div
+            ref={posterStageRef}
+            className={
+              showFullScreenCanvas
+                ? 'relative w-full flex-1 min-h-[36dvh] select-none touch-pan-y flex items-center justify-center'
+                : 'relative w-full overflow-hidden rounded-xl select-none touch-pan-y'
+            }
+          >
+            {showFullScreenCanvas ? (
+              <div
+                aria-hidden="true"
+                className="w-full h-full"
+                style={{
+                  transform: `translate3d(${posterDragX * 0.28}px, 0, 0)`,
+                  opacity: posterDragX !== 0 ? Math.max(0.55, 1 - Math.abs(posterDragX) / 280) : 1,
+                  transition: posterAnimating ? 'transform 210ms ease-out, opacity 210ms ease-out' : 'none',
+                }}
               />
-            </MiniMarqueeText>
-          </div>
-          <button
-            type="button"
-            onClick={() => onToggleLike(track)}
-            aria-label={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
-            className={`w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer shrink-0 active:scale-95 ${
-              isLiked
-                ? 'bg-[#1ed760] text-black shadow-lg'
-                : 'border-[1.8px] border-white/80 text-white hover:border-white hover:bg-white/10'
-            }`}
-          >
-            {isLiked ? <Check className="w-5 h-5 stroke-[3]" /> : <Plus className="w-5 h-5 stroke-[2.2]" />}
-          </button>
-        </div>
-
-        {/* Seekbar (Scrub-Preview while dragging, Commit on release to prevent ExoPlayer bounce) */}
-        <div data-no-sheet-drag className="space-y-1">
-          {(() => {
-            const displayCurrent =
-              scrubPreviewPct !== null && duration > 0
-                ? (scrubPreviewPct / 100) * duration
-                : currentTime;
-            return (
-              <>
-                <ScrubSeekSlider
-                  progress={progress}
-                  onScrubStart={onScrubStart}
-                  onScrubPreviewPct={setScrubPreviewPct}
-                  onSeekCommitPct={onSeekPct}
-                  onScrubEnd={onScrubEnd}
-                  className="w-full accent-white cursor-pointer h-1.5 touch-none"
-                />
-                <div className="flex justify-between text-[11px] font-medium tabular-nums text-white/70">
-                  <span>{formatClock(displayCurrent)}</span>
-                  <span>{formatClock(duration)}</span>
-                </div>
-              </>
-            );
-          })()}
-        </div>
-
-        {/* Primary Transport Row (Exact Spotify Pic 3: Shuffle | Prev | Play/Pause | Next | Sleep Timer) */}
-        <div className="flex items-center justify-between px-1">
-          <button
-            type="button"
-            onClick={onToggleShuffle}
-            aria-label="Shuffle"
-            className={`relative p-2 rounded-full cursor-pointer transition-colors ${
-              isShuffle ? 'text-[#1ed760]' : 'text-white/85 hover:text-white'
-            }`}
-            title="Shuffle"
-          >
-            <Shuffle className="w-6 h-6" />
-            {isShuffle && (
-              <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-[#1ed760]" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={onPrev}
-            aria-label="Previous"
-            className="p-2 rounded-full text-white active:scale-90 transition-transform cursor-pointer"
-            title="Previous"
-          >
-            <SkipBack className="w-8 h-8 fill-current" />
-          </button>
-          <button
-            type="button"
-            onClick={onTogglePlay}
-            aria-label={isPlaying ? 'Pause' : 'Play'}
-            className="w-16 h-16 rounded-full bg-white text-black flex items-center justify-center shadow-xl hover:scale-105 active:scale-95 transition-transform cursor-pointer"
-            title={isPlaying ? 'Pause' : 'Play'}
-          >
-            {isBuffering ? (
-              <Loader2 className="w-7 h-7 animate-spin" />
-            ) : isPlaying ? (
-              <Pause className="w-7 h-7 fill-current" />
             ) : (
-              <Play className="w-7 h-7 fill-current ml-0.5" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={onNext}
-            aria-label="Next"
-            className="p-2 rounded-full text-white active:scale-90 transition-transform cursor-pointer"
-            title="Next"
-          >
-            <SkipForward className="w-8 h-8 fill-current" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowSleepOptions((p) => !p)}
-            aria-label="Sleep Timer"
-            className={`relative p-2 rounded-full cursor-pointer transition-colors ${
-              sleepTimerDisplay ? 'text-[#1ed760]' : 'text-white/85 hover:text-white'
-            }`}
-            title={sleepTimerDisplay ? `Sleep timer: ${sleepTimerDisplay}` : 'Sleep timer'}
-          >
-            <Timer className="w-6 h-6" />
-            {sleepTimerDisplay && (
-              <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 text-[9px] font-bold text-[#1ed760] whitespace-nowrap">
-                {sleepTimerDisplay}
-              </span>
-            )}
-          </button>
-        </div>
+              <div
+                className="flex items-center"
+                style={{
+                  gap: `${slideGap}px`,
+                  width: `${stride * 3}px`,
+                  transform: `translate3d(${carouselOffsetX}px, 0, 0)`,
+                  transition: posterSuppressAnim
+                    ? 'none'
+                    : posterAnimating
+                    ? 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1)'
+                    : 'none',
+                  willChange: 'transform',
+                }}
+              >
+                {/* Slide 0: Previous Track Poster */}
+                <div
+                  style={{ width: `${posterWidth}px`, height: `${posterWidth}px` }}
+                  className="shrink-0 rounded-xl overflow-hidden shadow-2xl bg-[#181818]"
+                >
+                  {prevTrack ? (
+                    <img
+                      src={prevTrack.coverUrl || '/pwa-512x512.png'}
+                      alt={prevTrack.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-white/5" />
+                  )}
+                </div>
 
-        {/* Minimal Bottom Accessory Row (Exact Spotify Pic 3: Left Download/Offline | Right Share + Queue) */}
-        <div className="flex items-center justify-between px-1 pt-0.5">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              disabled={isDownloadingTrack || (!downloadableUrl && !isTrackDownloadedOffline)}
-              onClick={handleDownload}
-              aria-label={isTrackDownloadedOffline ? 'Saved offline' : 'Download'}
-              className={`inline-flex items-center gap-1 p-1.5 rounded-full cursor-pointer transition-colors disabled:opacity-40 ${
-                isTrackDownloadedOffline ? 'text-[#1ed760]' : 'text-white/80 hover:text-white'
-              }`}
-              title={
-                isTrackDownloadedOffline
-                  ? 'Saved offline (tap to remove)'
-                  : isNativeQueueAvailable()
-                  ? 'Save for offline playback'
-                  : 'Download'
-              }
-            >
-              {isDownloadingTrack || downloadProgressPct !== null ? (
-                <Loader2 className="w-5 h-5 animate-spin" />
-              ) : isTrackDownloadedOffline ? (
-                <Check className="w-5 h-5 stroke-[2.6]" />
-              ) : (
-                <Download className="w-5 h-5" />
-              )}
-              {downloadProgressPct !== null && (
-                <span className="text-[11px] font-mono">{downloadProgressPct}%</span>
-              )}
-            </button>
+                {/* Slide 1: Active Track Poster */}
+                <div
+                  style={{ width: `${posterWidth}px`, height: `${posterWidth}px` }}
+                  className="shrink-0 rounded-xl overflow-hidden shadow-[0_18px_45px_rgba(0,0,0,0.55)] bg-black/30"
+                >
+                  <img
+                    src={track.coverUrl || '/pwa-512x512.png'}
+                    alt={track.title}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = '/pwa-512x512.png';
+                    }}
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+
+                {/* Slide 2: Next Track Poster */}
+                <div
+                  style={{ width: `${posterWidth}px`, height: `${posterWidth}px` }}
+                  className="shrink-0 rounded-xl overflow-hidden shadow-2xl bg-[#181818]"
+                >
+                  {nextTrack ? (
+                    <img
+                      src={nextTrack.coverUrl || '/pwa-512x512.png'}
+                      alt={nextTrack.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-white/5" />
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center gap-4">
-            <button
-              type="button"
-              onClick={() => setShowShareOptions((p) => !p)}
-              aria-label="Share"
-              className={`p-1.5 rounded-full cursor-pointer transition-colors ${
-                showShareOptions ? 'text-[#1ed760]' : 'text-white/80 hover:text-white'
-              }`}
-              title="Share"
-            >
-              <Share2 className="w-5 h-5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenQueue();
-              }}
-              aria-label="Open Queue"
-              className="p-1.5 rounded-full text-white/80 hover:text-white cursor-pointer transition-colors"
-              title="Go to Queue"
-            >
-              <ListMusic className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
+          <div className="space-y-3.5">
+            {/* Restored Smooth Vertical Sliding Synced Lyrics Teaser Below Poster / Over Canvas Bottom Fade */}
+            {syncedLines.length > 0 ? (
+              <div className="w-full h-[68px] overflow-hidden relative">
+                <div
+                  className="will-change-transform transition-transform duration-[650ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+                  style={{
+                    transform: `translate3d(0, ${-(activeLineIdx < 0 ? 0 : activeLineIdx + 1) * 34}px, 0)`,
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setShowFullLyrics(true)}
+                    className={`h-[34px] w-full flex items-center justify-center text-center transition-all duration-[650ms] cursor-pointer ${
+                      activeLineIdx < 0
+                        ? 'opacity-100 scale-[1.03] text-[13px] font-bold text-white/95 tracking-widest'
+                        : 'opacity-35 scale-95 text-xs text-white/70'
+                    }`}
+                  >
+                    <span>♪ • • • ♪</span>
+                  </button>
+                  {syncedLines.map((line, idx) => {
+                    const visualIndex = idx + 1;
+                    const activeVisual = activeLineIdx < 0 ? 0 : activeLineIdx + 1;
+                    const isActive = visualIndex === activeVisual;
+                    const isNext = visualIndex === activeVisual + 1;
+                    return (
+                      <button
+                        key={`np-teaser-${line.time}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          if (isActive) setShowFullLyrics(true);
+                          else onSeekSeconds(line.time);
+                        }}
+                        className={`h-[34px] w-full flex items-center justify-center text-center transition-all duration-[650ms] cursor-pointer ${
+                          isActive
+                            ? 'opacity-100 scale-[1.02] text-[14px] sm:text-[15px] font-extrabold text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]'
+                            : isNext
+                            ? 'opacity-60 scale-95 text-[12px] sm:text-[13px] font-medium text-white/85'
+                            : 'opacity-0 scale-90 text-xs text-white/60 pointer-events-none'
+                        }`}
+                      >
+                        <span className="truncate max-w-full px-1">
+                          {romanizeLyrics ? romanizeLyricsText(line.text) : line.text}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              displayLyricLine && (
+                <button
+                  type="button"
+                  onClick={() => setShowFullLyrics(true)}
+                  className="w-full text-center pt-0.5 cursor-pointer group"
+                >
+                  <p className="text-[14px] sm:text-[15px] font-bold text-white truncate transition-opacity duration-300 group-hover:opacity-85 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
+                    {displayLyricLine}
+                  </p>
+                </button>
+              )
+            )}
 
-        {/* Transient Share / Timer / FX Drawers when explicitly tapped */}
-        {shareToast && (
-          <p className="text-center text-xs font-medium text-[#1ed760]">{shareToast}</p>
-        )}
-
-        {showShareOptions && (
-          <div className="flex items-center justify-center gap-2 flex-wrap p-2.5 rounded-2xl bg-black/55 border border-white/10">
-            <button
-              type="button"
-              onClick={() => {
-                const { shareText, shareUrl } = getSongSharePayload();
-                openWhatsAppShare(shareText, shareUrl);
-                setShowShareOptions(false);
-                flashToast('Opened WhatsApp share');
-              }}
-              className="px-3.5 py-1.5 rounded-full bg-[#25D366] hover:brightness-110 text-black text-xs font-bold cursor-pointer"
-            >
-              WhatsApp
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                const { shareUrl } = getSongSharePayload();
-                const ok = await copyShareLink(shareUrl);
-                setShowShareOptions(false);
-                flashToast(ok ? 'Link copied!' : 'Copy failed');
-              }}
-              className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
-            >
-              Copy Link
-            </button>
-            {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+            {/* Title, Artist & Circular + / Check Button (Shows 44px Mini Cover Badge beside Title when Canvas is full-screen, matching Spotify Pic 2) */}
+            <div className="flex items-center justify-between gap-3 pt-0.5">
+              {showFullScreenCanvas && (
+                <img
+                  src={track.coverUrl || '/pwa-512x512.png'}
+                  alt={track.title}
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src = '/pwa-512x512.png';
+                  }}
+                  className="w-11 h-11 rounded-md object-cover shadow-lg border border-white/10 shrink-0"
+                />
+              )}
+              <div className="min-w-0 flex-1 overflow-hidden">
+                <MiniMarqueeText
+                  as="h2"
+                  text={track.title}
+                  trackKey={`npm-${track.id}-title`}
+                  isPlaying={isPlaying}
+                  alwaysScroll
+                  title={track.title}
+                  className="text-[22px] sm:text-2xl font-bold text-white leading-tight tracking-tight"
+                />
+                <MiniMarqueeText
+                  as="p"
+                  text={track.artist}
+                  trackKey={`npm-${track.id}-artist`}
+                  isPlaying={isPlaying}
+                  alwaysScroll
+                  title={track.artist}
+                  className="text-[15px] text-white/75 mt-0.5"
+                >
+                  <ArtistLinks
+                    artist={track.artist}
+                    artistRefs={track.artistRefs}
+                    onAfterNavigate={animateCloseDown}
+                  />
+                </MiniMarqueeText>
+              </div>
               <button
                 type="button"
-                onClick={async () => {
-                  const { shareText, shareUrl } = getSongSharePayload();
-                  setShowShareOptions(false);
-                  await nativeShare(track.title, shareText, shareUrl);
-                }}
-                className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
+                onClick={() => onToggleLike(track)}
+                aria-label={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+                className={`w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer shrink-0 active:scale-95 ${
+                  isLiked
+                    ? 'bg-[#1ed760] text-black shadow-lg'
+                    : 'border-[1.8px] border-white/80 text-white hover:border-white hover:bg-white/10'
+                }`}
               >
-                More
+                {isLiked ? <Check className="w-5 h-5 stroke-[3]" /> : <Plus className="w-5 h-5 stroke-[2.2]" />}
               </button>
+            </div>
+
+            {/* Seekbar (Scrub-Preview while dragging, Commit on release to prevent ExoPlayer bounce) */}
+            <div data-no-sheet-drag className="space-y-1">
+              <ScrubSeekSlider
+                progress={progress}
+                onScrubStart={onScrubStart}
+                onScrubPreviewPct={setScrubPreviewPct}
+                onSeekCommitPct={onSeekPct}
+                onScrubEnd={onScrubEnd}
+                className="w-full accent-white cursor-pointer h-1.5 touch-none"
+              />
+              <div className="flex justify-between text-[11px] font-medium tabular-nums text-white/70">
+                <span>{formatClock(displayScrubCurrent)}</span>
+                <span>{formatClock(duration)}</span>
+              </div>
+            </div>
+
+            {/* Primary Transport Row (Exact Spotify Pic 3: Shuffle | Prev | Play/Pause | Next | Sleep Timer) */}
+            <div className="flex items-center justify-between px-1">
+              <button
+                type="button"
+                onClick={onToggleShuffle}
+                aria-label="Shuffle"
+                className={`relative p-2 rounded-full cursor-pointer transition-colors ${
+                  isShuffle ? 'text-[#1ed760]' : 'text-white/85 hover:text-white'
+                }`}
+                title="Shuffle"
+              >
+                <Shuffle className="w-6 h-6" />
+                {isShuffle && (
+                  <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-[#1ed760]" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={onPrev}
+                aria-label="Previous"
+                className="p-2 rounded-full text-white active:scale-90 transition-transform cursor-pointer"
+                title="Previous"
+              >
+                <SkipBack className="w-8 h-8 fill-current" />
+              </button>
+              <button
+                type="button"
+                onClick={onTogglePlay}
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+                className="w-16 h-16 rounded-full bg-white text-black flex items-center justify-center shadow-xl hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+                title={isPlaying ? 'Pause' : 'Play'}
+              >
+                {isBuffering ? (
+                  <Loader2 className="w-7 h-7 animate-spin" />
+                ) : isPlaying ? (
+                  <Pause className="w-7 h-7 fill-current" />
+                ) : (
+                  <Play className="w-7 h-7 fill-current ml-0.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={onNext}
+                aria-label="Next"
+                className="p-2 rounded-full text-white active:scale-90 transition-transform cursor-pointer"
+                title="Next"
+              >
+                <SkipForward className="w-8 h-8 fill-current" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSleepOptions((p) => !p)}
+                aria-label="Sleep Timer"
+                className={`relative p-2 rounded-full cursor-pointer transition-colors ${
+                  sleepTimerDisplay ? 'text-[#1ed760]' : 'text-white/85 hover:text-white'
+                }`}
+                title={sleepTimerDisplay ? `Sleep timer: ${sleepTimerDisplay}` : 'Sleep timer'}
+              >
+                <Timer className="w-6 h-6" />
+                {sleepTimerDisplay && (
+                  <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 text-[9px] font-bold text-[#1ed760] whitespace-nowrap">
+                    {sleepTimerDisplay}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {/* Minimal Bottom Accessory Row (Exact Spotify Pic 3: Left Download/Offline | Right Share + Queue) */}
+            <div className="flex items-center justify-between px-1 pt-0.5">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  disabled={isDownloadingTrack || (!downloadableUrl && !isTrackDownloadedOffline)}
+                  onClick={handleDownload}
+                  aria-label={isTrackDownloadedOffline ? 'Saved offline' : 'Download'}
+                  className={`inline-flex items-center gap-1 p-1.5 rounded-full cursor-pointer transition-colors disabled:opacity-40 ${
+                    isTrackDownloadedOffline ? 'text-[#1ed760]' : 'text-white/80 hover:text-white'
+                  }`}
+                  title={
+                    isTrackDownloadedOffline
+                      ? 'Saved offline (tap to remove)'
+                      : isNativeQueueAvailable()
+                      ? 'Save for offline playback'
+                      : 'Download'
+                  }
+                >
+                  {isDownloadingTrack || downloadProgressPct !== null ? (
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  ) : isTrackDownloadedOffline ? (
+                    <Check className="w-5 h-5 stroke-[2.6]" />
+                  ) : (
+                    <Download className="w-5 h-5" />
+                  )}
+                  {downloadProgressPct !== null && (
+                    <span className="text-[11px] font-mono">{downloadProgressPct}%</span>
+                  )}
+                </button>
+              </div>
+
+              <div className="flex items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => setShowShareOptions((p) => !p)}
+                  aria-label="Share"
+                  className={`p-1.5 rounded-full cursor-pointer transition-colors ${
+                    showShareOptions ? 'text-[#1ed760]' : 'text-white/80 hover:text-white'
+                  }`}
+                  title="Share"
+                >
+                  <Share2 className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenQueue();
+                  }}
+                  aria-label="Open Queue"
+                  className="p-1.5 rounded-full text-white/80 hover:text-white cursor-pointer transition-colors"
+                  title="Go to Queue"
+                >
+                  <ListMusic className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Transient Share / Timer / FX Drawers when explicitly tapped */}
+            {shareToast && (
+              <p className="text-center text-xs font-medium text-[#1ed760]">{shareToast}</p>
+            )}
+
+            {showShareOptions && !showFullLyrics && (
+              <div className="flex items-center justify-center gap-2 flex-wrap p-2.5 rounded-2xl bg-black/55 border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const { shareText, shareUrl } = getSongSharePayload();
+                    openWhatsAppShare(shareText, shareUrl);
+                    setShowShareOptions(false);
+                    flashToast('Opened WhatsApp share');
+                  }}
+                  className="px-3.5 py-1.5 rounded-full bg-[#25D366] hover:brightness-110 text-black text-xs font-bold cursor-pointer"
+                >
+                  WhatsApp
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const { shareUrl } = getSongSharePayload();
+                    const ok = await copyShareLink(shareUrl);
+                    setShowShareOptions(false);
+                    flashToast(ok ? 'Link copied!' : 'Copy failed');
+                  }}
+                  className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
+                >
+                  Copy Link
+                </button>
+                {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const { shareText, shareUrl } = getSongSharePayload();
+                      setShowShareOptions(false);
+                      await nativeShare(track.title, shareText, shareUrl);
+                    }}
+                    className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
+                  >
+                    More
+                  </button>
+                )}
+              </div>
+            )}
+
+            {showSleepOptions && (
+              <div className="flex items-center justify-center gap-2 flex-wrap p-3 rounded-2xl bg-black/55 border border-white/10">
+                {[
+                  { label: 'Off', mins: 0 },
+                  { label: '15 min', mins: 15 },
+                  { label: '30 min', mins: 30 },
+                  { label: '1 hour', mins: 60 },
+                ].map((opt) => (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => {
+                      onSetSleepTimer(opt.mins);
+                      setShowSleepOptions(false);
+                    }}
+                    className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
-        )}
+        </div>
+      </div>
 
-        {showSleepOptions && (
-          <div className="flex items-center justify-center gap-2 flex-wrap p-3 rounded-2xl bg-black/55 border border-white/10">
-            {[
-              { label: 'Off', mins: 0 },
-              { label: '15 min', mins: 15 },
-              { label: '30 min', mins: 30 },
-              { label: '1 hour', mins: 60 },
-            ].map((opt) => (
-              <button
-                key={opt.label}
-                type="button"
-                onClick={() => {
-                  onSetSleepTimer(opt.mins);
-                  setShowSleepOptions(false);
-                }}
-                className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        )}
+      <div className="max-w-lg mx-auto px-5 pb-[max(2.25rem,var(--tm-safe-bottom))] space-y-5">
 
         {/* Scrollable Spotify Card 1: Adaptive Cover-Colored Lyrics Preview (Pic 4) */}
         {(syncedLines.length > 0 || Boolean(plainLyrics) || lyricsLoading) && (
@@ -1494,36 +1607,47 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         </section>
       </div>
 
-      {/* Immersive Full-Screen Synced Lyrics Viewer ("Show lyrics" button) */}
+      {/* Immersive Full-Screen Synced Lyrics Viewer (Exact Spotify Pic 3 on tapping Show lyrics / See more) */}
       {showFullLyrics && (
         <div
           data-no-sheet-drag
           style={{ backgroundColor: coverPalette.lyricsBg }}
           className="fixed inset-0 z-[70] flex flex-col text-white"
         >
-          <div className="px-5 pt-[max(1rem,var(--tm-safe-top))] pb-3 flex items-center justify-between gap-3 bg-gradient-to-b from-black/35 to-transparent">
+          <div className="px-4 pt-[calc(max(8px,var(--tm-safe-top))+6px)] pb-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/25 to-transparent shrink-0">
             <button
               type="button"
               onClick={() => setShowFullLyrics(false)}
               aria-label="Close full lyrics"
-              className="p-2 -ml-2 rounded-full bg-black/25 hover:bg-black/45 cursor-pointer"
+              className="p-2 -ml-1 rounded-full hover:bg-white/10 text-white cursor-pointer"
             >
               <ChevronDown className="w-6 h-6" />
             </button>
             <div className="min-w-0 flex-1 text-center">
-              <p className="text-sm font-bold truncate">{track.title}</p>
-              <p className="text-xs text-white/75 truncate">{track.artist}</p>
+              <p className="text-[15px] font-bold text-white truncate">{track.title}</p>
+              <p className="text-xs font-medium text-white/75 truncate">{track.artist}</p>
             </div>
-            <button
-              type="button"
-              onClick={toggleRomanizeLyrics}
-              aria-label="Romanize lyrics"
-              className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer ${
-                romanizeLyrics ? 'bg-white text-black' : 'bg-black/25 text-white'
-              }`}
-            >
-              <Languages className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={toggleRomanizeLyrics}
+                aria-label="Romanize lyrics"
+                title="Romanize Hindi/Devanagari lyrics to Hinglish"
+                className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                  romanizeLyrics ? 'bg-white text-black' : 'hover:bg-white/10 text-white'
+                }`}
+              >
+                <Languages className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowMoreSheet(true)}
+                aria-label="More options"
+                className="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer"
+              >
+                <MoreVertical className="w-5 h-5" />
+              </button>
+            </div>
           </div>
 
           <div
@@ -1539,44 +1663,145 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                     ref={isActive ? activeFullLineRef : null}
                     type="button"
                     onClick={() => onSeekSeconds(line.time)}
-                    className={`block w-full text-left text-2xl leading-[1.3] font-extrabold transition-all duration-300 cursor-pointer ${
+                    className={`block w-full text-left text-[22px] sm:text-[24px] leading-[1.35] font-extrabold tracking-[-0.01em] transition-colors duration-300 cursor-pointer ${
                       isActive
                         ? 'text-white'
                         : idx < activeLineIdx
-                        ? 'text-white/50 hover:text-white/85'
-                        : 'text-white/40 hover:text-white/80'
+                        ? 'text-white/85'
+                        : 'text-white/45 hover:text-white/80'
                     }`}
                   >
                     {romanizeLyrics ? romanizeLyricsText(line.text) : line.text}
                   </button>
                 );
               })
+            ) : plainLyrics ? (
+              plainLyrics
+                .split('\n')
+                .map((l) => l.trim())
+                .filter(Boolean)
+                .map((line, idx) => (
+                  <p
+                    key={`fl-plain-${idx}`}
+                    className="text-[22px] sm:text-[24px] leading-[1.36] font-extrabold tracking-[-0.01em] text-white/95"
+                  >
+                    {romanizeLyrics ? romanizeLyricsText(line) : line}
+                  </p>
+                ))
             ) : (
-              <pre className="whitespace-pre-wrap font-sans text-lg font-bold leading-relaxed text-white/90">
-                {plainLyrics ? (romanizeLyrics ? romanizeLyricsText(plainLyrics) : plainLyrics) : 'No lyrics available.'}
-              </pre>
+              <p className="text-lg font-bold text-white/70 py-8 text-center">
+                No lyrics available for this track.
+              </p>
             )}
           </div>
 
-          <div className="px-6 pt-3 pb-[max(1.5rem,var(--tm-safe-bottom))] bg-gradient-to-t from-black/55 to-transparent flex items-center justify-center">
-            <button
-              type="button"
-              onClick={onTogglePlay}
-              aria-label={isPlaying ? 'Pause' : 'Play'}
-              className="w-14 h-14 rounded-full bg-white text-black flex items-center justify-center shadow-xl cursor-pointer active:scale-95"
-            >
-              {isPlaying ? <Pause className="w-6 h-6 fill-current" /> : <Play className="w-6 h-6 fill-current ml-0.5" />}
-            </button>
+          <div className="px-5 pt-3 pb-[max(1.25rem,var(--tm-safe-bottom))] bg-gradient-to-t from-black/45 via-black/20 to-transparent space-y-3 shrink-0">
+            <div className="space-y-1">
+              <ScrubSeekSlider
+                progress={progress}
+                onScrubStart={onScrubStart}
+                onScrubPreviewPct={setScrubPreviewPct}
+                onSeekCommitPct={onSeekPct}
+                onScrubEnd={onScrubEnd}
+                className="w-full accent-white cursor-pointer h-1.5 touch-none"
+              />
+              <div className="flex justify-between text-[11px] font-medium tabular-nums text-white/75">
+                <span>{formatClock(displayScrubCurrent)}</span>
+                <span>{formatClock(duration)}</span>
+              </div>
+            </div>
+
+            <div className="relative flex items-center justify-center pt-0.5">
+              <button
+                type="button"
+                onClick={onTogglePlay}
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+                className="w-14 h-14 rounded-full bg-white text-black flex items-center justify-center shadow-xl cursor-pointer hover:scale-105 active:scale-95 transition-transform"
+              >
+                {isBuffering ? (
+                  <Loader2 className="w-6 h-6 animate-spin" />
+                ) : isPlaying ? (
+                  <Pause className="w-6 h-6 fill-current" />
+                ) : (
+                  <Play className="w-6 h-6 fill-current ml-0.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowShareOptions((p) => !p)}
+                aria-label="Share song"
+                className={`absolute right-0 p-2 rounded-full cursor-pointer transition-colors ${
+                  showShareOptions ? 'text-[#1ed760]' : 'text-white/85 hover:text-white'
+                }`}
+                title="Share"
+              >
+                <Share2 className="w-5 h-5" />
+              </button>
+            </div>
           </div>
+
+          {showShareOptions && (
+            <div
+              onClick={() => setShowShareOptions(false)}
+              className="fixed inset-0 z-[90] bg-black/65 backdrop-blur-[2px] flex flex-col justify-end"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-lg mx-auto rounded-t-3xl bg-[#212121] border-t border-white/10 p-5 pb-[max(1.5rem,var(--tm-safe-bottom))] space-y-3 shadow-2xl"
+              >
+                <p className="text-sm font-bold text-white text-center">Share &ldquo;{track.title}&rdquo;</p>
+                <div className="flex items-center justify-center gap-2.5 flex-wrap pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const { shareText, shareUrl } = getSongSharePayload();
+                      openWhatsAppShare(shareText, shareUrl);
+                      setShowShareOptions(false);
+                      flashToast('Opened WhatsApp share');
+                    }}
+                    className="px-4 py-2 rounded-full bg-[#25D366] text-black text-xs font-bold cursor-pointer"
+                  >
+                    WhatsApp
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const { shareUrl } = getSongSharePayload();
+                      const ok = await copyShareLink(shareUrl);
+                      setShowShareOptions(false);
+                      flashToast(ok ? 'Link copied!' : 'Copy failed');
+                    }}
+                    className="px-4 py-2 rounded-full bg-white/15 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Copy Link
+                  </button>
+                  {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const { shareText, shareUrl } = getSongSharePayload();
+                        setShowShareOptions(false);
+                        await nativeShare(track.title, shareText, shareUrl);
+                      }}
+                      className="px-4 py-2 rounded-full bg-white/15 text-white text-xs font-bold cursor-pointer"
+                    >
+                      More
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Clean Three-Dot More Options Bottom Sheet (Keeps Repeat, EQ, Crossfade, Speed, Download, View Artist accessible without cluttering the screen) */}
+      {/* Clean Three-Dot More Options Bottom Sheet (Keeps Repeat, EQ, Crossfade, Speed, Canvas, Download, View Artist accessible without cluttering the screen) */}
       {showMoreSheet && (
         <div
           data-no-sheet-drag
           onClick={() => setShowMoreSheet(false)}
-          className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-[2px] flex flex-col justify-end"
+          className="fixed inset-0 z-[90] bg-black/70 backdrop-blur-[2px] flex flex-col justify-end"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -1649,6 +1874,20 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                   ))}
                 </div>
               )}
+
+              <button
+                type="button"
+                onClick={() => setCanvasEnabled((p) => !p)}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-white/10 cursor-pointer"
+              >
+                <span className="flex items-center gap-3">
+                  <Film className={`w-5 h-5 ${canvasEnabled ? 'text-[#1ed760]' : 'text-[#b3b3b3]'}`} />
+                  <span className="font-semibold">Canvas Video Loops</span>
+                </span>
+                <span className={`text-xs font-mono ${canvasEnabled ? 'text-[#1ed760]' : 'text-[#b3b3b3]'}`}>
+                  {canvasEnabled ? 'ON' : 'OFF'}
+                </span>
+              </button>
 
               <button
                 type="button"
