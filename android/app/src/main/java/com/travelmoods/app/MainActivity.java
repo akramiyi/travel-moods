@@ -34,6 +34,7 @@ public class MainActivity extends BridgeActivity {
     private String lastNativeSafeTop = "";
     private String lastNativeSafeBottom = "";
     private boolean wasStoppedInBackground = false;
+    private boolean wasWebViewPaused = false;
     private long visualStateSeq = 1L;
 
     @Override
@@ -125,6 +126,16 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onPause() {
+        super.onPause();
+        // Pause WebView animations/timers cleanly on minimize/back without touching AudioManager focus (NativeQueueService owns focus)
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().onPause();
+            wasWebViewPaused = true;
+        }
+    }
+
+    @Override
     public void onStop() {
         super.onStop();
         wasStoppedInBackground = true;
@@ -136,8 +147,15 @@ public class MainActivity extends BridgeActivity {
         NativeQueueService.refreshCallObservers();
         final boolean isWarmResume = wasStoppedInBackground;
         wasStoppedInBackground = false;
-        if (isWarmResume && getBridge() != null && getBridge().getWebView() != null) {
-            triggerWarmResumeRepaint(getBridge().getWebView());
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            final WebView webView = getBridge().getWebView();
+            if (wasWebViewPaused) {
+                wasWebViewPaused = false;
+                webView.onResume();
+            }
+            if (isWarmResume) {
+                triggerWarmResumeRepaint(webView);
+            }
         }
         pushNativeSafeAreaInsets(!isWarmResume);
     }
@@ -146,7 +164,6 @@ public class MainActivity extends BridgeActivity {
         if (webView == null) {
             return;
         }
-        // Do NOT call webView.onResume() (since onPause() was never called) so the GPU surface stays intact.
         webView.postInvalidateOnAnimation();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             final long reqId = visualStateSeq++;

@@ -676,6 +676,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   const handleScrubEnd = useCallback(() => {
     isScrubbingRef.current = false;
+    if (nativeQueueActiveRef.current) {
+      void nativeQueueSetScrubbing(false);
+    }
   }, []);
   const resolvedUrlCacheRef = useRef<Map<string, { audioUrl: string; rawAudioUrl?: string; coverUrl?: string; fetchedAt: number }>>(new Map());
   const nextTrackPreResolvedRef = useRef<{ trackId: string; audioUrl: string; rawAudioUrl?: string; coverUrl?: string; resolvedAt: number } | null>(null);
@@ -3121,13 +3124,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         if (nativeSeekTimerRef.current) window.clearTimeout(nativeSeekTimerRef.current);
         nativeSeekTimerRef.current = window.setTimeout(async () => {
           markSeekingActive();
-          await nativeQueueSetScrubbing(true);
-          let ok = false;
-          try {
-            ok = await nativeQueueSeek(clamped);
-          } finally {
-            await nativeQueueSetScrubbing(false);
-          }
+          const ok = await nativeQueueSeek(clamped);
           if (!ok) {
             pendingSeekTargetRef.current = null;
             const active = activeAudioOverride || currentPlaylistRef.current[currentTrackIndexRef.current];
@@ -3139,7 +3136,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           }
           userPausedRef.current = false;
           isPlayingRef.current = true;
-          nativeQueuePlay();
           setIsPlaying(true);
         }, 40);
         return;

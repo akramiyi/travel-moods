@@ -26,8 +26,10 @@ import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.Process;
 import android.telephony.PhoneStateListener;
 import android.telephony.TelephonyCallback;
 import android.telephony.TelephonyManager;
@@ -49,6 +51,7 @@ import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
+import androidx.media3.datasource.cache.CacheDataSink;
 import androidx.media3.datasource.cache.CacheDataSource;
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
 import androidx.media3.datasource.cache.SimpleCache;
@@ -56,6 +59,10 @@ import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.Renderer;
+import androidx.media3.exoplayer.SeekParameters;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider;
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import androidx.media3.exoplayer.metadata.MetadataOutput;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
@@ -123,6 +130,7 @@ public class NativeQueueService extends MediaSessionService {
     private static final long URL_REFRESH_AGE_MS = 90L * 60L * 1000L;
     private static final long WAKE_LOCK_TIMEOUT_MS = 10L * 60L * 60L * 1000L;
     private static final long EXO_DISK_CACHE_BYTES = 64L * 1024L * 1024L;
+    private static final long EXO_CACHE_FRAGMENT_BYTES = 5L * 1024L * 1024L;
     private static final int DEEP_QUEUE_MIN_AHEAD = 10;
     private static final int DEEP_QUEUE_TARGET_AHEAD = 12;
 
@@ -144,6 +152,7 @@ public class NativeQueueService extends MediaSessionService {
     private final ConcurrentHashMap<String, Boolean> refreshInFlightIds = new ConcurrentHashMap<>();
 
     private ExoPlayer player;
+    private HandlerThread exoPlaybackThread;
     @OptIn(markerClass = UnstableApi.class)
     private SimpleCache mediaCache;
     private MediaSession mediaSession;
@@ -211,6 +220,7 @@ public class NativeQueueService extends MediaSessionService {
     private volatile boolean topUpInFlight = false;
     private final Runnable topUpRetryRunnable = this::triggerDeepQueueTopUpIfNeeded;
     private final Runnable deferredNetworkRetryRunnable = this::attemptPendingNetworkRecoveryNow;
+    private final Runnable clearScrubModeRunnable = this::clearScrubbingModeInternal;
     private final Runnable resumeAfterGainRunnable = () -> executeDelayedCallResume("AUDIOFOCUS_GAIN (500ms)");
     private final Runnable resumeAfterCallIdleRunnable = () -> executeDelayedCallResume("CALL_STATE_IDLE (800ms)");
 
@@ -472,18 +482,46 @@ public class NativeQueueService extends MediaSessionService {
         }
     }
 
+    public static void prepareForSeekWithFocus() {
+        NativeQueueService svc = instance;
+        if (svc == null) return;
+        svc.userExplicitPause = false;
+        svc.shouldResumeAfterCall = false;
+        svc.wasPlayingBeforeTransientLoss = false;
+        svc.lastPermanentLossWasPlaying = false;
+        svc.pausedDueToNoisy = false;
+        svc.audioFocusLossReason = "none";
+        svc.mainHandler.post(() -> {
+            svc.requestAudioFocus();
+            svc.applyEffectiveVolume();
+        });
+    }
+
     @OptIn(markerClass = UnstableApi.class)
     public static void setScrubbingModeEnabled(boolean enabled) {
         NativeQueueService svc = instance;
         if (svc == null || svc.player == null) return;
         svc.mainHandler.post(() -> {
-            if (svc.player != null) {
-                try {
-                    svc.player.setScrubbingModeEnabled(enabled);
-                } catch (Throwable ignored) {
+            if (svc.player == null) return;
+            svc.mainHandler.removeCallbacks(svc.clearScrubModeRunnable);
+            try {
+                if (enabled) {
+                    svc.player.setScrubbingModeEnabled(true);
+                } else {
+                    svc.mainHandler.postDelayed(svc.clearScrubModeRunnable, 240L);
                 }
+            } catch (Throwable ignored) {
             }
         });
+    }
+
+    @OptIn(markerClass = UnstableApi.class)
+    private void clearScrubbingModeInternal() {
+        if (player == null) return;
+        try {
+            player.setScrubbingModeEnabled(false);
+        } catch (Throwable ignored) {
+        }
     }
 
     @OptIn(markerClass = UnstableApi.class)
@@ -493,9 +531,13 @@ public class NativeQueueService extends MediaSessionService {
         instance = this;
         loadPersistedTasteProfile();
 
+        // Dedicated high-priority playback looper keeps ExoPlayer feeding AudioTrack uninterrupted during Back / UI spikes
+        exoPlaybackThread = new HandlerThread("TravelMoods-ExoPlayback", Process.THREAD_PRIORITY_URGENT_AUDIO);
+        exoPlaybackThread.start();
+
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(45_000, 120_000, 1_500, 2_500)
-                .setBackBuffer(25_000, true)
+                .setBufferDurationsMs(45_000, 120_000, 2_500, 5_000)
+                .setBackBuffer(60_000, true)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
 
@@ -513,11 +555,16 @@ public class NativeQueueService extends MediaSessionService {
                     new LeastRecentlyUsedCacheEvictor(EXO_DISK_CACHE_BYTES),
                     new StandaloneDatabaseProvider(this)
             );
+            CacheDataSink.Factory cacheSinkFactory = new CacheDataSink.Factory()
+                    .setCache(mediaCache)
+                    .setFragmentSize(EXO_CACHE_FRAGMENT_BYTES)
+                    .setBufferSize(64 * 1024);
             mediaDataSourceFactory = new CacheDataSource.Factory()
                     .setCache(mediaCache)
                     .setUpstreamDataSourceFactory(upstreamDataSourceFactory)
+                    .setCacheWriteDataSinkFactory(cacheSinkFactory)
                     .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
-            Log.i(TAG, "Initialized ExoPlayer 64MB SimpleCache at " + cacheDir.getAbsolutePath());
+            Log.i(TAG, "Initialized ExoPlayer 64MB SimpleCache (5MB fragments) at " + cacheDir.getAbsolutePath());
         } catch (Throwable cacheErr) {
             mediaCache = null;
             Log.w(TAG, "SimpleCache unavailable, using direct HTTP DataSource: " + cacheErr.getMessage());
@@ -552,8 +599,36 @@ public class NativeQueueService extends MediaSessionService {
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build();
 
+        final DefaultAudioTrackBufferSizeProvider baseBufferProvider =
+                new DefaultAudioTrackBufferSizeProvider.Builder()
+                        .setMinPcmBufferDurationUs(500_000)
+                        .setMaxPcmBufferDurationUs(2_000_000)
+                        .setPcmBufferMultiplicationFactor(4)
+                        .build();
+
         // Strictly audio-only RenderersFactory: prevents ExoPlayer from attaching any video decoder/surface
+        // and uses enlarged AudioTrack buffer (min 3x-4x) to eliminate underrun crackle on UI/back transitions.
         DefaultRenderersFactory audioOnlyRenderers = new DefaultRenderersFactory(this) {
+            @Override
+            protected AudioSink buildAudioSink(
+                    Context context,
+                    boolean enableFloatOutput,
+                    boolean enableAudioTrackPlaybackParams) {
+                return new DefaultAudioSink.Builder(context)
+                        .setEnableFloatOutput(enableFloatOutput)
+                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                        .setAudioTrackBufferSizeProvider((minBufferSizeInBytes, encoding, outputMode, pcmFrameSize, sampleRate, bitrate, maxAudioPlaybackSpeed) -> {
+                            int computed = baseBufferProvider.getBufferSizeInBytes(
+                                    minBufferSizeInBytes, encoding, outputMode, pcmFrameSize, sampleRate, bitrate, maxAudioPlaybackSpeed);
+                            int floor3x = minBufferSizeInBytes * 3;
+                            if (pcmFrameSize > 0) {
+                                floor3x = ((floor3x + pcmFrameSize - 1) / pcmFrameSize) * pcmFrameSize;
+                            }
+                            return Math.max(computed, floor3x);
+                        })
+                        .build();
+            }
+
             @Override
             protected void buildVideoRenderers(
                     Context context,
@@ -600,10 +675,12 @@ public class NativeQueueService extends MediaSessionService {
         }.setEnableDecoderFallback(true);
 
         player = new ExoPlayer.Builder(this, audioOnlyRenderers)
+                .setPlaybackLooper(exoPlaybackThread.getLooper())
                 .setLoadControl(loadControl)
                 .setMediaSourceFactory(
                         new DefaultMediaSourceFactory(mediaDataSourceFactory).setLoadErrorHandlingPolicy(errorHandlingPolicy)
                 )
+                .setSeekParameters(SeekParameters.CLOSEST_SYNC)
                 // Custom AudioFocusRequest owns all 4 focus states (prevents double-focus conflict with ExoPlayer's internal AudioFocusManager)
                 .setAudioAttributes(media3AudioAttrs, false)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -621,7 +698,7 @@ public class NativeQueueService extends MediaSessionService {
         player.clearVideoSurface();
         player.setPauseAtEndOfMediaItems(false);
         player.setScrubbingModeEnabled(false);
-        Log.i(TAG, "ExoPlayer initialized audio-only with WAKE_MODE_NETWORK and USAGE_MEDIA/CONTENT_TYPE_MUSIC");
+        Log.i(TAG, "ExoPlayer initialized audio-only (URGENT_AUDIO looper, 4x AudioTrack buffer, CLOSEST_SYNC seek, 60s backBuffer)");
 
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null) {
@@ -1439,14 +1516,18 @@ public class NativeQueueService extends MediaSessionService {
         return positionMs;
     }
 
+    @OptIn(markerClass = UnstableApi.class)
     private void preparePlaybackForSeek() {
         userExplicitPause = false;
         pausedDueToNoisy = false;
         audioFocusLossReason = "none";
         requestAudioFocus();
         applyEffectiveVolume();
-        if (player != null && player.getPlaybackState() == Player.STATE_IDLE && player.getMediaItemCount() > 0) {
-            player.prepare();
+        if (player != null) {
+            player.setSeekParameters(SeekParameters.CLOSEST_SYNC);
+            if (player.getPlaybackState() == Player.STATE_IDLE && player.getMediaItemCount() > 0) {
+                player.prepare();
+            }
         }
         updateLocks(true);
     }
@@ -1480,12 +1561,19 @@ public class NativeQueueService extends MediaSessionService {
         updateWidgetState();
     }
 
+    @OptIn(markerClass = UnstableApi.class)
     private void onSessionSeekTo(long rawPosMs) {
         if (player == null) return;
         long clampedMs = clampSeekMs(player.getDuration(), rawPosMs);
         preparePlaybackForSeek();
+        mainHandler.removeCallbacks(clearScrubModeRunnable);
+        try {
+            player.setScrubbingModeEnabled(true);
+        } catch (Throwable ignored) {
+        }
         player.seekTo(clampedMs);
         player.play();
+        mainHandler.postDelayed(clearScrubModeRunnable, 300L);
         updateWidgetState();
     }
 
@@ -2436,6 +2524,7 @@ public class NativeQueueService extends MediaSessionService {
         eventListener = null;
         mainHandler.removeCallbacks(topUpRetryRunnable);
         mainHandler.removeCallbacks(deferredNetworkRetryRunnable);
+        mainHandler.removeCallbacks(clearScrubModeRunnable);
         mainHandler.removeCallbacks(crossfadeTickRunnable);
         mainHandler.removeCallbacks(focusRampRunnable);
         mainHandler.removeCallbacks(resumeAfterGainRunnable);
@@ -2495,6 +2584,13 @@ public class NativeQueueService extends MediaSessionService {
             player.release();
         }
         player = null;
+        if (exoPlaybackThread != null) {
+            try {
+                exoPlaybackThread.quitSafely();
+            } catch (Throwable ignored) {
+            }
+            exoPlaybackThread = null;
+        }
         if (mediaCache != null) {
             try {
                 mediaCache.release();

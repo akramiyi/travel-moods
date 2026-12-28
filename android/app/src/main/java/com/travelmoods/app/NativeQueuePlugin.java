@@ -586,13 +586,17 @@ public class NativeQueuePlugin extends Plugin {
             }
             long maxMs = Math.max(0L, durMs - 500L);
             long clampedMs = Math.max(0L, Math.min((long) (timeSec * 1000.0), maxMs));
+            NativeQueueService.setScrubbingModeEnabled(true);
             mc.seekTo(clampedMs);
             boolean forcePlay = Boolean.TRUE.equals(call.getBoolean("forcePlay", true));
             if (forcePlay) {
                 lastPauseReason = "none";
-                NativeQueueService.prepareForPlaybackWithFocus();
-                mc.play();
+                NativeQueueService.prepareForSeekWithFocus();
+                if (!mc.getPlayWhenReady()) {
+                    mc.play();
+                }
             }
+            NativeQueueService.setScrubbingModeEnabled(false);
             call.resolve(new JSObject().put("ok", true).put("position", clampedMs / 1000.0).put("duration", durMs / 1000.0));
         });
     }
