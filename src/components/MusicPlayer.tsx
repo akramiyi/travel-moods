@@ -5154,12 +5154,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         </div>
       )}
 
-      {/* Spotify-Style Mobile Mini-Player Bar + Frosted Top Gradient Fade Dock */}
+      {/* Spotify-Style Mobile Mini-Player Bar + Transparent Top Gradient Dock Backing */}
       {isMusicPage && currentTrack.id !== 'placeholder' && (
         <>
           <div
             aria-hidden="true"
-            className="lg:hidden fixed inset-x-0 bottom-[var(--tm-overlay-bottom)] z-[38] h-[calc(var(--tm-mini-h)+8px)] bg-gradient-to-t from-black/50 via-black/22 to-transparent pointer-events-none"
+            className="lg:hidden fixed inset-x-0 bottom-[var(--tm-overlay-bottom)] z-[38] h-[calc(var(--tm-mini-h)+10px)] bg-gradient-to-t from-black/18 via-black/8 to-transparent pointer-events-none"
           />
           <div
             onClick={(e) => e.stopPropagation()}
@@ -5204,8 +5204,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             setMiniSwipeOffset(0);
             miniSwipeRef.current = null;
           }}
-          style={{ backgroundColor: miniCoverPalette.ambientHex }}
-          className="lg:hidden fixed left-[max(0.5rem,var(--tm-safe-left))] right-[max(0.5rem,var(--tm-safe-right))] bottom-[var(--tm-mini-bottom)] z-40 h-[var(--tm-mini-h)] rounded-lg opacity-100 px-2.5 flex items-center gap-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.65)] overflow-hidden text-white touch-pan-y transition-colors duration-500"
+          style={{ backgroundColor: miniCoverPalette.ambientRgba.replace(/[\d.]+\)$/, '0.88)') }}
+          className="lg:hidden fixed left-[max(0.5rem,var(--tm-safe-left))] right-[max(0.5rem,var(--tm-safe-right))] bottom-[var(--tm-mini-bottom)] z-40 h-[var(--tm-mini-h)] rounded-lg opacity-100 px-2.5 flex items-center gap-2.5 shadow-[0_4px_14px_rgba(0,0,0,0.45)] overflow-hidden text-white touch-pan-y transition-colors duration-500"
         >
           <div
             role="button"
@@ -5228,7 +5228,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               referrerPolicy="no-referrer"
               className="w-10 h-10 rounded-md object-cover shrink-0 bg-[#1f1f1f]"
             />
-            <div className="min-w-0 flex-1 overflow-hidden">
+            <div className="min-w-0 flex-1 overflow-hidden [text-shadow:0_1px_2px_rgba(0,0,0,0.75)]">
               <div
                 className="min-w-0 w-full"
                 style={{

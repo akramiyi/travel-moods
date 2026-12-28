@@ -12360,11 +12360,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           showToolsView && !activeCustomPlaylist && !showLikedView && !showDownloadedView && !showCreateSheet;
 
         const tabBtnClass = (active: boolean) =>
-          `min-h-[48px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-1.5 px-0.5 py-1.5 cursor-pointer touch-manipulation active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent] ${
+          `min-h-[48px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-1.5 px-0.5 py-1.5 cursor-pointer touch-manipulation active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent] drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)] ${
             active ? 'text-[#FFFFFF]' : 'text-[#B3B3B3] hover:text-[#FFFFFF]'
           }`;
         const labelClass = (active: boolean) =>
-          `text-[10px] leading-none tracking-[-0.01em] whitespace-nowrap ${
+          `text-[10px] leading-none tracking-[-0.01em] whitespace-nowrap [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] ${
             active ? 'font-bold text-[#FFFFFF]' : 'font-medium text-[#B3B3B3]'
           }`;
 
@@ -12391,7 +12391,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             <nav
               aria-label="Music navigation"
               data-tm-bottom-nav="true"
-              className="lg:hidden fixed bottom-0 inset-x-0 z-50 h-auto pb-[var(--tm-safe-bottom)] pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] bg-gradient-to-t from-black/92 via-black/68 to-black/46 backdrop-blur-[1.5px] flex flex-col select-none [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]"
+              className="lg:hidden fixed bottom-0 inset-x-0 z-50 h-auto pb-[var(--tm-safe-bottom)] pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] bg-gradient-to-b from-black/15 via-black/55 to-black/95 flex flex-col select-none"
             >
               <div className="h-[var(--tm-nav-h)] [@media(max-height:500px)]:h-[48px] w-full grid grid-cols-5 items-stretch">
                 <button
@@ -12490,7 +12490,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   role="status"
                   aria-live="polite"
                   data-tm-network-banner={bottomBannerStatus}
-                  className="h-[22px] w-full flex items-center justify-center px-3"
+                  className="h-[22px] w-full bg-[#080808]/95 flex items-center justify-center px-3"
                 >
                   <span className="text-[11px] font-medium text-[#FFFFFF] leading-none tracking-tight">
                     {bottomBannerStatus === 'offline' ? "You're offline" : 'Slow connection'}

@@ -15,9 +15,9 @@
   --tm-mini-h: 56px;
   --tm-stack-gap: 0px;
   --tm-mini-bottom: calc(var(--tm-nav-h) + var(--tm-net-banner-h, 0px) + var(--tm-safe-bottom) + var(--tm-stack-gap));
-  --tm-content-pb: calc(var(--tm-nav-h) + var(--tm-net-banner-h, 0px) + var(--tm-mini-h) + var(--tm-safe-bottom) + var(--tm-stack-gap) + 36px);
+  --tm-content-pb: calc(var(--tm-nav-h) + var(--tm-net-banner-h, 0px) + var(--tm-mini-h) + var(--tm-safe-bottom) + var(--tm-stack-gap) + 48px);
   --tm-overlay-bottom: calc(var(--tm-nav-h) + var(--tm-net-banner-h, 0px) + var(--tm-safe-bottom));
-  --tm-overlay-pb: calc(var(--tm-mini-h) + var(--tm-stack-gap) + 40px);
+  --tm-overlay-pb: calc(var(--tm-mini-h) + var(--tm-stack-gap) + 52px);
 }
 
 html[data-native-android="1"] {
