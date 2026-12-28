@@ -8014,7 +8014,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
               <div className="rounded-2xl bg-gradient-to-br from-[#342357] via-[#1b1929] to-[#171717] border border-white/15 p-5 space-y-3 shadow-2xl">
                 <span className="inline-block px-2.5 py-1 rounded-full bg-[#1ed760] text-black text-[10px] font-black uppercase tracking-wider">
-                  Travel Moods Unlimited
+                  Travel Moods Premium
                 </span>
                 <h3 className="text-2xl font-black text-white leading-tight">
                   Everything Unlocked Free
@@ -12536,7 +12536,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     'unlimited',
                     <SpotifyUnlimitedIcon active={isToolsActive} className={iconSizeClass} />
                   )}
-                  <span className={labelClass(isToolsActive)}>Unlimited</span>
+                  <span className={labelClass(isToolsActive)}>Premium</span>
                 </button>
 
                 <button

@@ -55,26 +55,35 @@ export const SpotifyLibraryIcon: React.FC<NavIconProps> = ({ active = false, cla
   </svg>
 );
 
-export const SpotifyUnlimitedIcon: React.FC<NavIconProps> = ({ active = false, className = 'w-6 h-6' }) => (
-  <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
-    <path
-      fill={active ? 'currentColor' : 'none'}
-      stroke="currentColor"
-      strokeWidth={1.95}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      d="M11 4.5C11.55 8.85 13.15 10.45 17.5 11C13.15 11.55 11.55 13.15 11 17.5C10.45 13.15 8.85 11.55 4.5 11C8.85 10.45 10.45 8.85 11 4.5Z"
-    />
-    <path
-      fill={active ? 'currentColor' : 'none'}
-      stroke="currentColor"
-      strokeWidth={1.95}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      d="M18.25 14.5C18.5 16.35 19.15 17 21 17.25C19.15 17.5 18.5 18.15 18.25 20C18 18.15 17.35 17.5 15.5 17.25C17.35 17 18 16.35 18.25 14.5Z"
-    />
-  </svg>
-);
+export const SpotifyUnlimitedIcon: React.FC<NavIconProps> = ({ active = false, className = 'w-6 h-6' }) => {
+  const maskId = React.useId();
+  const radius = active ? 10.85 : 10.5;
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+      <defs>
+        <mask id={maskId}>
+          <rect width="24" height="24" fill="black" />
+          <circle cx="12" cy="12" r={radius} fill="white" />
+          <path
+            fill="none"
+            stroke="black"
+            strokeWidth="2.05"
+            strokeLinecap="round"
+            d="M6.3 10.65C9.85 8.85 14.35 9.05 17.85 11"
+          />
+          <path
+            fill="none"
+            stroke="black"
+            strokeWidth="1.85"
+            strokeLinecap="round"
+            d="M7.55 14.45C10.5 13.05 13.95 13.25 16.65 14.85"
+          />
+        </mask>
+      </defs>
+      <circle cx="12" cy="12" r={radius} fill="currentColor" mask={`url(#${maskId})`} />
+    </svg>
+  );
+};
 
 export const SpotifyCreateIcon: React.FC<{ className?: string }> = ({ className = 'w-6 h-6' }) => (
   <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
