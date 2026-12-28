@@ -201,6 +201,34 @@ export default function App() {
     };
   }, []);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [isProfileDrawerOpen, setIsProfileDrawerOpen] = useState(false);
+  const [isProfileDrawerClosing, setIsProfileDrawerClosing] = useState(false);
+  const profileDrawerCloseTimerRef = useRef<number | null>(null);
+  const handleProfileDrawerOpenChange = useCallback((open: boolean) => {
+    if (profileDrawerCloseTimerRef.current) {
+      window.clearTimeout(profileDrawerCloseTimerRef.current);
+      profileDrawerCloseTimerRef.current = null;
+    }
+    setIsProfileDrawerOpen((prev) => {
+      if (!open && prev) {
+        setIsProfileDrawerClosing(true);
+        profileDrawerCloseTimerRef.current = window.setTimeout(() => {
+          setIsProfileDrawerClosing(false);
+          profileDrawerCloseTimerRef.current = null;
+        }, 300);
+      } else if (open) {
+        setIsProfileDrawerClosing(false);
+      }
+      return open;
+    });
+  }, []);
+  useEffect(() => {
+    return () => {
+      if (profileDrawerCloseTimerRef.current) {
+        window.clearTimeout(profileDrawerCloseTimerRef.current);
+      }
+    };
+  }, []);
   const [showExitToast, setShowExitToast] = useState(false);
   const isInitialMount = useRef(true);
   const lastChangeTime = useRef<number>(0);
@@ -462,6 +490,24 @@ export default function App() {
 
   return (
     <div className="relative min-h-dvh bg-black text-white font-sans selection:bg-red-500 selection:text-white overflow-hidden">
+      <div
+        data-tm-mobile-shell="true"
+        data-drawer-open={isProfileDrawerOpen ? 'true' : 'false'}
+        data-drawer-closing={isProfileDrawerClosing ? 'true' : 'false'}
+        className="tm-mobile-shell lg:contents"
+      >
+        {/* Tap-to-close dim scrim over pushed-right mobile shell when Profile Drawer is open */}
+        <div
+          aria-hidden={!isProfileDrawerOpen}
+          data-tm-profile-drawer-overlay="true"
+          onClick={() => handleProfileDrawerOpenChange(false)}
+          style={{ backgroundColor: 'rgba(0, 0, 0, 0.58)' }}
+          className={`lg:hidden fixed inset-0 z-[72] transition-opacity duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            isProfileDrawerOpen
+              ? 'opacity-100 pointer-events-auto visible'
+              : 'opacity-0 pointer-events-none invisible'
+          }`}
+        />
       {/* Full-Screen Smart Adaptive Background (Moods Tab) */}
       {activeTab === 'moods' && (
         <div
@@ -548,6 +594,8 @@ export default function App() {
           menuAction={menuAction}
           onTabChange={setActiveTab}
           onMobileHeaderHiddenChange={setHideMusicMobileHeader}
+          isProfileDrawerOpen={isProfileDrawerOpen}
+          onProfileDrawerOpenChange={handleProfileDrawerOpenChange}
           onOpenAuth={(mode, forceForm) => openAuthWithNotice(undefined, mode || 'signin', Boolean(forceForm))}
           onOpenNowPlaying={() => setOpenNowPlayingNonce((n) => n + 1)}
           onRequireAuth={(msg, mode) => openAuthWithNotice(msg, mode || 'signin', false)}
@@ -631,6 +679,7 @@ export default function App() {
         isZenMode={isZenMode}
         onToggleZenMode={() => setIsZenMode((prev) => !prev)}
       />
+      </div>
 
       {/* In-App APK / OTA Update Top Banner (Android APK Only) */}
       {!updateBannerDismissed && (apkBannerInfo?.updateAvailable || otaBannerManifest) && (

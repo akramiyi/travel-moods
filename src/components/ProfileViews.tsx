@@ -94,6 +94,7 @@ function buildPlaylistCollage(pl: CustomPlaylist): string[] {
 
 interface EditProfileModalProps {
   isOpen: boolean;
+  isClosing?: boolean;
   onClose: () => void;
   user: User;
   initialFullName: string;
@@ -315,6 +316,7 @@ interface ProfileSuiteProps {
   onToggleRomanizeLyrics: () => void;
   desktopOverlayPosClass: string;
   renderMobileStatusBarScrim: (edgeClass?: string) => React.ReactNode;
+  isClosing?: boolean;
   onClose: () => void;
   onNavigateSubView: (view: ProfileSubViewType | 'recents' | 'tools') => void;
   onOpenPlaylistDetails: (playlistId: string) => void;
@@ -352,6 +354,7 @@ export const ProfileViewsSuite: React.FC<ProfileSuiteProps> = ({
   onToggleRomanizeLyrics,
   desktopOverlayPosClass,
   renderMobileStatusBarScrim,
+  isClosing = false,
   onClose,
   onNavigateSubView,
   onOpenPlaylistDetails,
@@ -535,7 +538,9 @@ export const ProfileViewsSuite: React.FC<ProfileSuiteProps> = ({
     };
   }, [combinedRecentTracks, recentArtists, likedSongs]);
 
-  const shellClass = `lg:hidden fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] bg-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] text-white`;
+  const shellClass = `lg:hidden fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] bg-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] text-white ${
+    isClosing ? 'tm-mobile-page-exit' : 'tm-mobile-page-enter'
+  }`;
 
   // ===========================================================================
   // 1. VIEW PROFILE PAGE (/profile)
@@ -545,7 +550,10 @@ export const ProfileViewsSuite: React.FC<ProfileSuiteProps> = ({
     const displayedArtists = showAllRecentArtists ? recentArtists : recentArtists.slice(0, 10);
 
     return (
-      <div className={`${shellClass} bg-gradient-to-b from-[#1b5e3a] via-[#13291e] via-30% to-[#121212]`}>
+      <div
+        key={`pv-shell-${activeSubView}`}
+        className={`${shellClass} bg-gradient-to-b from-[#1b5e3a] via-[#13291e] via-30% to-[#121212]`}
+      >
         {renderMobileStatusBarScrim()}
         <div className="max-w-4xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-6">
           {/* Top Bar */}
@@ -1026,7 +1034,7 @@ export const ProfileViewsSuite: React.FC<ProfileSuiteProps> = ({
   // ===========================================================================
   if (activeSubView === 'stats') {
     return (
-      <div className={shellClass}>
+      <div key={`pv-shell-${activeSubView}`} className={shellClass}>
         {renderMobileStatusBarScrim()}
         <div className="max-w-3xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-6">
           <div className="flex items-center justify-between gap-3">
@@ -1277,7 +1285,7 @@ export const ProfileViewsSuite: React.FC<ProfileSuiteProps> = ({
     const hasFeed = activeFriends.length > 0;
 
     return (
-      <div className={shellClass}>
+      <div key={`pv-shell-${activeSubView}`} className={shellClass}>
         {renderMobileStatusBarScrim()}
         <div className="max-w-3xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 min-h-[75vh] flex flex-col">
           <div className="flex items-center justify-between gap-3">
@@ -1484,7 +1492,7 @@ export const ProfileViewsSuite: React.FC<ProfileSuiteProps> = ({
     : settingSections;
 
   return (
-    <div className={shellClass}>
+    <div key={`pv-shell-${activeSubView}`} className={shellClass}>
       {renderMobileStatusBarScrim()}
       <div className="max-w-3xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-5">
         {/* Top Header */}

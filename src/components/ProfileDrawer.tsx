@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BarChart2,
   Clock,
@@ -39,6 +40,13 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
+  const handleClose = () => {
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    onClose();
+  };
+
   useEffect(() => {
     if (!isOpen) {
       setConfirmLogout(false);
@@ -46,12 +54,12 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onClose();
+        handleClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   const resolvedName =
     displayName ||
@@ -61,13 +69,6 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
 
   const avatarUrl = user?.user_metadata?.avatar_url;
   const initialChar = (resolvedName || user?.email || 'U')[0]?.toUpperCase() || 'U';
-
-  const handleClose = () => {
-    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-    onClose();
-  };
 
   const handleNav = (route: ProfileDrawerRoute) => {
     handleClose();
@@ -97,33 +98,21 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
     { id: 'settings', label: 'Settings and privacy', icon: Settings },
   ];
 
-  return (
-    <div
+  const drawerNode = (
+    <aside
+      role="dialog"
+      aria-modal={isOpen}
       aria-hidden={!isOpen}
-      {...(!isOpen ? ({ inert: '' } as React.HTMLAttributes<HTMLDivElement>) : {})}
-      className={`lg:hidden fixed inset-0 z-[75] transition-opacity duration-300 ease-out ${
-        isOpen ? 'opacity-100 pointer-events-auto visible' : 'opacity-0 pointer-events-none invisible'
+      {...(!isOpen ? ({ inert: '' } as React.HTMLAttributes<HTMLElement>) : {})}
+      aria-label="Account and profile navigation"
+      data-tm-profile-drawer="true"
+      onClick={(e) => e.stopPropagation()}
+      className={`lg:hidden fixed inset-y-0 left-0 z-[75] w-[82vw] max-w-[340px] bg-[#121212] border-r border-white/[0.08] shadow-[16px_0_48px_rgba(0,0,0,0.65)] flex flex-col justify-between overflow-y-auto no-scrollbar pt-[max(1rem,var(--tm-safe-top))] pb-[max(1.25rem,var(--tm-safe-bottom))] pl-[max(0.875rem,var(--tm-safe-left))] pr-3.5 text-white transition-transform duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        isOpen
+          ? 'translate-x-0 pointer-events-auto visible'
+          : '-translate-x-full pointer-events-none invisible'
       }`}
     >
-      {/* Solid-tint dark backdrop (no backdrop-blur per Spotify drawer spec) */}
-      <div
-        data-tm-profile-drawer-overlay="true"
-        onClick={handleClose}
-        style={{ backgroundColor: 'rgba(0, 0, 0, 0.6)' }}
-        className="absolute inset-0"
-      />
-
-      {/* Left Slide-in Drawer (~82% width on mobile, capped cleanly for larger screens) */}
-      <aside
-        role="dialog"
-        aria-modal={isOpen}
-        aria-label="Account and profile navigation"
-        data-tm-profile-drawer="true"
-        onClick={(e) => e.stopPropagation()}
-        className={`relative h-full w-[82vw] max-w-[340px] bg-[#121212] border-r border-white/[0.08] shadow-[16px_0_48px_rgba(0,0,0,0.8)] flex flex-col justify-between overflow-y-auto no-scrollbar pt-[max(1rem,var(--tm-safe-top))] pb-[max(1.25rem,var(--tm-safe-bottom))] pl-[max(0.875rem,var(--tm-safe-left))] pr-3.5 text-white transition-transform duration-300 ease-out ${
-          isOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
-      >
         <div className="space-y-4">
           {/* Spotify-style Grouped Profile + Add Account Card */}
           <div className="rounded-xl bg-[#1f1f1f] border border-white/[0.06] overflow-hidden">
@@ -286,6 +275,10 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
           )}
         </div>
       </aside>
-    </div>
   );
+
+  if (typeof document !== 'undefined') {
+    return createPortal(drawerNode, document.body);
+  }
+  return drawerNode;
 };

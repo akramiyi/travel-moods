@@ -261,3 +261,46 @@ body {
 .tm-nav-icon-tap {
   animation: tm-nav-icon-tap 160ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
+
+/* Spotify Mobile Push-Drawer & Horizontal Page Slide Animations (< lg only) */
+@media (max-width: 1023px) {
+  .tm-mobile-shell {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    background-color: #000000;
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .tm-mobile-shell[data-drawer-open="true"] {
+    transform: translate3d(min(82vw, 340px), 0, 0);
+    will-change: transform;
+  }
+  .tm-mobile-shell[data-drawer-closing="true"] {
+    transform: translate3d(0, 0, 0);
+    will-change: transform;
+  }
+  @keyframes tm-mobile-page-in {
+    0% {
+      transform: translate3d(100%, 0, 0);
+    }
+    100% {
+      transform: translate3d(0, 0, 0);
+    }
+  }
+  @keyframes tm-mobile-page-out {
+    0% {
+      transform: translate3d(0, 0, 0);
+    }
+    100% {
+      transform: translate3d(100%, 0, 0);
+    }
+  }
+  .tm-mobile-page-enter {
+    animation: tm-mobile-page-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    will-change: transform;
+  }
+  .tm-mobile-page-exit {
+    animation: tm-mobile-page-out 230ms cubic-bezier(0.4, 0, 1, 1) both;
+    will-change: transform;
+  }
+}

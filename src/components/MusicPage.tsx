@@ -293,6 +293,8 @@ interface MusicPageProps {
   } | null;
   onTabChange?: (tab: 'moods' | 'music') => void;
   onMobileHeaderHiddenChange?: (hidden: boolean) => void;
+  isProfileDrawerOpen?: boolean;
+  onProfileDrawerOpenChange?: (open: boolean) => void;
   onOpenAuth?: (mode?: 'signin' | 'signup', forceForm?: boolean) => void;
   onOpenNowPlaying?: () => void;
   onRequireAuth?: (msg?: string, mode?: 'signin' | 'signup') => void;
@@ -315,6 +317,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   menuAction,
   onTabChange,
   onMobileHeaderHiddenChange,
+  isProfileDrawerOpen,
+  onProfileDrawerOpenChange,
   onOpenAuth,
   onOpenNowPlaying,
   onRequireAuth,
@@ -864,7 +868,24 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [showSocialSql, setShowSocialSql] = useState(false);
   const [showProfileView, setShowProfileView] = useState(false);
   const [profileSubView, setProfileSubView] = useState<'stats' | 'updates' | 'settings' | null>(null);
-  const [showProfileDrawer, setShowProfileDrawer] = useState(false);
+  const [isProfileClosing, setIsProfileClosing] = useState(false);
+  const profileCloseTimerRef = React.useRef<number | null>(null);
+  const [isExpandedShelfClosing, setIsExpandedShelfClosing] = useState(false);
+  const expandedCloseTimerRef = React.useRef<number | null>(null);
+  const [localProfileDrawerOpen, setLocalProfileDrawerOpen] = useState(false);
+  const showProfileDrawer =
+    typeof isProfileDrawerOpen === 'boolean' ? isProfileDrawerOpen : localProfileDrawerOpen;
+  const setShowProfileDrawer = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      const resolved = typeof next === 'function' ? next(showProfileDrawer) : next;
+      if (onProfileDrawerOpenChange) {
+        onProfileDrawerOpenChange(resolved);
+      } else {
+        setLocalProfileDrawerOpen(resolved);
+      }
+    },
+    [onProfileDrawerOpenChange, showProfileDrawer]
+  );
   const [profileDisplayName, setProfileDisplayName] = useState<string>(
     () => user?.user_metadata?.full_name || ''
   );
@@ -1421,7 +1442,48 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     }
   }, [user]);
 
+  const clearSlideExitTimers = useCallback(() => {
+    if (profileCloseTimerRef.current) {
+      window.clearTimeout(profileCloseTimerRef.current);
+      profileCloseTimerRef.current = null;
+    }
+    if (expandedCloseTimerRef.current) {
+      window.clearTimeout(expandedCloseTimerRef.current);
+      expandedCloseTimerRef.current = null;
+    }
+    setIsProfileClosing(false);
+    setIsExpandedShelfClosing(false);
+  }, []);
+
+  useEffect(() => clearSlideExitTimers, [clearSlideExitTimers]);
+
+  const closeProfileWithSlide = useCallback(() => {
+    if (profileCloseTimerRef.current) {
+      window.clearTimeout(profileCloseTimerRef.current);
+    }
+    setIsProfileClosing(true);
+    profileCloseTimerRef.current = window.setTimeout(() => {
+      setShowProfileView(false);
+      setProfileSubView(null);
+      setIsProfileClosing(false);
+      profileCloseTimerRef.current = null;
+    }, 220);
+  }, []);
+
+  const closeExpandedShelfWithSlide = useCallback(() => {
+    if (expandedCloseTimerRef.current) {
+      window.clearTimeout(expandedCloseTimerRef.current);
+    }
+    setIsExpandedShelfClosing(true);
+    expandedCloseTimerRef.current = window.setTimeout(() => {
+      setExpandedShelf(null);
+      setIsExpandedShelfClosing(false);
+      expandedCloseTimerRef.current = null;
+    }, 220);
+  }, []);
+
   const closeAllSubViews = useCallback(() => {
+    clearSlideExitTimers();
     setActivePlaylistId(null);
     setSelectedArtist(null);
     setSelectedCollection(null);
@@ -1443,7 +1505,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setShowLibrarySortSheet(false);
     setShowDesktopSortMenu(false);
     setShowSearchDropdown(false);
-  }, []);
+  }, [clearSlideExitTimers]);
 
   useEffect(() => {
     if (!menuAction) return;
@@ -3105,7 +3167,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         return;
       }
       if (hasMobileSubView) {
-        closeAllSubViews();
+        if (expandedShelf) {
+          closeExpandedShelfWithSlide();
+        } else if (showProfileView || profileSubView) {
+          closeProfileWithSlide();
+        } else {
+          closeAllSubViews();
+        }
         e.preventDefault();
         return;
       }
@@ -3135,8 +3203,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     showLibrarySortSheet,
     showCreateSheet,
     hasMobileSubView,
+    expandedShelf,
+    showProfileView,
+    profileSubView,
     activeQuery,
     bottomNav,
+    setShowProfileDrawer,
+    closeProfileWithSlide,
+    closeExpandedShelfWithSlide,
     closeAllSubViews,
     clearSearch,
     handleGoHome,
@@ -8100,7 +8174,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
         return (
           <div
-            className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#2a1f45] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+            className={`tm-mobile-page-enter fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#2a1f45] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
           >
             {renderMobileStatusBarScrim()}
             <div className="max-w-3xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-5">
@@ -8563,7 +8637,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         <div
           ref={detailScrollRef}
           onScroll={(e) => setArtistScrollTop(e.currentTarget.scrollTop)}
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] overflow-y-auto overflow-x-hidden pb-[var(--tm-overlay-pb)] lg:pb-12 ${
+          className={`tm-mobile-page-enter fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] overflow-y-auto overflow-x-hidden pb-[var(--tm-overlay-pb)] lg:pb-12 ${
             selectedCollection || detailLoading
               ? 'px-4 sm:px-6 bg-gradient-to-b from-[#1a3338] via-[#121212] to-[#121212]'
               : ''
@@ -9646,7 +9720,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Admin-Only Status of All Users Dashboard (Visible ONLY to meakramiyi@gmail.com) */}
       {showAdminUsersView && user && isAdminEmail(user.email) && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#133828] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`tm-mobile-page-enter fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#133828] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           {renderMobileStatusBarScrim()}
           <div className="max-w-4xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-5">
@@ -10114,11 +10188,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           onToggleRomanizeLyrics={toggleRomanizeLyrics}
           desktopOverlayPosClass={desktopOverlayPosClass}
           renderMobileStatusBarScrim={renderMobileStatusBarScrim}
-          onClose={() => {
-            setShowProfileView(false);
-            setProfileSubView(null);
-          }}
+          isClosing={isProfileClosing}
+          onClose={closeProfileWithSlide}
           onNavigateSubView={(view) => {
+            clearSlideExitTimers();
             closeAllSubViews();
             if (view === 'recents') {
               setExpandedShelf('recent');
@@ -10170,7 +10243,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Public Profile View (/@username) & Follow / Public Playlists */}
       {(publicProfileLoading || publicProfile || publicProfileError) && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1f3b3d] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`tm-mobile-page-enter fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1f3b3d] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           {renderMobileStatusBarScrim()}
           <div className="max-w-4xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-6">
@@ -10345,7 +10418,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Offline Downloaded Songs View */}
       {showDownloadedView && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-emerald-950 via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`tm-mobile-page-enter fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-emerald-950 via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           {renderMobileStatusBarScrim()}
           <div className="max-w-4xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-6">
@@ -10493,7 +10566,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Spotify-Style Liked Songs Inline Center View */}
       {showLikedView && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#3b208c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`tm-mobile-page-enter fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#3b208c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           {renderMobileStatusBarScrim()}
           <div className="max-w-4xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-6">
@@ -10599,14 +10672,17 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Spotify-Style "Show all" Expanded Grid View */}
       {expandedShelf && !activeCustomPlaylist && !showLikedView && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1a2a2c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          key={`exp-shelf-${expandedShelf}`}
+          className={`${
+            isExpandedShelfClosing ? 'tm-mobile-page-exit' : 'tm-mobile-page-enter'
+          } fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1a2a2c] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-6 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           {renderMobileStatusBarScrim('-mx-4 sm:-mx-6')}
           <div className="max-w-5xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-5">
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={() => setExpandedShelf(null)}
+                onClick={closeExpandedShelfWithSlide}
                 className="p-2 rounded-full bg-black/40 hover:bg-black/60 text-white cursor-pointer"
                 aria-label="Back"
               >
@@ -11092,7 +11168,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Shared Playlist Deep-Link View */}
       {sharedPlaylistView && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1e3a4a] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`tm-mobile-page-enter fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#1e3a4a] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           {renderMobileStatusBarScrim()}
           <div className="max-w-3xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-5">
@@ -11211,7 +11287,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       {/* Pic-1 Spotify Playlist Detail View (Full-width Center Panel Proportions) */}
       {activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#175c67] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-6 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`tm-mobile-page-enter fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#175c67] via-[#121212] via-35% to-[#121212] overflow-y-auto px-4 sm:px-6 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
           {renderMobileStatusBarScrim('-mx-4 sm:-mx-6')}
           <div className="w-full pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-5">
