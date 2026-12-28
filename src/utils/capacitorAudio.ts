@@ -44,7 +44,12 @@ export interface NativeQueuePlaybackState {
   album?: string;
   artworkUrl?: string;
   currentTime: number;
+  bufferedSec?: number;
+  bufferAheadSec?: number;
   duration: number;
+  playbackState?: string;
+  diskCacheBytes?: number;
+  networkConnected?: boolean;
   isPlaying: boolean;
   queueSize: number;
   pauseReason: string;

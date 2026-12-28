@@ -1790,6 +1790,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
 
     if (isNativeQueueAvailable() && !nativeQueueFailedRef.current && active?.track_id) {
+      stopNativeCapAudio();
       if (nativeAudioRef.current && !nativeAudioRef.current.paused) {
         nativeAudioRef.current.pause();
       }

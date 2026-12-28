@@ -650,8 +650,13 @@ public class NativeQueuePlugin extends Plugin {
     public void getPlaybackState(PluginCall call) {
         withController(mc -> {
             long posMs = Math.max(0L, mc.getCurrentPosition());
+            long bufferedMs = Math.max(posMs, mc.getBufferedPosition());
             long durMs = mc.getDuration();
             double durSec = (durMs != C.TIME_UNSET && durMs > 0) ? (durMs / 1000.0) : 0.0;
+            int pState = mc.getPlaybackState();
+            String stateName = pState == Player.STATE_BUFFERING ? "BUFFERING"
+                    : pState == Player.STATE_READY ? "READY"
+                    : pState == Player.STATE_ENDED ? "ENDED" : "IDLE";
             MediaItem cur = mc.getCurrentMediaItem();
             JSObject res = new JSObject();
             res.put("index", mc.getCurrentMediaItemIndex());
@@ -661,8 +666,13 @@ public class NativeQueuePlugin extends Plugin {
             res.put("album", (cur != null && cur.mediaMetadata.albumTitle != null) ? cur.mediaMetadata.albumTitle.toString() : "");
             res.put("artworkUrl", (cur != null && cur.mediaMetadata.artworkUri != null) ? cur.mediaMetadata.artworkUri.toString() : "");
             res.put("currentTime", posMs / 1000.0);
+            res.put("bufferedSec", bufferedMs / 1000.0);
+            res.put("bufferAheadSec", Math.max(0.0, (bufferedMs - posMs) / 1000.0));
             res.put("duration", durSec);
-            res.put("isPlaying", mc.isPlaying() || (mc.getPlayWhenReady() && mc.getPlaybackState() == Player.STATE_BUFFERING));
+            res.put("playbackState", stateName);
+            res.put("diskCacheBytes", NativeQueueService.getDiskCacheBytes());
+            res.put("networkConnected", NativeQueueService.isDeviceNetworkConnected());
+            res.put("isPlaying", mc.isPlaying() || (mc.getPlayWhenReady() && pState == Player.STATE_BUFFERING));
             res.put("queueSize", mc.getMediaItemCount());
             res.put("pauseReason", lastPauseReason);
             res.put("audioFocusLossReason", NativeQueueService.getAudioFocusLossReason());

@@ -44,9 +44,14 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.database.StandaloneDatabaseProvider;
+import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
+import androidx.media3.datasource.cache.CacheDataSource;
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
+import androidx.media3.datasource.cache.SimpleCache;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -72,6 +77,8 @@ import com.google.common.util.concurrent.ListenableFuture;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -115,6 +122,7 @@ public class NativeQueueService extends MediaSessionService {
     private static final long SEEK_STEP_MS = 10_000L;
     private static final long URL_REFRESH_AGE_MS = 90L * 60L * 1000L;
     private static final long WAKE_LOCK_TIMEOUT_MS = 10L * 60L * 60L * 1000L;
+    private static final long EXO_DISK_CACHE_BYTES = 64L * 1024L * 1024L;
     private static final int DEEP_QUEUE_MIN_AHEAD = 10;
     private static final int DEEP_QUEUE_TARGET_AHEAD = 12;
 
@@ -136,6 +144,8 @@ public class NativeQueueService extends MediaSessionService {
     private final ConcurrentHashMap<String, Boolean> refreshInFlightIds = new ConcurrentHashMap<>();
 
     private ExoPlayer player;
+    @OptIn(markerClass = UnstableApi.class)
+    private SimpleCache mediaCache;
     private MediaSession mediaSession;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
@@ -155,6 +165,10 @@ public class NativeQueueService extends MediaSessionService {
     private volatile boolean networkWasLost = false;
     private volatile long lastNetworkRebufferAtMs = 0L;
     private volatile String lastKnownActiveNetworkKey = "";
+    private volatile int pendingNetworkRecoveryIndex = -1;
+    private volatile long pendingNetworkRecoveryPosMs = 0L;
+    private volatile String networkRecoveryTrackId = "";
+    private volatile int networkRecoveryAttempts = 0;
 
     private volatile String audioFocusLossReason = "none";
     private volatile boolean hasAudioFocus = false;
@@ -196,6 +210,7 @@ public class NativeQueueService extends MediaSessionService {
     private static final String KEY_TASTE_ARTISTS = "followed_artists";
     private volatile boolean topUpInFlight = false;
     private final Runnable topUpRetryRunnable = this::triggerDeepQueueTopUpIfNeeded;
+    private final Runnable deferredNetworkRetryRunnable = this::attemptPendingNetworkRecoveryNow;
     private final Runnable resumeAfterGainRunnable = () -> executeDelayedCallResume("AUDIOFOCUS_GAIN (500ms)");
     private final Runnable resumeAfterCallIdleRunnable = () -> executeDelayedCallResume("CALL_STATE_IDLE (800ms)");
 
@@ -216,6 +231,22 @@ public class NativeQueueService extends MediaSessionService {
     public static boolean isCallResumePending() {
         NativeQueueService svc = instance;
         return svc != null && svc.shouldResumeAfterCall;
+    }
+
+    @OptIn(markerClass = UnstableApi.class)
+    public static long getDiskCacheBytes() {
+        NativeQueueService svc = instance;
+        if (svc == null || svc.mediaCache == null) return 0L;
+        try {
+            return svc.mediaCache.getCacheSpace();
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+
+    public static boolean isDeviceNetworkConnected() {
+        NativeQueueService svc = instance;
+        return svc == null || svc.isNetworkConnected();
     }
 
     public static void setUserVolumeLevel(float volume) {
@@ -299,6 +330,9 @@ public class NativeQueueService extends MediaSessionService {
             svc.shouldResumeAfterCall = false;
             svc.lastPermanentLossWasPlaying = false;
             svc.pausedDueToNoisy = false;
+            svc.pendingNetworkRecoveryIndex = -1;
+            svc.networkRecoveryAttempts = 0;
+            svc.mainHandler.removeCallbacks(svc.deferredNetworkRetryRunnable);
             svc.mainHandler.removeCallbacks(svc.resumeAfterGainRunnable);
             svc.mainHandler.removeCallbacks(svc.resumeAfterCallIdleRunnable);
         }
@@ -460,8 +494,8 @@ public class NativeQueueService extends MediaSessionService {
         loadPersistedTasteProfile();
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(30_000, 60_000, 2_500, 5_000)
-                .setBackBuffer(15_000, true)
+                .setBufferDurationsMs(45_000, 120_000, 1_500, 2_500)
+                .setBackBuffer(25_000, true)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
 
@@ -470,7 +504,24 @@ public class NativeQueueService extends MediaSessionService {
                 .setConnectTimeoutMs(10_000)
                 .setReadTimeoutMs(15_000)
                 .setUserAgent("TravelMoods/1.0 Android");
-        DefaultDataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(this, httpDataSourceFactory);
+        DefaultDataSource.Factory upstreamDataSourceFactory = new DefaultDataSource.Factory(this, httpDataSourceFactory);
+        DataSource.Factory mediaDataSourceFactory = upstreamDataSourceFactory;
+        try {
+            File cacheDir = new File(getCacheDir(), "exo_audio_cache");
+            mediaCache = new SimpleCache(
+                    cacheDir,
+                    new LeastRecentlyUsedCacheEvictor(EXO_DISK_CACHE_BYTES),
+                    new StandaloneDatabaseProvider(this)
+            );
+            mediaDataSourceFactory = new CacheDataSource.Factory()
+                    .setCache(mediaCache)
+                    .setUpstreamDataSourceFactory(upstreamDataSourceFactory)
+                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
+            Log.i(TAG, "Initialized ExoPlayer 64MB SimpleCache at " + cacheDir.getAbsolutePath());
+        } catch (Throwable cacheErr) {
+            mediaCache = null;
+            Log.w(TAG, "SimpleCache unavailable, using direct HTTP DataSource: " + cacheErr.getMessage());
+        }
 
         LoadErrorHandlingPolicy errorHandlingPolicy = new DefaultLoadErrorHandlingPolicy(5) {
             @Override
@@ -551,7 +602,7 @@ public class NativeQueueService extends MediaSessionService {
         player = new ExoPlayer.Builder(this, audioOnlyRenderers)
                 .setLoadControl(loadControl)
                 .setMediaSourceFactory(
-                        new DefaultMediaSourceFactory(dataSourceFactory).setLoadErrorHandlingPolicy(errorHandlingPolicy)
+                        new DefaultMediaSourceFactory(mediaDataSourceFactory).setLoadErrorHandlingPolicy(errorHandlingPolicy)
                 )
                 // Custom AudioFocusRequest owns all 4 focus states (prevents double-focus conflict with ExoPlayer's internal AudioFocusManager)
                 .setAudioAttributes(media3AudioAttrs, false)
@@ -1231,6 +1282,88 @@ public class NativeQueueService extends MediaSessionService {
         }
     }
 
+    private boolean isNetworkConnected() {
+        if (connectivityManager == null) return true;
+        try {
+            Network active = connectivityManager.getActiveNetwork();
+            if (active == null) return false;
+            NetworkCapabilities caps = connectivityManager.getNetworkCapabilities(active);
+            return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private boolean isLikelyNetworkPlaybackError(@NonNull PlaybackException error) {
+        int code = error.errorCode;
+        if (code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+                || code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+                || code == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+                || code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                || code == PlaybackException.ERROR_CODE_TIMEOUT) {
+            return true;
+        }
+        Throwable cause = error.getCause();
+        while (cause != null) {
+            if (cause instanceof HttpDataSource.HttpDataSourceException || cause instanceof IOException) {
+                return true;
+            }
+            cause = cause.getCause();
+        }
+        return false;
+    }
+
+    private void attemptPendingNetworkRecoveryNow() {
+        if (player == null || userExplicitPause || !"none".equals(audioFocusLossReason)) {
+            return;
+        }
+        if (!isNetworkConnected()) {
+            return;
+        }
+        int count = player.getMediaItemCount();
+        if (count == 0) {
+            pendingNetworkRecoveryIndex = -1;
+            return;
+        }
+        int curIdx = pendingNetworkRecoveryIndex >= 0 && pendingNetworkRecoveryIndex < count
+                ? pendingNetworkRecoveryIndex
+                : Math.max(0, Math.min(player.getCurrentMediaItemIndex(), count - 1));
+        long resumePos = Math.max(0L, pendingNetworkRecoveryIndex >= 0 ? pendingNetworkRecoveryPosMs : player.getCurrentPosition());
+        MediaItem curItem = player.getMediaItemAt(curIdx);
+        String trackId = curItem.mediaId;
+        pendingNetworkRecoveryIndex = -1;
+        mainHandler.removeCallbacks(deferredNetworkRetryRunnable);
+
+        if (trackId != null && !trackId.isEmpty()) {
+            final String titleStr = curItem.mediaMetadata.title != null ? curItem.mediaMetadata.title.toString() : "";
+            final String artistStr = curItem.mediaMetadata.artist != null ? curItem.mediaMetadata.artist.toString() : "";
+            final String albumStr = curItem.mediaMetadata.albumTitle != null ? curItem.mediaMetadata.albumTitle.toString() : "";
+            final String artStr = curItem.mediaMetadata.artworkUri != null ? curItem.mediaMetadata.artworkUri.toString() : "";
+            resolveExecutor.execute(() -> {
+                MediaItem fresh = resolveTrackDirect(new PendingTrackInfo(trackId, titleStr, artistStr, albumStr, artStr), true);
+                mainHandler.post(() -> {
+                    if (player == null || userExplicitPause) return;
+                    int latestCount = player.getMediaItemCount();
+                    if (fresh != null && curIdx >= 0 && curIdx < latestCount && trackId.equals(player.getMediaItemAt(curIdx).mediaId)) {
+                        player.replaceMediaItem(curIdx, fresh);
+                    }
+                    if (curIdx >= 0 && curIdx < player.getMediaItemCount()) {
+                        Log.i(TAG, "network recovered -> resuming trackId=" + trackId + " at posMs=" + resumePos);
+                        player.seekTo(curIdx, resumePos);
+                        player.prepare();
+                        player.setPlayWhenReady(true);
+                        player.play();
+                    }
+                });
+            });
+        } else {
+            player.seekTo(curIdx, resumePos);
+            player.prepare();
+            player.setPlayWhenReady(true);
+            player.play();
+        }
+    }
+
     private void handleNetworkUpdate(@NonNull Network network, boolean fromOnAvailable) {
         mainHandler.post(() -> {
             if (fromOnAvailable) {
@@ -1251,14 +1384,21 @@ public class NativeQueueService extends MediaSessionService {
 
             if (player == null || player.getMediaItemCount() == 0) {
                 networkWasLost = false;
+                pendingNetworkRecoveryIndex = -1;
                 return;
             }
-            // NEVER reset/rebuffer an already healthy playing or buffered stream on capability/power transitions
-            boolean playerStoppedOrErrored =
-                    player.getPlaybackState() == Player.STATE_IDLE || player.getPlayerError() != null;
-            if ((networkWasLost || (fromOnAvailable && networkSwitched))
-                    && playerStoppedOrErrored
-                    && player.getPlayWhenReady()
+            long bufferedAheadMs = Math.max(0L, player.getBufferedPosition() - player.getCurrentPosition());
+            boolean stuckBufferingOnNetChange =
+                    player.getPlaybackState() == Player.STATE_BUFFERING && bufferedAheadMs < 3000L;
+            boolean playerNeedsRecovery =
+                    player.getPlaybackState() == Player.STATE_IDLE
+                            || player.getPlayerError() != null
+                            || pendingNetworkRecoveryIndex >= 0
+                            || stuckBufferingOnNetChange;
+
+            if ((networkWasLost || (fromOnAvailable && networkSwitched) || pendingNetworkRecoveryIndex >= 0)
+                    && playerNeedsRecovery
+                    && (player.getPlayWhenReady() || pendingNetworkRecoveryIndex >= 0)
                     && !userExplicitPause
                     && "none".equals(audioFocusLossReason)) {
                 long now = System.currentTimeMillis();
@@ -1266,17 +1406,21 @@ public class NativeQueueService extends MediaSessionService {
                 lastNetworkRebufferAtMs = now;
                 networkWasLost = false;
 
-                int count = player.getMediaItemCount();
-                int curIdx = Math.max(0, Math.min(player.getCurrentMediaItemIndex(), count - 1));
-                long curPos = Math.max(0L, player.getCurrentPosition());
-                List<MediaItem> currentQueue = new ArrayList<>(count);
-                for (int i = 0; i < count; i++) {
-                    currentQueue.add(player.getMediaItemAt(i));
+                if (pendingNetworkRecoveryIndex >= 0) {
+                    attemptPendingNetworkRecoveryNow();
+                } else {
+                    int count = player.getMediaItemCount();
+                    int curIdx = Math.max(0, Math.min(player.getCurrentMediaItemIndex(), count - 1));
+                    long curPos = Math.max(0L, player.getCurrentPosition());
+                    List<MediaItem> currentQueue = new ArrayList<>(count);
+                    for (int i = 0; i < count; i++) {
+                        currentQueue.add(player.getMediaItemAt(i));
+                    }
+                    Log.i(TAG, "network recovered while player idle/buffering-stalled -> rebuffering index=" + curIdx + " posMs=" + curPos);
+                    player.setMediaItems(currentQueue, curIdx, curPos);
+                    player.prepare();
+                    player.play();
                 }
-                Log.i(TAG, "network recovered while player idle/errored -> rebuffering index=" + curIdx);
-                player.setMediaItems(currentQueue, curIdx, curPos);
-                player.prepare();
-                player.play();
             } else {
                 networkWasLost = false;
             }
@@ -1415,8 +1559,13 @@ public class NativeQueueService extends MediaSessionService {
 
             @Override
             public void onPlaybackStateChanged(int playbackState) {
-                if (playbackState == Player.STATE_READY && player != null && player.getPlayWhenReady()) {
-                    triggerDeepQueueTopUpIfNeeded();
+                if (playbackState == Player.STATE_READY) {
+                    networkRecoveryAttempts = 0;
+                    pendingNetworkRecoveryIndex = -1;
+                    mainHandler.removeCallbacks(deferredNetworkRetryRunnable);
+                    if (player != null && player.getPlayWhenReady()) {
+                        triggerDeepQueueTopUpIfNeeded();
+                    }
                 }
                 if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
                     if (player != null && !player.getPlayWhenReady()) {
@@ -1443,6 +1592,32 @@ public class NativeQueueService extends MediaSessionService {
                     return;
                 }
 
+                // Graceful network blip / socket loss recovery: preserve track & exact position instead of skipping/stopping
+                if (!userExplicitPause && "none".equals(audioFocusLossReason) && isLikelyNetworkPlaybackError(error)) {
+                    if (!failedId.equals(networkRecoveryTrackId)) {
+                        networkRecoveryTrackId = failedId;
+                        networkRecoveryAttempts = 0;
+                    }
+                    if (networkRecoveryAttempts < 3) {
+                        networkRecoveryAttempts += 1;
+                        pendingNetworkRecoveryIndex = curIdx;
+                        pendingNetworkRecoveryPosMs = Math.max(0L, player.getCurrentPosition());
+                        if (!isNetworkConnected()) {
+                            networkWasLost = true;
+                            Log.w(TAG, "Network offline during playback -> holding track=" + failedId
+                                    + " posMs=" + pendingNetworkRecoveryPosMs + " until ConnectivityManager restores");
+                            notifyFocusChanged("none", true);
+                            return;
+                        }
+                        Log.w(TAG, "Transient network IO error on track=" + failedId + " (attempt "
+                                + networkRecoveryAttempts + "/3) -> retrying at posMs=" + pendingNetworkRecoveryPosMs);
+                        notifyFocusChanged("none", true);
+                        mainHandler.removeCallbacks(deferredNetworkRetryRunnable);
+                        mainHandler.postDelayed(deferredNetworkRetryRunnable, 2200L);
+                        return;
+                    }
+                }
+
                 // Try native fresh resolve once (handles expired signed CDN URL without JS wake-up)
                 if (!failedId.isEmpty() && !failedResolveIds.contains(failedId)
                         && !userExplicitPause && "none".equals(audioFocusLossReason)) {
@@ -1458,7 +1633,7 @@ public class NativeQueueService extends MediaSessionService {
 
                     resolveExecutor.execute(() -> {
                         MediaItem fresh = resolveTrackDirect(
-                                new PendingTrackInfo(failedId, titleStr, artistStr, albumStr, artStr));
+                                new PendingTrackInfo(failedId, titleStr, artistStr, albumStr, artStr), true);
                         mainHandler.post(() -> {
                             if (player == null || userExplicitPause) return;
                             if (fresh != null && curIdx >= 0 && curIdx < player.getMediaItemCount()) {
@@ -1706,6 +1881,11 @@ public class NativeQueueService extends MediaSessionService {
 
     @Nullable
     private MediaItem resolveTrackDirect(PendingTrackInfo info) {
+        return resolveTrackDirect(info, false);
+    }
+
+    @Nullable
+    private MediaItem resolveTrackDirect(PendingTrackInfo info, boolean forceFresh) {
         try {
             String offlineUri = OfflineAudioStore.getOfflineUriString(this, info.trackId);
             if (offlineUri != null && !offlineUri.isEmpty()) {
@@ -1719,7 +1899,8 @@ public class NativeQueueService extends MediaSessionService {
                 );
             }
 
-            String endpoint = apiBaseUrl + "/api/music/resolve?id=" + URLEncoder.encode(info.trackId, "UTF-8");
+            String endpoint = apiBaseUrl + "/api/music/resolve?id=" + URLEncoder.encode(info.trackId, "UTF-8")
+                    + (forceFresh ? "&force=1" : "");
             String body = httpGet(endpoint);
             if (body == null || body.isEmpty()) return null;
             JSONObject root = new JSONObject(body);
@@ -2248,11 +2429,13 @@ public class NativeQueueService extends MediaSessionService {
         }
     }
 
+    @OptIn(markerClass = UnstableApi.class)
     @Override
     public void onDestroy() {
         instance = null;
         eventListener = null;
         mainHandler.removeCallbacks(topUpRetryRunnable);
+        mainHandler.removeCallbacks(deferredNetworkRetryRunnable);
         mainHandler.removeCallbacks(crossfadeTickRunnable);
         mainHandler.removeCallbacks(focusRampRunnable);
         mainHandler.removeCallbacks(resumeAfterGainRunnable);
@@ -2312,6 +2495,13 @@ public class NativeQueueService extends MediaSessionService {
             player.release();
         }
         player = null;
+        if (mediaCache != null) {
+            try {
+                mediaCache.release();
+            } catch (Throwable ignored) {
+            }
+            mediaCache = null;
+        }
         super.onDestroy();
     }
 }

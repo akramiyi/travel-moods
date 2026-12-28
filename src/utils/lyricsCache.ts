@@ -1,5 +1,5 @@
 import { resolveApiUrl } from './capacitorAudio';
-import { cacheFetch } from './clientCache';
+import { cacheFetch, recordServerCacheHeaders } from './clientCache';
 
 export interface CachedLyricsPayload {
   syncedLyrics?: string | null;
@@ -31,6 +31,7 @@ export function fetchLyricsCached(
       );
       try {
         const res = await fetch(url);
+        recordServerCacheHeaders('lyrics', res);
         if (!res.ok) return null;
         return (await res.json()) as CachedLyricsPayload | null;
       } catch {

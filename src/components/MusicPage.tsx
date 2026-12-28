@@ -102,8 +102,15 @@ import {
   requestUnrestrictedBattery,
   checkDataSaverEnabled,
   openDataSaverSettings,
+  getNativeQueueState,
+  type NativeQueuePlaybackState,
   type NativeOfflineTrackItem,
 } from '../utils/capacitorAudio';
+import {
+  getClientCacheStats,
+  runApkCacheSelfTest,
+  type CacheVerifyReport,
+} from '../utils/clientCache';
 import {
   isAndroidNativeApp,
   getInstalledAppInfo,
@@ -645,6 +652,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     message?: string;
   }>({ checking: false });
   const [installedAppMeta, setInstalledAppMeta] = useState<InstalledAppInfo | null>(null);
+  const [diagNativeState, setDiagNativeState] = useState<NativeQueuePlaybackState | null>(null);
+  const [diagCacheStats, setDiagCacheStats] = useState<ReturnType<typeof getClientCacheStats> | null>(null);
+  const [diagReport, setDiagReport] = useState<CacheVerifyReport | null>(null);
+  const [diagRunning, setDiagRunning] = useState(false);
+
+  const refreshDiagnosticsPanel = useCallback(async () => {
+    setDiagCacheStats(getClientCacheStats());
+    if (isNativeQueueAvailable()) {
+      const st = await getNativeQueueState().catch(() => null);
+      if (st) setDiagNativeState(st);
+    }
+  }, []);
 
   useEffect(() => {
     if (!showToolsView) return;
@@ -656,7 +675,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         if (info) setInstalledAppMeta(info);
       });
     }
-  }, [showToolsView]);
+    void refreshDiagnosticsPanel();
+  }, [showToolsView, refreshDiagnosticsPanel]);
   const [webCacheEstimateMb, setWebCacheEstimateMb] = useState<string | null>(null);
   const [showCreateSheet, setShowCreateSheet] = useState(false);
   const [showNamePrompt, setShowNamePrompt] = useState(false);
@@ -8159,6 +8179,112 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       Data Saver Settings
                     </button>
                   </div>
+                </div>
+
+                {/* Cache, Network & Playback Diagnostics (L1-L9 + ExoPlayer Buffer) */}
+                <div className="p-4 rounded-xl bg-[#1a1a1a] border border-white/10 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold text-white">Cache, Network &amp; Playback Diagnostics</p>
+                      <p className="text-xs text-[#b3b3b3]">
+                        Verify L1–L9 cache layers &amp; ExoPlayer network buffer directly on this device
+                      </p>
+                    </div>
+                    <RefreshCw
+                      className={`w-4 h-4 text-[#1ed760] shrink-0 ${diagRunning ? 'animate-spin' : ''}`}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-[11px] bg-black/40 rounded-lg p-2.5 border border-white/5">
+                    <div>
+                      <span className="text-[#8e8e8e]">L3 Entries:</span>{' '}
+                      <span className="text-white font-semibold">
+                        {diagCacheStats ? `${diagCacheStats.persistedEntries}/${diagCacheStats.maxEntries}` : '—'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[#8e8e8e]">L3 Hits / SWR:</span>{' '}
+                      <span className="text-[#1ed760] font-semibold">
+                        {diagCacheStats ? `${diagCacheStats.hits} / ${diagCacheStats.staleHits}` : '—'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[#8e8e8e]">Edge Cache:</span>{' '}
+                      <span className="text-white font-semibold">
+                        {diagCacheStats?.lastServerSample?.xCacheStatus || '—'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[#8e8e8e]">Network:</span>{' '}
+                      <span className="text-white font-semibold">
+                        {networkStatus.connected ? networkStatus.connectionType : 'offline'}
+                        {networkStatus.lastLatencyMs !== null ? ` (${networkStatus.lastLatencyMs}ms)` : ''}
+                      </span>
+                    </div>
+                    {isNativeQueueAvailable() && (
+                      <>
+                        <div>
+                          <span className="text-[#8e8e8e]">ExoPlayer:</span>{' '}
+                          <span className="text-white font-semibold">
+                            {diagNativeState?.playbackState || 'IDLE'} •{' '}
+                            {diagNativeState?.bufferAheadSec !== undefined
+                              ? `${diagNativeState.bufferAheadSec.toFixed(0)}s buf`
+                              : '0s buf'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[#8e8e8e]">Audio Cache / Focus:</span>{' '}
+                          <span className="text-white font-semibold">
+                            {diagNativeState?.diskCacheBytes
+                              ? `${(diagNativeState.diskCacheBytes / (1024 * 1024)).toFixed(1)}MB`
+                              : '0MB'}{' '}
+                            • {diagNativeState?.audioFocusLossReason || 'none'}
+                          </span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={diagRunning}
+                      onClick={async () => {
+                        setDiagRunning(true);
+                        try {
+                          const rep = await runApkCacheSelfTest(resolveApiUrl);
+                          setDiagReport(rep);
+                          await refreshDiagnosticsPanel();
+                        } finally {
+                          setDiagRunning(false);
+                        }
+                      }}
+                      className="px-3.5 py-1.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {diagRunning ? 'Running L1–L9 Check...' : 'Verify L1–L9 Cache in APK'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void refreshDiagnosticsPanel()}
+                      className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Refresh Status
+                    </button>
+                  </div>
+                  {diagReport && (
+                    <div className="space-y-1.5 pt-1 border-t border-white/10">
+                      <p className="text-xs font-bold text-[#1ed760]">
+                        Verified {diagReport.passedCount}/{diagReport.totalCount} layers
+                      </p>
+                      {diagReport.results.map((r) => (
+                        <div key={r.layer} className="text-[11px] leading-snug">
+                          <span className={r.passed ? 'text-[#1ed760] font-bold' : 'text-red-400 font-bold'}>
+                            {r.passed ? 'PASS' : 'FAIL'}
+                          </span>{' '}
+                          <span className="text-white font-semibold">{r.layer}:</span>{' '}
+                          <span className="text-[#b3b3b3]">{r.detail}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* c) Check for Web OTA & Native APK Updates */}

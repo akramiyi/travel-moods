@@ -9,6 +9,7 @@ import {
   cacheFetch,
   clearClientCacheEntry,
   invalidateClientCacheByTags,
+  recordServerCacheHeaders,
 } from './clientCache';
 import {
   getArtistFeedbackMaps,
@@ -85,6 +86,7 @@ export async function fetchMusicTracks(options?: {
         timeoutMs: 12000,
         retries: 2,
       });
+      recordServerCacheHeaders('tracks', res);
       if (!res.ok) {
         throw new Error(`Tracks request failed (${res.status})`);
       }
@@ -142,6 +144,7 @@ export async function searchMusicTracks(
             retries: options?.retries ?? 2,
           }
         );
+        recordServerCacheHeaders('search', res);
         if (res.ok) {
           const data = await res.json();
           const tracks: Track[] = Array.isArray(data?.tracks) ? data.tracks : [];
@@ -472,6 +475,7 @@ export async function resolveTrackAudioCached(options: {
           retries: options.retries ?? 2,
         }
       );
+      recordServerCacheHeaders('resolve', res);
       if (!res.ok) return null;
       const data = await res.json();
       return (data?.track as Track | null) || null;

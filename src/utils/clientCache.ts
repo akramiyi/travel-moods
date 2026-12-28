@@ -6,6 +6,7 @@
 // - L6: Audio URL `Expires` timestamp guard (60s margin)
 // - L8: Tag-based invalidation on feedback / onboarding / resolve error events
 
+import { Capacitor } from '@capacitor/core';
 import {
   isAudioExpiryValid,
   matchesTagPattern,
@@ -65,13 +66,56 @@ let clientStats = {
   skippedOversize: 0,
 };
 
+export interface ServerCacheHeaderSample {
+  endpoint: string;
+  xCache: string;
+  xCacheStatus: string;
+  singleflight: string;
+  cacheControl: string;
+  at: number;
+}
+
+const recentServerHeaders: ServerCacheHeaderSample[] = [];
+
+function isNativeAppRuntime(): boolean {
+  try {
+    return typeof Capacitor !== 'undefined' && Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
 function devLog(message: string, detail?: Record<string, unknown>): void {
   try {
-    if ((import.meta as any)?.env?.DEV) {
-      console.debug(`[ClientCache] ${message}`, detail || '');
+    const dev = Boolean((import.meta as any)?.env?.DEV);
+    if (dev || isNativeAppRuntime()) {
+      console.info(`[TM-Cache] ${message}`, detail ? JSON.stringify(detail) : '');
     }
   } catch {
-    // Ignore outside Vite runtime
+    // Ignore outside Vite/browser runtime
+  }
+}
+
+export function recordServerCacheHeaders(endpoint: string, res: Response | null | undefined): void {
+  if (!res || !res.headers) return;
+  try {
+    const xCache = res.headers.get('X-Cache') || '';
+    const xCacheStatus = res.headers.get('X-Cache-Status') || '';
+    const singleflight = res.headers.get('X-Cache-Singleflight') || '';
+    const cacheControl = res.headers.get('Cache-Control') || '';
+    if (!xCache && !xCacheStatus && !singleflight) return;
+    recentServerHeaders.unshift({
+      endpoint,
+      xCache: xCache || 'UNKNOWN',
+      xCacheStatus: xCacheStatus || 'UNKNOWN',
+      singleflight,
+      cacheControl,
+      at: Date.now(),
+    });
+    if (recentServerHeaders.length > 12) recentServerHeaders.length = 12;
+    devLog(`Server ${endpoint}`, { xCache, xCacheStatus, singleflight, cacheControl });
+  } catch {
+    // Ignore header inspection errors
   }
 }
 
@@ -407,8 +451,269 @@ export function getClientCacheStats() {
     ...clientStats,
     memoryEntries: memStore.size,
     persistedEntries: Object.keys(index).length,
+    maxEntries: MAX_CLIENT_ENTRIES,
     singleflight: clientSingleflight.getStats(),
+    lastServerSample: recentServerHeaders[0] || null,
+    recentServerSamples: recentServerHeaders.slice(0, 6),
   };
+}
+
+export interface CacheVerifyStepResult {
+  layer: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface CacheVerifyReport {
+  passedCount: number;
+  totalCount: number;
+  ranAt: number;
+  results: CacheVerifyStepResult[];
+}
+
+export async function runApkCacheSelfTest(
+  resolveUrl: (path: string) => string
+): Promise<CacheVerifyReport> {
+  const results: CacheVerifyStepResult[] = [];
+  const tag = 'apkdiag';
+
+  // 1. Server L1/L2/L7/L9 check against live Cloudflare edge
+  try {
+    const tUrl = resolveUrl('/api/music/tracks?tag=trending&language=hindi&limit=12');
+    const warmRes = await fetch(tUrl, { cache: 'no-store' });
+    recordServerCacheHeaders('diag-tracks', warmRes);
+    const warmStatus = warmRes.headers.get('X-Cache-Status') || warmRes.headers.get('X-Cache') || 'NONE';
+
+    const sUrl = resolveUrl('/api/music/search?q=arijit&limit=4&page=1');
+    const s1 = await fetch(sUrl, { cache: 'no-store' });
+    recordServerCacheHeaders('diag-search-1', s1);
+    const s2 = await fetch(sUrl, { cache: 'no-store' });
+    recordServerCacheHeaders('diag-search-2', s2);
+    const s2Cache = s2.headers.get('X-Cache') || '';
+    const s2Status = s2.headers.get('X-Cache-Status') || '';
+    const s2Cc = s2.headers.get('Cache-Control') || '';
+    const edgeOk = s1.ok && s2.ok && (s2Cache === 'HIT' || warmStatus.includes('HIT'));
+    results.push({
+      layer: 'L1/L2/L7/L9 Edge Hit + Adaptive TTL',
+      passed: edgeOk,
+      detail: `tracks=${warmStatus}, search2=${s2Status || s2Cache} (${s2Cc || 'ok'})`,
+    });
+  } catch (err: any) {
+    results.push({
+      layer: 'L1/L2/L7/L9 Edge Hit + Adaptive TTL',
+      passed: false,
+      detail: err?.message || 'Edge probe failed',
+    });
+  }
+
+  // 2. Client L3 Cache Hit + Oversize skip (>100KB)
+  try {
+    const diagId = `apk-${Date.now()}`;
+    let fetchCalls = 0;
+    const t0 = performance.now();
+    await cacheFetch({
+      endpoint: 'search',
+      params: { q: `${tag}-${diagId}`, limit: 1 },
+      ttlMs: 60000,
+      tags: ['search', `search:${tag}`],
+      fetcher: async () => {
+        fetchCalls++;
+        return { ok: true, id: diagId };
+      },
+    });
+    const tHit0 = performance.now();
+    const second = await cacheFetch<{ ok: boolean; id: string }>({
+      endpoint: 'search',
+      params: { q: `${tag}-${diagId}`, limit: 1 },
+      ttlMs: 60000,
+      tags: ['search', `search:${tag}`],
+      fetcher: async () => {
+        fetchCalls++;
+        return { ok: false, id: 'unexpected' };
+      },
+    });
+    const hitMs = Math.max(0, performance.now() - tHit0).toFixed(2);
+    const beforeSkip = clientStats.skippedOversize;
+    await cacheFetch({
+      endpoint: 'catalog',
+      params: { q: `big-${diagId}` },
+      ttlMs: 60000,
+      fetcher: async () => ({ big: 'x'.repeat(110 * 1024) }),
+    });
+    const l3Ok =
+      fetchCalls === 1 && second.id === diagId && clientStats.skippedOversize > beforeSkip;
+    results.push({
+      layer: 'L3 Client LRU & 100KB Guard',
+      passed: l3Ok,
+      detail: `fetches=${fetchCalls} (hit=${hitMs}ms, init=${Math.round(performance.now() - t0)}ms, entries=${Object.keys(readIndex()).length}/${MAX_CLIENT_ENTRIES})`,
+    });
+    invalidateClientCacheByTags([`search:${tag}`, 'catalog']);
+  } catch (err: any) {
+    results.push({
+      layer: 'L3 Client LRU & 100KB Guard',
+      passed: false,
+      detail: err?.message || 'L3 test failed',
+    });
+  }
+
+  // 3. L4 Stale-While-Revalidate (SWR)
+  try {
+    const swrKey = buildClientCacheKey('catalog', { q: 'apk-swr-check' });
+    const now = Date.now();
+    writeStoredEntry({
+      key: swrKey,
+      value: { ver: 'stale' },
+      createdAt: now - 5000,
+      expiresAt: now - 1000,
+      staleUntil: now + 60000,
+      tags: ['catalog'],
+      endpoint: 'catalog',
+    });
+    let revalidatedVer = '';
+    const immediate = await cacheFetch<{ ver: string }>({
+      endpoint: 'catalog',
+      params: { q: 'apk-swr-check' },
+      ttlMs: 60000,
+      onRevalidate: (fresh) => {
+        revalidatedVer = fresh.ver;
+      },
+      fetcher: async () => ({ ver: 'fresh' }),
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    clearClientCacheEntry('catalog', { q: 'apk-swr-check' });
+    const swrOk = immediate.ver === 'stale' && revalidatedVer === 'fresh';
+    results.push({
+      layer: 'L4 SWR Background Revalidate',
+      passed: swrOk,
+      detail: `immediate=${immediate.ver}, revalidated=${revalidatedVer || 'none'}`,
+    });
+  } catch (err: any) {
+    results.push({
+      layer: 'L4 SWR Background Revalidate',
+      passed: false,
+      detail: err?.message || 'SWR test failed',
+    });
+  }
+
+  // 4. L5 Singleflight (5 parallel calls -> 1 fetch)
+  try {
+    const qKey = `apk-sf-${Date.now()}`;
+    let count = 0;
+    await Promise.all(
+      Array.from({ length: 5 }, () =>
+        cacheFetch({
+          endpoint: 'search',
+          params: { q: qKey },
+          ttlMs: 60000,
+          fetcher: async () => {
+            count++;
+            await new Promise((r) => setTimeout(r, 25));
+            return { ok: true };
+          },
+        })
+      )
+    );
+    clearClientCacheEntry('search', { q: qKey });
+    results.push({
+      layer: 'L5 Singleflight Coalescing (5x)',
+      passed: count === 1,
+      detail: `5 parallel calls -> ${count} upstream execution`,
+    });
+  } catch (err: any) {
+    results.push({
+      layer: 'L5 Singleflight Coalescing (5x)',
+      passed: false,
+      detail: err?.message || 'Singleflight failed',
+    });
+  }
+
+  // 5. L6 Resolve Smart Expiry Guard
+  try {
+    const expSoon = Math.floor(Date.now() / 1000) + 15;
+    const expKey = buildClientCacheKey('resolve', { id: 'ApkExpCheck' });
+    writeStoredEntry({
+      key: expKey,
+      value: { id: 'ApkExpCheck', rawAudioUrl: `https://cdn.example/s.mp4?Expires=${expSoon}` },
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 300000,
+      staleUntil: Date.now() + 600000,
+      tags: ['resolve'],
+      endpoint: 'resolve',
+      audioExpiresAt: expSoon * 1000,
+    });
+    let reFetched = false;
+    const res = await cacheFetch<{ id: string; rawAudioUrl: string }>({
+      endpoint: 'resolve',
+      params: { id: 'ApkExpCheck' },
+      ttlMs: 300000,
+      checkAudioExpiry: true,
+      fetcher: async () => {
+        reFetched = true;
+        return { id: 'ApkExpCheck', rawAudioUrl: 'https://cdn.example/fresh.mp4' };
+      },
+    });
+    clearClientCacheEntry('resolve', { id: 'ApkExpCheck' });
+    const l6Ok = reFetched && res.rawAudioUrl.endsWith('fresh.mp4');
+    results.push({
+      layer: 'L6 Resolve Expiry Guard (<60s)',
+      passed: l6Ok,
+      detail: l6Ok ? 'Rejected <60s URL & re-resolved fresh' : 'Expiry guard did not trigger',
+    });
+  } catch (err: any) {
+    results.push({
+      layer: 'L6 Resolve Expiry Guard (<60s)',
+      passed: false,
+      detail: err?.message || 'Expiry guard failed',
+    });
+  }
+
+  // 6. L8 Tag Invalidation Event (feedback updated)
+  try {
+    let recoFetches = 0;
+    await cacheFetch({
+      endpoint: 'recommendations',
+      params: { langs: 'apk-diag' },
+      ttlMs: 60000,
+      tags: ['recommendations:personalized', 'taste:personalized'],
+      fetcher: async () => [{ id: 'v1' }],
+    });
+    window.dispatchEvent(new CustomEvent('travel-moods-feedback-updated'));
+    await cacheFetch({
+      endpoint: 'recommendations',
+      params: { langs: 'apk-diag' },
+      ttlMs: 60000,
+      tags: ['recommendations:personalized', 'taste:personalized'],
+      fetcher: async () => {
+        recoFetches++;
+        return [{ id: 'v2' }];
+      },
+    });
+    clearClientCacheEntry('recommendations', { langs: 'apk-diag' });
+    results.push({
+      layer: 'L8 Event Tag Invalidation',
+      passed: recoFetches === 1,
+      detail: recoFetches === 1 ? 'feedback event purged recommendation cache' : 'Not purged',
+    });
+  } catch (err: any) {
+    results.push({
+      layer: 'L8 Event Tag Invalidation',
+      passed: false,
+      detail: err?.message || 'Invalidation failed',
+    });
+  }
+
+  const passedCount = results.filter((r) => r.passed).length;
+  const report: CacheVerifyReport = {
+    passedCount,
+    totalCount: results.length,
+    ranAt: Date.now(),
+    results,
+  };
+  console.info(
+    `[TM-Cache-Verify] ${passedCount}/${results.length} passed`,
+    JSON.stringify(results)
+  );
+  return report;
 }
 
 let listenersAttached = false;
