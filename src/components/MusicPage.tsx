@@ -10790,6 +10790,27 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               return (
                 <div className="max-w-3xl space-y-6">
                   {groups.length === 0 ? (
+                    <p className="text-sm text-[#b3b3b3] py-10">No recently played songs yet.</p>
+                  ) : (
+                    groups.map((grp) => (
+                      <div key={grp.label} className="space-y-1.5">
+                        <h3 className="text-base sm:text-lg font-bold text-white px-2 pb-1">
+                          {grp.label}
+                        </h3>
+                        <div className="space-y-0.5">
+                          {grp.items.map(({ track: t, idx }) => {
+                            const isActive = currentTrackId === t.id;
+                            const isLiked = likedSongs.some((x) => x.id === t.id);
+                            const timeLabel = t.playedAt
+                              ? new Date(t.playedAt).toLocaleTimeString([], {
+                                  hour: 'numeric',
+                                  minute: '2-digit',
+                                  hour12: true,
+                                }).toLowerCase()
+                              : '';
+                            return (
+                              <div
+                                key={`rec-row-${t.id}-${idx}`}
                                 className="flex items-center gap-3.5 px-2.5 py-2 rounded-md hover:bg-[#1f1f1f] transition-colors group"
                               >
                                 <button
