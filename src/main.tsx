@@ -1,6 +1,7 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import { Capacitor } from '@capacitor/core';
+import { SplashScreen } from '@capacitor/splash-screen';
 import '@fontsource/inter/400.css';
 import '@fontsource/inter/500.css';
 import '@fontsource/inter/600.css';
@@ -48,3 +49,19 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </StrictMode>,
 );
+
+if (typeof window !== 'undefined' && Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('SplashScreen')) {
+  let splashHidden = false;
+  const hideSplashSafely = () => {
+    if (splashHidden) return;
+    splashHidden = true;
+    void SplashScreen.hide({ fadeOutDuration: 200 }).catch(() => {});
+  };
+  const fallbackTimer = window.setTimeout(hideSplashSafely, 3000);
+  window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
+      window.clearTimeout(fallbackTimer);
+      hideSplashSafely();
+    });
+  });
+}

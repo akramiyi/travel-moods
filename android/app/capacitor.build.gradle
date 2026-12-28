@@ -10,6 +10,8 @@ android {
 dependencies {
     implementation project(':capacitor-app')
     implementation project(':capacitor-browser')
+    implementation project(':capacitor-network')
+    implementation project(':capacitor-splash-screen')
     implementation project(':capawesome-capacitor-live-update')
     implementation project(':capgo-capacitor-media-session')
     implementation project(':capgo-capacitor-native-audio')

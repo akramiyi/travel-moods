@@ -11,11 +11,12 @@
   --tm-safe-right: max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px));
   --tm-mobile-header-h: calc(max(10px, var(--tm-safe-top)) + 44px);
   --tm-nav-h: 58px;
+  --tm-net-banner-h: 0px;
   --tm-mini-h: 56px;
   --tm-stack-gap: 0px;
-  --tm-mini-bottom: calc(var(--tm-nav-h) + var(--tm-safe-bottom) + var(--tm-stack-gap));
-  --tm-content-pb: calc(var(--tm-nav-h) + var(--tm-mini-h) + var(--tm-safe-bottom) + var(--tm-stack-gap) + 28px);
-  --tm-overlay-bottom: calc(var(--tm-nav-h) + var(--tm-safe-bottom));
+  --tm-mini-bottom: calc(var(--tm-nav-h) + var(--tm-net-banner-h, 0px) + var(--tm-safe-bottom) + var(--tm-stack-gap));
+  --tm-content-pb: calc(var(--tm-nav-h) + var(--tm-net-banner-h, 0px) + var(--tm-mini-h) + var(--tm-safe-bottom) + var(--tm-stack-gap) + 28px);
+  --tm-overlay-bottom: calc(var(--tm-nav-h) + var(--tm-net-banner-h, 0px) + var(--tm-safe-bottom));
   --tm-overlay-pb: calc(var(--tm-mini-h) + var(--tm-stack-gap) + 32px);
 }
 

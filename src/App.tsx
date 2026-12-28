@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
+import { initNetworkMonitor, refreshNetworkStatus } from './utils/networkManager';
 import { Navbar } from './components/Navbar';
 import { MusicPlayer } from './components/MusicPlayer';
 import { MusicPage } from './components/MusicPage';
@@ -101,6 +102,10 @@ export default function App() {
   const [apkInstallProgress, setApkInstallProgress] = useState<number | null>(null);
   const [updateBannerMsg, setUpdateBannerMsg] = useState<string | null>(null);
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+
+  useEffect(() => {
+    initNetworkMonitor();
+  }, []);
 
   useEffect(() => {
     if (!isAndroidNativeApp()) return;
@@ -241,6 +246,61 @@ export default function App() {
     if (!isNativeCapacitor() && typeof window !== 'undefined' && window.location.pathname !== targetPath) {
       window.history.pushState({ tmGuard: true }, '', targetPath);
     }
+  }, []);
+
+  // Revalidate feed and network cleanly when resuming from background without reloading the page
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let backgroundedAt = 0;
+
+    const handleResume = () => {
+      const now = Date.now();
+      const backgroundDurationMs = backgroundedAt > 0 ? now - backgroundedAt : 0;
+      backgroundedAt = 0;
+      void refreshNetworkStatus();
+      if (supabase) {
+        void supabase.auth.getSession().then(({ data }) => {
+          const sessionUser = data.session?.user ?? null;
+          if (sessionUser) {
+            cacheAuthUserSync(sessionUser);
+            setUser((prev) => (prev?.id === sessionUser.id ? prev : sessionUser));
+          }
+        }).catch(() => {});
+      }
+      window.dispatchEvent(
+        new CustomEvent('travel-moods-app-resume', { detail: { backgroundDurationMs } })
+      );
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        backgroundedAt = Date.now();
+      } else if (document.visibilityState === 'visible') {
+        handleResume();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    let active = true;
+    let subPromise: Promise<{ remove: () => Promise<void> }> | null = null;
+    if (isNativeCapacitor() && Capacitor.isPluginAvailable('App')) {
+      subPromise = CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (!active) return;
+        if (!isActive) {
+          backgroundedAt = Date.now();
+        } else {
+          handleResume();
+        }
+      });
+    }
+
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (subPromise) {
+        void subPromise.then((h) => h.remove()).catch(() => {});
+      }
+    };
   }, []);
 
   // Native Android Back button: close top modal/overlay first, then minimize task cleanly (no Activity destroy/reload!)

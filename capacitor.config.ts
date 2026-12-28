@@ -9,6 +9,13 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   backgroundColor: '#000000',
   plugins: {
+    SplashScreen: {
+      launchAutoHide: false,
+      launchShowDuration: 3000,
+      launchFadeOutDuration: 200,
+      backgroundColor: '#000000',
+      showSpinner: false,
+    },
     SystemBars: {
       style: 'DARK',
       insetsHandling: 'css',

@@ -173,6 +173,10 @@ import {
   nativeShare,
 } from '../utils/shareUtils';
 import { fetchLyricsCached } from '../utils/lyricsCache';
+import {
+  useNetworkStatus,
+  getNetworkState,
+} from '../utils/networkManager';
 import { CanvasVideoArt } from './CanvasVideoArt';
 import { MiniMarqueeText } from './MiniMarqueeText';
 import { ArtistLinks, registerKnownArtistRefs, slugifyArtistName } from './ArtistLinks';
@@ -208,6 +212,45 @@ const VIBE_CHIPS = [
   { id: 'acoustic', label: 'Acoustic' },
   { id: 'electronic', label: 'Electronic' },
 ];
+
+const HOME_FEED_CACHE_PREFIX = 'tm_home_feed_cache_v1_';
+
+interface CachedHomeFeed {
+  apiTracks?: Track[];
+  topAlbums?: CatalogAlbum[];
+  followedArtistsTracks?: Track[];
+  madeForYouTracks?: Track[];
+  provider?: string;
+  updatedAt: number;
+}
+
+function readCachedHomeFeed(tag: string = 'all'): CachedHomeFeed | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(`${HOME_FEED_CACHE_PREFIX}${tag}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedHomeFeed;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedHomeFeed(tag: string, patch: Partial<CachedHomeFeed>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const prev = readCachedHomeFeed(tag) || { updatedAt: Date.now() };
+    const next: CachedHomeFeed = {
+      ...prev,
+      ...patch,
+      updatedAt: Date.now(),
+    };
+    localStorage.setItem(`${HOME_FEED_CACHE_PREFIX}${tag}`, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 interface MusicPageProps {
   currentTrackId?: string;
@@ -247,29 +290,43 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   onRequireAuth,
   onPlayQueue,
 }) => {
+  const networkStatus = useNetworkStatus();
   const [searchInput, setSearchInput] = useState('');
   const [activeQuery, setActiveQuery] = useState('');
   const [selectedVibe, setSelectedVibe] = useState('all');
 
-  const [apiTracks, setApiTracks] = useState<Track[]>([]);
+  const [apiTracks, setApiTracks] = useState<Track[]>(
+    () => readCachedHomeFeed('all')?.apiTracks || []
+  );
   const [searchResults, setSearchResults] = useState<Track[] | null>(null);
-  const [provider, setProvider] = useState('freetouse');
-  const [isLoading, setIsLoading] = useState(true);
+  const [provider, setProvider] = useState(
+    () => readCachedHomeFeed('all')?.provider || 'freetouse'
+  );
+  const [isLoading, setIsLoading] = useState<boolean>(
+    () => !(readCachedHomeFeed('all')?.apiTracks?.length)
+  );
   const [isSearching, setIsSearching] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isFeedRefreshing, setIsFeedRefreshing] = useState(false);
 
   const [popularLimit, setPopularLimit] = useState(8);
   const [recentLimit, setRecentLimit] = useState(8);
 
-  const [topAlbums, setTopAlbums] = useState<CatalogAlbum[]>([]);
+  const [topAlbums, setTopAlbums] = useState<CatalogAlbum[]>(
+    () => readCachedHomeFeed('all')?.topAlbums || []
+  );
   const [topArtists, setTopArtists] = useState<CatalogArtist[]>([]);
   const [likedArtists, setLikedArtists] = useState<CatalogArtist[]>(() => readLocalFollowedArtists());
   const [userPreferences, setUserPreferences] = useState<UserPreferences>(() => readLocalPreferences());
   const [tasteLoadedForUserId, setTasteLoadedForUserId] = useState<string | null>(null);
   const [showOnboardingModal, setShowOnboardingModal] = useState(false);
   const [onboardingMode, setOnboardingMode] = useState<'onboarding' | 'edit'>('onboarding');
-  const [followedArtistsTracks, setFollowedArtistsTracks] = useState<Track[]>([]);
-  const [madeForYouTracks, setMadeForYouTracks] = useState<Track[]>([]);
+  const [followedArtistsTracks, setFollowedArtistsTracks] = useState<Track[]>(
+    () => readCachedHomeFeed('all')?.followedArtistsTracks || []
+  );
+  const [madeForYouTracks, setMadeForYouTracks] = useState<Track[]>(
+    () => readCachedHomeFeed('all')?.madeForYouTracks || []
+  );
   const [personalizedLoading, setPersonalizedLoading] = useState(false);
   const onboardingDismissedSessionRef = React.useRef<string | null>(null);
   const [artistSearchQuery, setArtistSearchQuery] = useState('');
@@ -2040,7 +2097,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setTopArtists(CURATED_ARTISTS);
     registerKnownArtistRefs(CURATED_ARTISTS);
     fetchCatalogAlbums('hindi top', 8).then((albs) => {
-      setTopAlbums(albs);
+      if (albs.length > 0) {
+        setTopAlbums(albs);
+        writeCachedHomeFeed('all', { topAlbums: albs });
+      }
     });
   }, []);
 
@@ -2365,15 +2425,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           }
         }
 
-        setFollowedArtistsTracks(interleaved);
-        setMadeForYouTracks(
-          (madeTracks || []).filter(
-            (t) =>
-              t?.title &&
-              !HOME_VARIANT_BLOCK_RE.test(t.title) &&
-              isTrackAllowedByLanguages(t, prefLangs)
-          )
+        const cleanMade = (madeTracks || []).filter(
+          (t) =>
+            t?.title &&
+            !HOME_VARIANT_BLOCK_RE.test(t.title) &&
+            isTrackAllowedByLanguages(t, prefLangs)
         );
+        setFollowedArtistsTracks(interleaved);
+        setMadeForYouTracks(cleanMade);
+        writeCachedHomeFeed('all', {
+          followedArtistsTracks: interleaved,
+          madeForYouTracks: cleanMade,
+        });
       } catch {
         // Non-fatal
       } finally {
@@ -2384,12 +2447,41 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   );
 
   const preferredLanguagesKey = (userPreferences.preferredLanguages || []).join('|');
+  const lastFeedFetchAtRef = React.useRef<number>(0);
+  const bootBackoffTimerRef = React.useRef<number | null>(null);
+  const bootBackoffAttemptRef = React.useRef<number>(0);
 
   const loadInitialMusic = useCallback(
-    async (tag: string, overrideLangs?: string[]) => {
-      setIsLoading(true);
+    async (tag: string, overrideLangs?: string[], opts?: { silent?: boolean }) => {
+      if (bootBackoffTimerRef.current) {
+        window.clearTimeout(bootBackoffTimerRef.current);
+        bootBackoffTimerRef.current = null;
+      }
+
+      const cachedFeed = readCachedHomeFeed(tag);
+      const hasCachedTracks = Boolean(cachedFeed?.apiTracks && cachedFeed.apiTracks.length > 0);
+      if (hasCachedTracks && !opts?.silent) {
+        setApiTracks(cachedFeed!.apiTracks!);
+        if (cachedFeed!.provider) setProvider(cachedFeed!.provider);
+        setIsLoading(false);
+      } else if (!opts?.silent && apiTracks.length === 0) {
+        setIsLoading(true);
+      }
+
+      if (opts?.silent) {
+        setIsFeedRefreshing(true);
+      }
       setErrorMsg(null);
+
       try {
+        const net = getNetworkState();
+        if (!net.connected) {
+          if (!hasCachedTracks && apiTracks.length === 0) {
+            setErrorMsg(null);
+          }
+          return;
+        }
+
         const langs =
           overrideLangs && overrideLangs.length > 0
             ? overrideLangs
@@ -2399,7 +2491,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         const primaryLang = langs[0] || 'hindi';
         const tagTerm = tag === 'lofi' ? 'chill acoustic' : tag;
         const q = tag === 'all' ? `${primaryLang} hits` : `${primaryLang} ${tagTerm}`;
-        const res = await searchMusicTracks(q, 20);
+        const res = await searchMusicTracks(q, 20, 1, {
+          throwOnNetworkError: true,
+          timeoutMs: 12000,
+          retries: 2,
+        });
         const seen = new Set<string>();
         const unique = res.tracks.filter((t) => {
           if (HOME_VARIANT_BLOCK_RE.test(t.title)) return false;
@@ -2412,19 +2508,84 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         if (unique.length > 0) {
           setApiTracks(unique);
           setProvider(res.provider);
+          lastFeedFetchAtRef.current = Date.now();
+          bootBackoffAttemptRef.current = 0;
+          writeCachedHomeFeed(tag, { apiTracks: unique, provider: res.provider });
         }
       } catch {
-        setErrorMsg('Could not load live catalog tracks. Showing curated local collection.');
+        const netNow = getNetworkState();
+        if (netNow.connected) {
+          setErrorMsg('Could not load live catalog tracks. Showing cached songs.');
+          const attempt = bootBackoffAttemptRef.current;
+          if (attempt < 3) {
+            bootBackoffAttemptRef.current = attempt + 1;
+            const delayMs = 1000 * Math.pow(2, attempt); // 1s, 2s, 4s
+            bootBackoffTimerRef.current = window.setTimeout(() => {
+              void loadInitialMusic(tag, overrideLangs, { silent: true });
+            }, delayMs);
+          }
+        }
       } finally {
         setIsLoading(false);
+        setIsFeedRefreshing(false);
       }
     },
-    [preferredLanguagesKey, isTrackAllowedByLanguages]
+    [preferredLanguagesKey, isTrackAllowedByLanguages, apiTracks.length]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (bootBackoffTimerRef.current) {
+        window.clearTimeout(bootBackoffTimerRef.current);
+      }
+    };
+  }, []);
+
+  const refreshHomeFeed = useCallback(
+    async (opts?: { silent?: boolean; force?: boolean }) => {
+      const primaryLang =
+        (userPreferences.preferredLanguages || [])[0] || 'hindi';
+      await Promise.all([
+        loadInitialMusic(selectedVibe, undefined, { silent: opts?.silent ?? true }),
+        refreshPersonalizedShelves(userPreferences, likedArtists, opts?.force ?? true),
+        fetchCatalogAlbums(`${primaryLang} top`, 8).then((albs) => {
+          if (albs.length > 0) {
+            setTopAlbums(albs);
+            writeCachedHomeFeed('all', { topAlbums: albs });
+          }
+        }),
+      ]);
+    },
+    [loadInitialMusic, refreshPersonalizedShelves, selectedVibe, userPreferences, likedArtists]
   );
 
   useEffect(() => {
     loadInitialMusic(selectedVibe);
   }, [selectedVibe, loadInitialMusic]);
+
+  useEffect(() => {
+    const onNetRestored = () => {
+      bootBackoffAttemptRef.current = 0;
+      void refreshHomeFeed({ silent: apiTracks.length > 0, force: true });
+    };
+    const onAppResume = () => {
+      if (getNetworkState().connected) {
+        const isStale = Date.now() - lastFeedFetchAtRef.current > 30_000;
+        if (isStale || errorMsg || apiTracks.length === 0) {
+          void refreshHomeFeed({ silent: true, force: isStale });
+        }
+      }
+      if (isNativeQueueAvailable()) {
+        void getOfflineTracksNative().then((list) => setOfflineTracks(list)).catch(() => {});
+      }
+    };
+    window.addEventListener('travel-moods-network-restored', onNetRestored);
+    window.addEventListener('travel-moods-app-resume', onAppResume);
+    return () => {
+      window.removeEventListener('travel-moods-network-restored', onNetRestored);
+      window.removeEventListener('travel-moods-app-resume', onAppResume);
+    };
+  }, [refreshHomeFeed, apiTracks.length, errorMsg]);
 
   useEffect(() => {
     const uid = user?.id;
@@ -2687,6 +2848,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   }, []);
 
   const handleGoHome = useCallback(() => {
+    const wasAlreadyHome =
+      bottomNav === 'home' &&
+      !hasMobileSubView &&
+      !activeQuery &&
+      !showCreateSheet;
+
     closeAllSubViews();
     clearSearch();
     setShowImportModal(false);
@@ -2697,14 +2864,28 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     }
     const resetScroll = () => {
       if (scrollContainerRef.current) {
-        scrollContainerRef.current.scrollTop = 0;
+        scrollContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
       }
     };
     resetScroll();
     if (typeof window !== 'undefined') {
       window.requestAnimationFrame(resetScroll);
     }
-  }, [closeAllSubViews, clearSearch]);
+    if (wasAlreadyHome) {
+      void refreshHomeFeed({ silent: true, force: true });
+    } else if (Date.now() - lastFeedFetchAtRef.current > 45_000 || errorMsg) {
+      void refreshHomeFeed({ silent: true, force: false });
+    }
+  }, [
+    bottomNav,
+    hasMobileSubView,
+    activeQuery,
+    showCreateSheet,
+    closeAllSubViews,
+    clearSearch,
+    errorMsg,
+    refreshHomeFeed,
+  ]);
 
   useEffect(() => {
     const onAndroidBackPage = (e: Event) => {
@@ -4822,15 +5003,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             </div>
           )}
 
-          {errorMsg && (
+          {errorMsg && networkStatus.connected && (
             <div className="p-3 rounded-xl bg-amber-950/50 border border-amber-500/35 text-xs text-amber-200 flex items-center justify-between gap-2">
               <span>{errorMsg}</span>
               <button
                 type="button"
-                onClick={() => loadInitialMusic(selectedVibe)}
+                onClick={() => {
+                  bootBackoffAttemptRef.current = 0;
+                  void loadInitialMusic(selectedVibe, undefined, { silent: apiTracks.length > 0 });
+                }}
                 className="flex items-center gap-1 px-3 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white font-semibold cursor-pointer shrink-0"
               >
-                <RefreshCw className="w-3 h-3" />
+                <RefreshCw className={`w-3 h-3 ${isFeedRefreshing ? 'animate-spin' : ''}`} />
                 <span>Retry</span>
               </button>
             </div>
@@ -5959,6 +6143,36 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           <>
         {/* Row 2: 2x4 Dynamic Quick-Picks Grid */}
         {quickPicksSection}
+
+        {/* Real Offline Card (Only shown when @capacitor/network or navigator.onLine confirms offline) */}
+        {!networkStatus.connected && (
+          <div
+            role="status"
+            data-tm-offline-card="true"
+            className="rounded-xl bg-[#181818] border border-white/[0.08] px-4 py-3.5 text-center space-y-2"
+          >
+            <h3 className="text-[15px] font-bold text-white tracking-tight">
+              While you&apos;re offline
+            </h3>
+            <p className="text-xs text-[#b3b3b3] max-w-xs mx-auto leading-relaxed">
+              {offlineTracks.length > 0
+                ? `${offlineTracks.length} downloaded ${offlineTracks.length === 1 ? 'song' : 'songs'} available for offline playback.`
+                : 'Your downloaded songs will appear here for offline playback.'}
+            </p>
+            {offlineTracks.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  closeAllSubViews();
+                  setShowDownloadedView(true);
+                }}
+                className="mt-1 inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white text-black text-xs font-bold cursor-pointer hover:scale-[1.03] active:scale-95 transition-transform"
+              >
+                Open Downloads
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Row 3: Recommended for Today (Inspired by your recent activity) */}
         {recommendedForTodaySection}
@@ -12118,7 +12332,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         </>
       )}
 
-      {/* Spotify-Style Fixed 5-Tab Bottom Navigation Bar (Mobile Only) */}
+      {/* Spotify-Style Fixed 5-Tab Bottom Navigation Bar (Mobile Only — Solid Opaque Dock, Zero Accidental Opacity) */}
       {(() => {
         const isHomeActive = bottomNav === 'home' && !hasMobileSubView && !activeQuery && !showCreateSheet;
         const isSearchActive = bottomNav === 'search' && !hasMobileSubView && !showCreateSheet;
@@ -12131,130 +12345,123 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
         const tabBtnClass = (active: boolean) =>
           `min-h-[48px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-1.5 px-0.5 py-1.5 cursor-pointer touch-manipulation active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent] ${
-            active ? 'text-white' : 'text-[#A7A7A7] hover:text-white/85'
+            active ? 'text-[#FFFFFF]' : 'text-[#B3B3B3] hover:text-[#FFFFFF]'
           }`;
         const labelClass = (active: boolean) =>
           `text-[10px] leading-none tracking-[-0.01em] whitespace-nowrap ${
-            active ? 'font-bold' : 'font-medium'
+            active ? 'font-bold text-[#FFFFFF]' : 'font-medium text-[#B3B3B3]'
           }`;
-        const renderDot = (active: boolean) => (
-          <span
-            aria-hidden="true"
-            className={`mt-0.5 w-1 h-1 rounded-full transition-opacity duration-150 [@media(max-height:500px)]:hidden ${
-              active ? 'bg-white opacity-100' : 'opacity-0'
-            }`}
-          />
-        );
 
         return (
           <nav
             aria-label="Music navigation"
-            className="lg:hidden fixed bottom-0 inset-x-0 z-50 min-h-[calc(56px+var(--tm-safe-bottom))] h-[calc(var(--tm-nav-h)+var(--tm-safe-bottom))] pb-[var(--tm-safe-bottom)] pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] bg-black border-t border-white/[0.06] grid grid-cols-5 items-stretch select-none"
+            data-tm-bottom-nav="true"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-50 h-auto pb-[var(--tm-safe-bottom)] pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] bg-[#000000] opacity-100 border-t border-[#1f1f1f] flex flex-col select-none"
           >
-            <button
-              type="button"
-              aria-current={isHomeActive ? 'page' : undefined}
-              onClick={handleGoHome}
-              className={tabBtnClass(isHomeActive)}
-            >
-              <span className="relative flex flex-col items-center justify-center">
+            <div className="h-[var(--tm-nav-h)] [@media(max-height:500px)]:h-[48px] w-full grid grid-cols-5 items-stretch">
+              <button
+                type="button"
+                aria-current={isHomeActive ? 'page' : undefined}
+                onClick={handleGoHome}
+                className={tabBtnClass(isHomeActive)}
+              >
                 <Home
                   className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
                   strokeWidth={isHomeActive ? 2.1 : 1.7}
                   fill={isHomeActive ? 'currentColor' : 'none'}
                 />
-                {renderDot(isHomeActive)}
-              </span>
-              <span className={labelClass(isHomeActive)}>Home</span>
-            </button>
+                <span className={labelClass(isHomeActive)}>Home</span>
+              </button>
 
-            <button
-              type="button"
-              aria-current={isSearchActive ? 'page' : undefined}
-              onClick={() => {
-                if (isSearchActive) {
-                  if (activeQuery) clearSearch();
-                  window.setTimeout(() => searchInputRef.current?.focus(), 120);
-                } else {
-                  closeAllSubViews();
-                  setBottomNav('search');
-                }
-              }}
-              className={tabBtnClass(isSearchActive)}
-            >
-              <span className="relative flex flex-col items-center justify-center">
+              <button
+                type="button"
+                aria-current={isSearchActive ? 'page' : undefined}
+                onClick={() => {
+                  if (isSearchActive) {
+                    if (activeQuery) clearSearch();
+                    window.setTimeout(() => searchInputRef.current?.focus(), 120);
+                  } else {
+                    closeAllSubViews();
+                    setBottomNav('search');
+                  }
+                }}
+                className={tabBtnClass(isSearchActive)}
+              >
                 <Search
                   className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
                   strokeWidth={isSearchActive ? 2.5 : 1.7}
                 />
-                {renderDot(isSearchActive)}
-              </span>
-              <span className={labelClass(isSearchActive)}>Search</span>
-            </button>
+                <span className={labelClass(isSearchActive)}>Search</span>
+              </button>
 
-            <button
-              type="button"
-              aria-current={isLibraryActive ? 'page' : undefined}
-              onClick={() => {
-                closeAllSubViews();
-                setBottomNav('library');
-              }}
-              className={tabBtnClass(isLibraryActive)}
-            >
-              <span className="relative flex flex-col items-center justify-center">
+              <button
+                type="button"
+                aria-current={isLibraryActive ? 'page' : undefined}
+                onClick={() => {
+                  closeAllSubViews();
+                  setBottomNav('library');
+                }}
+                className={tabBtnClass(isLibraryActive)}
+              >
                 <LibraryBig
                   className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
-                  strokeWidth={isLibraryActive ? 2.3 : 1.7}
+                  strokeWidth={isLibraryActive ? 2.4 : 1.7}
                 />
-                {renderDot(isLibraryActive)}
-              </span>
-              <span className={labelClass(isLibraryActive)}>Your Library</span>
-            </button>
+                <span className={labelClass(isLibraryActive)}>Your Library</span>
+              </button>
 
-            <button
-              type="button"
-              aria-current={isToolsActive ? 'page' : undefined}
-              onClick={() => {
-                closeAllSubViews();
-                setShowToolsView(true);
-              }}
-              className={tabBtnClass(isToolsActive)}
-            >
-              <span className="relative flex flex-col items-center justify-center">
+              <button
+                type="button"
+                aria-current={isToolsActive ? 'page' : undefined}
+                onClick={() => {
+                  closeAllSubViews();
+                  setShowToolsView(true);
+                }}
+                className={tabBtnClass(isToolsActive)}
+              >
                 <Sparkles
                   className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
                   strokeWidth={isToolsActive ? 2.2 : 1.7}
                   fill={isToolsActive ? 'currentColor' : 'none'}
                 />
-                {renderDot(isToolsActive)}
-              </span>
-              <span className={labelClass(isToolsActive)}>Unlimited</span>
-            </button>
+                <span className={labelClass(isToolsActive)}>Unlimited</span>
+              </button>
 
-            <button
-              type="button"
-              aria-label={showCreateSheet ? 'Close create sheet' : 'Create'}
-              aria-expanded={showCreateSheet}
-              onClick={() => setShowCreateSheet((prev) => !prev)}
-              className={tabBtnClass(false)}
-            >
-              {showCreateSheet ? (
-                <span className="w-11 h-11 rounded-full bg-white text-black shadow-2xl flex items-center justify-center">
-                  <X className="w-6 h-6 stroke-[2.3]" />
-                </span>
-              ) : (
-                <>
-                  <span className="relative flex flex-col items-center justify-center">
+              <button
+                type="button"
+                aria-label={showCreateSheet ? 'Close create sheet' : 'Create'}
+                aria-expanded={showCreateSheet}
+                onClick={() => setShowCreateSheet((prev) => !prev)}
+                className={tabBtnClass(false)}
+              >
+                {showCreateSheet ? (
+                  <span className="w-11 h-11 rounded-full bg-[#FFFFFF] text-[#000000] shadow-2xl flex items-center justify-center">
+                    <X className="w-6 h-6 stroke-[2.3]" />
+                  </span>
+                ) : (
+                  <>
                     <Plus
                       className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
                       strokeWidth={1.7}
                     />
-                    {renderDot(false)}
-                  </span>
-                  <span className={labelClass(false)}>Create</span>
-                </>
-              )}
-            </button>
+                    <span className={labelClass(false)}>Create</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {networkStatus.bannerStatus !== 'none' && (
+              <div
+                role="status"
+                aria-live="polite"
+                data-tm-network-banner={networkStatus.bannerStatus}
+                className="h-[22px] w-full bg-[#000000] flex items-center justify-center px-3"
+              >
+                <span className="text-[11px] font-medium text-[#FFFFFF] leading-none tracking-tight">
+                  {networkStatus.bannerStatus === 'offline' ? "You're offline" : 'Slow connection'}
+                </span>
+              </div>
+            )}
           </nav>
         );
       })()}

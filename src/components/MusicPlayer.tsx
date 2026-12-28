@@ -5,6 +5,7 @@ import { MiniMarqueeText } from './MiniMarqueeText';
 import { ArtistLinks } from './ArtistLinks';
 import { useCoverPalette } from '../utils/coverColor';
 import { buildProxyStreamUrl, fetchSongSuggestions, searchMusicTracks } from '../utils/musicApi';
+import { fetchWithResilience } from '../utils/networkManager';
 import {
   recordArtistLike,
   recordArtistSkip,
@@ -1183,7 +1184,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         }
       }
       try {
-        const res = await fetch(resolveApiUrl(`/api/music/resolve?id=${encodeURIComponent(trk.track_id)}`));
+        const res = await fetchWithResilience(
+          resolveApiUrl(`/api/music/resolve?id=${encodeURIComponent(trk.track_id)}`),
+          undefined,
+          { timeoutMs: 12000, retries: 2 }
+        );
         if (!res.ok) return null;
         const data = await res.json();
         const raw = data?.track?.rawAudioUrl || data?.track?.audioUrl || '';
@@ -2039,8 +2044,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         setIsPlaying(autoplay);
 
         try {
-          const res = await fetch(
-            resolveApiUrl(`/api/music/resolve?id=${encodeURIComponent(targetTrack.track_id)}`)
+          const res = await fetchWithResilience(
+            resolveApiUrl(`/api/music/resolve?id=${encodeURIComponent(targetTrack.track_id)}`),
+            undefined,
+            { timeoutMs: 12000, retries: 2 }
           );
           if (token !== resolveTokenRef.current) return;
 
@@ -2097,10 +2104,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       setIsPlaying(autoplay);
 
       try {
-        const res = await fetch(
+        const res = await fetchWithResilience(
           resolveApiUrl(`/api/music/resolve?title=${encodeURIComponent(
             targetTrack.title
-          )}&artist=${encodeURIComponent(targetTrack.artist)}`)
+          )}&artist=${encodeURIComponent(targetTrack.artist)}`),
+          undefined,
+          { timeoutMs: 12000, retries: 2 }
         );
         if (token !== resolveTokenRef.current) return;
 
@@ -2308,7 +2317,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         return;
       }
 
-      const res = await fetch(resolveApiUrl(`/api/music/resolve?id=${encodeURIComponent(nextCandidate.track_id)}`));
+      const res = await fetchWithResilience(
+        resolveApiUrl(`/api/music/resolve?id=${encodeURIComponent(nextCandidate.track_id)}`),
+        undefined,
+        { timeoutMs: 12000, retries: 1 }
+      );
       if (!res.ok) return;
       const d = await res.json();
       if (d?.track?.audioUrl) {
@@ -4151,7 +4164,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                       currentTrack.title
                     )}&artist=${encodeURIComponent(currentTrack.artist)}`
               );
-              const res = await fetch(resolveUrl);
+              const res = await fetchWithResilience(resolveUrl, undefined, { timeoutMs: 12000, retries: 2 });
               if (res.ok) {
                 const data = await res.json();
                 if (data?.track?.audioUrl) {

@@ -9,6 +9,8 @@ import android.graphics.drawable.ColorDrawable;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
@@ -85,6 +87,19 @@ public class MainActivity extends BridgeActivity {
                     }
                     return super.shouldInterceptRequest(view, request);
                 }
+
+                @Override
+                public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        boolean didCrash = detail != null && detail.didCrash();
+                        Log.w("TravelMoodsWebView", "WebView renderer gone (didCrash=" + didCrash + "); recreating Activity");
+                    }
+                    if (!isFinishing() && !isDestroyed()) {
+                        runOnUiThread(() -> recreate());
+                        return true;
+                    }
+                    return super.onRenderProcessGone(view, detail);
+                }
             });
         }
 
@@ -107,6 +122,15 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         super.onResume();
         NativeQueueService.refreshCallObservers();
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            final WebView webView = getBridge().getWebView();
+            webView.onResume();
+            webView.resumeTimers();
+            webView.post(() -> {
+                webView.invalidate();
+                webView.requestLayout();
+            });
+        }
         pushNativeSafeAreaInsets(true);
     }
 

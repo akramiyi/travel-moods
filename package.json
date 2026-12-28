@@ -16,6 +16,8 @@
     "@capacitor/app": "^9.0.2",
     "@capacitor/browser": "^9.0.2",
     "@capacitor/core": "^9.2.0",
+    "@capacitor/network": "^9.0.3",
+    "@capacitor/splash-screen": "^9.0.3",
     "@capawesome/capacitor-live-update": "^9.1.0",
     "@capgo/capacitor-media-session": "^9.0.1",
     "@capgo/capacitor-native-audio": "^9.0.1",
