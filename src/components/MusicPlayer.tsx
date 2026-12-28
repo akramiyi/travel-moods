@@ -701,13 +701,18 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     currentTrack ? `${currentTrack.title || ''}-${currentTrack.artist || ''}` : 'travel-moods'
   );
   const darkMiniPlayerBg = (() => {
-    const clean = /^#?[0-9a-f]{6}$/i.test(miniCoverPalette.ambientHex)
-      ? miniCoverPalette.ambientHex.replace('#', '')
+    if (miniCoverPalette.ambientHex.toLowerCase() === '#2f3644') {
+      return 'rgb(24, 24, 24)';
+    }
+    const clean = /^#?[0-9a-f]{6}$/i.test(miniCoverPalette.primaryHex)
+      ? miniCoverPalette.primaryHex.replace('#', '')
       : '181818';
-    const r = Math.round(18 + (parseInt(clean.slice(0, 2), 16) - 18) * 0.25);
-    const g = Math.round(18 + (parseInt(clean.slice(2, 4), 16) - 18) * 0.25);
-    const b = Math.round(18 + (parseInt(clean.slice(4, 6), 16) - 18) * 0.25);
-    return `rgba(${r}, ${g}, ${b}, 0.96)`;
+    const clampCh = (v: number) => Math.max(18, Math.min(62, Math.round(v)));
+    // Mix 18% of cover primary into solid #121212 (82% darkened, 100% opaque, zero bleed-through)
+    const r = clampCh(18 + (parseInt(clean.slice(0, 2), 16) - 18) * 0.18);
+    const g = clampCh(18 + (parseInt(clean.slice(2, 4), 16) - 18) * 0.18);
+    const b = clampCh(18 + (parseInt(clean.slice(4, 6), 16) - 18) * 0.18);
+    return `rgb(${r}, ${g}, ${b})`;
   })();
   const isNativeAudioTrack = Boolean(currentTrack?.audioUrl || currentTrack?.stream_url);
 
@@ -5209,7 +5214,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             miniSwipeRef.current = null;
           }}
           style={{ backgroundColor: darkMiniPlayerBg }}
-          className="lg:hidden fixed left-[max(0.5rem,var(--tm-safe-left))] right-[max(0.5rem,var(--tm-safe-right))] bottom-[var(--tm-mini-bottom)] z-40 h-[var(--tm-mini-h)] rounded-lg border border-white/10 opacity-100 px-2.5 flex items-center gap-2.5 shadow-[0_6px_20px_rgba(0,0,0,0.65)] overflow-hidden text-white touch-pan-y transition-colors duration-500"
+          className="lg:hidden fixed left-[max(0.5rem,var(--tm-safe-left))] right-[max(0.5rem,var(--tm-safe-right))] bottom-[var(--tm-mini-bottom)] z-40 h-[var(--tm-mini-h)] rounded-md bg-[#181818] opacity-100 px-2.5 flex items-center gap-2.5 shadow-[0_6px_18px_rgba(0,0,0,0.78)] overflow-hidden text-white touch-pan-y transition-colors duration-500"
         >
           <div
             role="button"
@@ -5251,7 +5256,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   text={currentTrack.artist}
                   trackKey={`${currentTrack.id}-artist`}
                   isPlaying={isPlaying}
-                  className="text-[11px] text-[#c7c7c7] leading-tight mt-0.5"
+                  className="text-[11px] text-[#B3B3B3] leading-tight mt-0.5"
                 >
                   <ArtistLinks
                     artist={currentTrack.artist}
@@ -5271,7 +5276,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer touch-manipulation ${
               likedSongs.some((t) => t.id === currentTrack.id)
                 ? 'bg-[#1ed760] text-black'
-                : 'border border-white/40 text-white'
+                : 'border border-white/75 text-white'
             }`}
           >
             {likedSongs.some((t) => t.id === currentTrack.id) ? (
