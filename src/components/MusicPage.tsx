@@ -594,27 +594,20 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [playlistToast, setPlaylistToast] = useState<string | null>(null);
   const [bottomNav, setBottomNav] = useState<'home' | 'search' | 'library'>('home');
-  const [pressedNavTab, setPressedNavTab] = useState<{
-    tab: 'home' | 'search' | 'library' | 'unlimited' | 'create';
-    seq: number;
-  } | null>(null);
+  const [pressedNavTab, setPressedNavTab] = useState<
+    'home' | 'search' | 'library' | 'unlimited' | 'create' | null
+  >(null);
   const navTapTimerRef = React.useRef<number | null>(null);
-  const lastNavTapAtRef = React.useRef<number>(0);
   const triggerNavTapGlow = useCallback(
-    (tab: 'home' | 'search' | 'library' | 'unlimited' | 'create', fromPointerDown = false) => {
-      const now = Date.now();
-      if (!fromPointerDown && now - lastNavTapAtRef.current < 260) {
-        return;
-      }
-      lastNavTapAtRef.current = now;
+    (tab: 'home' | 'search' | 'library' | 'unlimited' | 'create') => {
       if (navTapTimerRef.current) {
         window.clearTimeout(navTapTimerRef.current);
       }
-      setPressedNavTab((prev) => ({ tab, seq: (prev?.seq ?? 0) + 1 }));
+      setPressedNavTab(tab);
       navTapTimerRef.current = window.setTimeout(() => {
         setPressedNavTab(null);
         navTapTimerRef.current = null;
-      }, 210);
+      }, 180);
     },
     []
   );
@@ -12397,7 +12390,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           showToolsView && !activeCustomPlaylist && !showLikedView && !showDownloadedView && !showCreateSheet;
 
         const tabBtnClass = (active: boolean) =>
-          `relative group/navtab min-h-[48px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-1.5 px-0.5 py-1.5 cursor-pointer touch-manipulation active:scale-95 transition-[transform,color] duration-150 [-webkit-tap-highlight-color:transparent] drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] ${
+          `relative group/navtab min-h-[48px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-1.5 px-0.5 py-1.5 cursor-pointer touch-manipulation active:scale-95 transition-[transform,color] duration-150 [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:outline-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] ${
             active ? 'text-[#FFFFFF]' : 'text-[#B3B3B3] hover:text-[#FFFFFF]'
           }`;
         const labelClass = (active: boolean) =>
@@ -12410,11 +12403,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           tabId: 'home' | 'search' | 'library' | 'unlimited' | 'create',
           iconEl: React.ReactNode
         ) => (
-          <span className="relative inline-flex items-center justify-center w-9 h-7 [@media(max-height:500px)]:w-7 [@media(max-height:500px)]:h-6 shrink-0">
+          <span className="relative inline-flex items-center justify-center w-9 h-7 [@media(max-height:500px)]:w-7 [@media(max-height:500px)]:h-6 shrink-0 pointer-events-none">
             <span
-              key={pressedNavTab?.tab === tabId ? `tap-${tabId}-${pressedNavTab.seq}` : `idle-${tabId}`}
               className={`relative z-10 inline-flex items-center justify-center transition-[transform,opacity] duration-150 group-active/navtab:scale-95 group-active/navtab:opacity-60 ${
-                pressedNavTab?.tab === tabId ? 'tm-nav-icon-tap' : ''
+                pressedNavTab === tabId ? 'tm-nav-icon-tap' : ''
               }`}
             >
               {iconEl}
@@ -12460,7 +12452,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 <button
                   type="button"
                   aria-current={isHomeActive ? 'page' : undefined}
-                  onPointerDown={() => triggerNavTapGlow('home', true)}
                   onClick={() => {
                     triggerNavTapGlow('home');
                     handleGoHome();
@@ -12477,7 +12468,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 <button
                   type="button"
                   aria-current={isSearchActive ? 'page' : undefined}
-                  onPointerDown={() => triggerNavTapGlow('search', true)}
                   onClick={() => {
                     triggerNavTapGlow('search');
                     if (isSearchActive) {
@@ -12500,7 +12490,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 <button
                   type="button"
                   aria-current={isLibraryActive ? 'page' : undefined}
-                  onPointerDown={() => triggerNavTapGlow('library', true)}
                   onClick={() => {
                     triggerNavTapGlow('library');
                     closeAllSubViews();
@@ -12518,7 +12507,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 <button
                   type="button"
                   aria-current={isToolsActive ? 'page' : undefined}
-                  onPointerDown={() => triggerNavTapGlow('unlimited', true)}
                   onClick={() => {
                     triggerNavTapGlow('unlimited');
                     closeAllSubViews();
@@ -12537,7 +12525,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   type="button"
                   aria-label={showCreateSheet ? 'Close create sheet' : 'Create'}
                   aria-expanded={showCreateSheet}
-                  onPointerDown={() => triggerNavTapGlow('create', true)}
                   onClick={() => {
                     triggerNavTapGlow('create');
                     setShowCreateSheet((prev) => !prev);
