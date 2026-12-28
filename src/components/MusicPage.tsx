@@ -12391,7 +12391,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             <nav
               aria-label="Music navigation"
               data-tm-bottom-nav="true"
-              className="lg:hidden fixed bottom-0 inset-x-0 z-50 h-auto pb-[var(--tm-safe-bottom)] pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] bg-gradient-to-t from-black via-black/85 to-[#0a0a0a]/72 backdrop-blur-md border-t border-white/[0.06] flex flex-col select-none"
+              className="lg:hidden fixed bottom-0 inset-x-0 z-50 h-auto pb-[var(--tm-safe-bottom)] pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] bg-gradient-to-t from-black/92 via-black/68 to-black/46 backdrop-blur-[1.5px] flex flex-col select-none [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]"
             >
               <div className="h-[var(--tm-nav-h)] [@media(max-height:500px)]:h-[48px] w-full grid grid-cols-5 items-stretch">
                 <button

@@ -5159,7 +5159,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         <>
           <div
             aria-hidden="true"
-            className="lg:hidden fixed inset-x-0 bottom-[var(--tm-overlay-bottom)] z-[38] h-[calc(var(--tm-mini-h)+18px)] bg-gradient-to-t from-black/80 via-[#0a0a0a]/45 to-transparent backdrop-blur-sm pointer-events-none"
+            className="lg:hidden fixed inset-x-0 bottom-[var(--tm-overlay-bottom)] z-[38] h-[calc(var(--tm-mini-h)+8px)] bg-gradient-to-t from-black/50 via-black/22 to-transparent pointer-events-none"
           />
           <div
             onClick={(e) => e.stopPropagation()}
