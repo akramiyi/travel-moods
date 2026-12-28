@@ -35,7 +35,6 @@ import {
   ListPlus,
   Trash2,
   Home,
-  LibraryBig,
   Plus,
   Music,
   Users,
@@ -80,6 +79,13 @@ import {
   Cookie,
   Shield,
 } from 'lucide-react';
+import {
+  SpotifyHomeIcon,
+  SpotifySearchIcon,
+  SpotifyLibraryIcon,
+  SpotifyUnlimitedIcon,
+  SpotifyCreateIcon,
+} from './SpotifyNavIcons';
 import {
   GITHUB_RELEASES_URL,
   GITHUB_REPO_URL,
@@ -588,6 +594,37 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [playlistToast, setPlaylistToast] = useState<string | null>(null);
   const [bottomNav, setBottomNav] = useState<'home' | 'search' | 'library'>('home');
+  const [pressedNavTab, setPressedNavTab] = useState<{
+    tab: 'home' | 'search' | 'library' | 'unlimited' | 'create';
+    seq: number;
+  } | null>(null);
+  const navTapTimerRef = React.useRef<number | null>(null);
+  const lastNavTapAtRef = React.useRef<number>(0);
+  const triggerNavTapGlow = useCallback(
+    (tab: 'home' | 'search' | 'library' | 'unlimited' | 'create', fromPointerDown = false) => {
+      const now = Date.now();
+      if (!fromPointerDown && now - lastNavTapAtRef.current < 260) {
+        return;
+      }
+      lastNavTapAtRef.current = now;
+      if (navTapTimerRef.current) {
+        window.clearTimeout(navTapTimerRef.current);
+      }
+      setPressedNavTab((prev) => ({ tab, seq: (prev?.seq ?? 0) + 1 }));
+      navTapTimerRef.current = window.setTimeout(() => {
+        setPressedNavTab(null);
+        navTapTimerRef.current = null;
+      }, 210);
+    },
+    []
+  );
+  useEffect(() => {
+    return () => {
+      if (navTapTimerRef.current) {
+        window.clearTimeout(navTapTimerRef.current);
+      }
+    };
+  }, []);
   const [showToolsView, setShowToolsView] = useState(false);
   const [batteryUnrestricted, setBatteryUnrestricted] = useState<boolean | null>(null);
   const [dataSaverActive, setDataSaverActive] = useState<boolean>(false);
@@ -12360,13 +12397,36 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           showToolsView && !activeCustomPlaylist && !showLikedView && !showDownloadedView && !showCreateSheet;
 
         const tabBtnClass = (active: boolean) =>
-          `min-h-[48px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-1.5 px-0.5 py-1.5 cursor-pointer touch-manipulation active:scale-95 transition-transform duration-150 [-webkit-tap-highlight-color:transparent] drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] ${
+          `relative group/navtab min-h-[48px] flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-1.5 px-0.5 py-1.5 cursor-pointer touch-manipulation active:scale-95 transition-[transform,color] duration-150 [-webkit-tap-highlight-color:transparent] drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] ${
             active ? 'text-[#FFFFFF]' : 'text-[#B3B3B3] hover:text-[#FFFFFF]'
           }`;
         const labelClass = (active: boolean) =>
-          `text-[10px] leading-none tracking-[-0.01em] whitespace-nowrap [text-shadow:0_1px_2px_rgba(0,0,0,0.9)] ${
+          `text-[10.5px] sm:text-[11px] leading-none tracking-[-0.015em] whitespace-nowrap transition-colors duration-200 [text-shadow:0_1px_2px_rgba(0,0,0,0.9)] ${
             active ? 'font-bold text-[#FFFFFF]' : 'font-medium text-[#B3B3B3]'
           }`;
+        const iconSizeClass =
+          'w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0 transition-all duration-200';
+        const renderNavIconWrap = (
+          tabId: 'home' | 'search' | 'library' | 'unlimited' | 'create',
+          iconEl: React.ReactNode
+        ) => (
+          <span className="relative inline-flex items-center justify-center w-9 h-7 [@media(max-height:500px)]:w-7 [@media(max-height:500px)]:h-6 shrink-0">
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-1 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.18)_0%,rgba(255,255,255,0.06)_55%,transparent_75%)] ring-1 ring-white/25 opacity-0 scale-90 group-active/navtab:opacity-100 group-active/navtab:scale-100 transition-all duration-150"
+            />
+            {pressedNavTab?.tab === tabId && (
+              <span
+                key={`tap-${tabId}-${pressedNavTab.seq}`}
+                aria-hidden="true"
+                className="pointer-events-none absolute -inset-1.5 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.22)_0%,rgba(255,255,255,0.08)_55%,transparent_75%)] ring-1 ring-white/30 tm-nav-tap-ring"
+              />
+            )}
+            <span className="relative z-10 inline-flex items-center justify-center transition-transform duration-150 group-active/navtab:scale-95">
+              {iconEl}
+            </span>
+          </span>
+        );
 
         return (
           <>
@@ -12406,21 +12466,26 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 <button
                   type="button"
                   aria-current={isHomeActive ? 'page' : undefined}
-                  onClick={handleGoHome}
+                  onPointerDown={() => triggerNavTapGlow('home', true)}
+                  onClick={() => {
+                    triggerNavTapGlow('home');
+                    handleGoHome();
+                  }}
                   className={tabBtnClass(isHomeActive)}
                 >
-                  <Home
-                    className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
-                    strokeWidth={isHomeActive ? 2.1 : 1.7}
-                    fill={isHomeActive ? 'currentColor' : 'none'}
-                  />
+                  {renderNavIconWrap(
+                    'home',
+                    <SpotifyHomeIcon active={isHomeActive} className={iconSizeClass} />
+                  )}
                   <span className={labelClass(isHomeActive)}>Home</span>
                 </button>
 
                 <button
                   type="button"
                   aria-current={isSearchActive ? 'page' : undefined}
+                  onPointerDown={() => triggerNavTapGlow('search', true)}
                   onClick={() => {
+                    triggerNavTapGlow('search');
                     if (isSearchActive) {
                       if (activeQuery) clearSearch();
                       window.setTimeout(() => searchInputRef.current?.focus(), 120);
@@ -12431,43 +12496,46 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   }}
                   className={tabBtnClass(isSearchActive)}
                 >
-                  <Search
-                    className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
-                    strokeWidth={isSearchActive ? 2.5 : 1.7}
-                  />
+                  {renderNavIconWrap(
+                    'search',
+                    <SpotifySearchIcon active={isSearchActive} className={iconSizeClass} />
+                  )}
                   <span className={labelClass(isSearchActive)}>Search</span>
                 </button>
 
                 <button
                   type="button"
                   aria-current={isLibraryActive ? 'page' : undefined}
+                  onPointerDown={() => triggerNavTapGlow('library', true)}
                   onClick={() => {
+                    triggerNavTapGlow('library');
                     closeAllSubViews();
                     setBottomNav('library');
                   }}
                   className={tabBtnClass(isLibraryActive)}
                 >
-                  <LibraryBig
-                    className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
-                    strokeWidth={isLibraryActive ? 2.4 : 1.7}
-                  />
+                  {renderNavIconWrap(
+                    'library',
+                    <SpotifyLibraryIcon active={isLibraryActive} className={iconSizeClass} />
+                  )}
                   <span className={labelClass(isLibraryActive)}>Your Library</span>
                 </button>
 
                 <button
                   type="button"
                   aria-current={isToolsActive ? 'page' : undefined}
+                  onPointerDown={() => triggerNavTapGlow('unlimited', true)}
                   onClick={() => {
+                    triggerNavTapGlow('unlimited');
                     closeAllSubViews();
                     setShowToolsView(true);
                   }}
                   className={tabBtnClass(isToolsActive)}
                 >
-                  <Sparkles
-                    className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
-                    strokeWidth={isToolsActive ? 2.2 : 1.7}
-                    fill={isToolsActive ? 'currentColor' : 'none'}
-                  />
+                  {renderNavIconWrap(
+                    'unlimited',
+                    <SpotifyUnlimitedIcon active={isToolsActive} className={iconSizeClass} />
+                  )}
                   <span className={labelClass(isToolsActive)}>Unlimited</span>
                 </button>
 
@@ -12475,19 +12543,23 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   type="button"
                   aria-label={showCreateSheet ? 'Close create sheet' : 'Create'}
                   aria-expanded={showCreateSheet}
-                  onClick={() => setShowCreateSheet((prev) => !prev)}
+                  onPointerDown={() => triggerNavTapGlow('create', true)}
+                  onClick={() => {
+                    triggerNavTapGlow('create');
+                    setShowCreateSheet((prev) => !prev);
+                  }}
                   className={tabBtnClass(false)}
                 >
                   {showCreateSheet ? (
-                    <span className="w-11 h-11 rounded-full bg-[#FFFFFF] text-[#000000] shadow-2xl flex items-center justify-center">
+                    <span className="w-11 h-11 rounded-full bg-[#FFFFFF] text-[#000000] shadow-2xl flex items-center justify-center transition-transform duration-150">
                       <X className="w-6 h-6 stroke-[2.3]" />
                     </span>
                   ) : (
                     <>
-                      <Plus
-                        className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
-                        strokeWidth={1.7}
-                      />
+                      {renderNavIconWrap(
+                        'create',
+                        <SpotifyCreateIcon className={iconSizeClass} />
+                      )}
                       <span className={labelClass(false)}>Create</span>
                     </>
                   )}
