@@ -18,7 +18,7 @@ export const MiniMarqueeText: React.FC<MiniMarqueeTextProps> = React.memo(
     children,
     trackKey,
     isPlaying,
-    alwaysScroll = false,
+    alwaysScroll = true,
     as: Tag = 'div',
     title,
     className = '',
@@ -28,23 +28,35 @@ export const MiniMarqueeText: React.FC<MiniMarqueeTextProps> = React.memo(
     const [overflowPx, setOverflowPx] = useState(0);
 
     useEffect(() => {
+      let alive = true;
       const check = () => {
+        if (!alive) return;
         const wrap = wrapRef.current;
         const measure = measureRef.current;
         if (!wrap || !measure) return;
-        const w = measure.offsetWidth;
-        const c = wrap.clientWidth;
-        setOverflowPx(c > 0 && w > c + 2 ? w - c + 8 : 0);
+        const w = Math.max(measure.offsetWidth, Math.ceil(measure.getBoundingClientRect().width));
+        const c = Math.max(wrap.clientWidth, Math.floor(wrap.getBoundingClientRect().width));
+        setOverflowPx(c > 0 && w > c + 1 ? w - c + 8 : 0);
       };
       check();
       const rafId = window.requestAnimationFrame(check);
+      const tId = window.setTimeout(check, 120);
+      window.addEventListener('resize', check);
+      try {
+        void (document as any).fonts?.ready?.then?.(check);
+      } catch {
+        // Ignore font-loading API errors
+      }
       const ro =
         typeof ResizeObserver !== 'undefined' && wrapRef.current
           ? new ResizeObserver(check)
           : null;
       if (ro && wrapRef.current) ro.observe(wrapRef.current);
       return () => {
+        alive = false;
         window.cancelAnimationFrame(rafId);
+        window.clearTimeout(tId);
+        window.removeEventListener('resize', check);
         ro?.disconnect();
       };
     }, [text]);

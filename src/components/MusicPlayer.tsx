@@ -4943,17 +4943,31 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   setShowNowPlaying(true);
                 }
               }}
-              className="min-w-0 text-left cursor-pointer"
+              className="min-w-0 flex-1 overflow-hidden text-left cursor-pointer"
             >
-              <p className="text-[13px] font-semibold text-white truncate hover:underline">
-                {currentTrack.title}
-              </p>
-              <p className="text-[11px] text-[#b3b3b3] truncate mt-0.5">
+              <MiniMarqueeText
+                as="p"
+                text={currentTrack.title}
+                trackKey={`desktop-${currentTrack.id}-title`}
+                isPlaying={isPlaying}
+                alwaysScroll
+                title={currentTrack.title}
+                className="text-[13px] font-semibold text-white hover:underline"
+              />
+              <MiniMarqueeText
+                as="p"
+                text={currentTrack.artist}
+                trackKey={`desktop-${currentTrack.id}-artist`}
+                isPlaying={isPlaying}
+                alwaysScroll
+                title={currentTrack.artist}
+                className="text-[11px] text-[#b3b3b3] mt-0.5"
+              >
                 <ArtistLinks
                   artist={currentTrack.artist}
                   artistRefs={currentTrack.artistRefs}
                 />
-              </p>
+              </MiniMarqueeText>
             </div>
             <div className="relative group/likebtn shrink-0">
               <button
@@ -5252,12 +5266,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   text={currentTrack.title}
                   trackKey={`${currentTrack.id}-title`}
                   isPlaying={isPlaying}
+                  alwaysScroll
                   className="text-[13px] font-bold text-white leading-tight"
                 />
                 <MiniMarqueeText
                   text={currentTrack.artist}
                   trackKey={`${currentTrack.id}-artist`}
                   isPlaying={isPlaying}
+                  alwaysScroll
                   className="text-[11px] text-[#B3B3B3] leading-tight mt-0.5"
                 >
                   <ArtistLinks
@@ -5728,12 +5744,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   text={currentTrack.title}
                   trackKey={`pip-${currentTrack.id}-title`}
                   isPlaying={isPlaying}
+                  alwaysScroll
                   className="tm-pip-title"
                 />
                 <MiniMarqueeText
                   text={currentTrack.artist}
                   trackKey={`pip-${currentTrack.id}-artist`}
                   isPlaying={isPlaying}
+                  alwaysScroll
                   className="tm-pip-artist"
                 />
               </div>

@@ -839,9 +839,14 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               alwaysScroll
               className="text-[14px] font-bold text-white leading-tight"
             />
-            <p className="text-[12px] text-white/75 truncate leading-tight mt-0.5">
-              {track.artist}
-            </p>
+            <MiniMarqueeText
+              as="p"
+              text={track.artist}
+              trackKey={`npm-sticky-${track.id}-artist`}
+              isPlaying={isPlaying}
+              alwaysScroll
+              className="text-[12px] text-white/75 leading-tight mt-0.5"
+            />
           </button>
           <div className="flex items-center gap-3 shrink-0">
             <button
