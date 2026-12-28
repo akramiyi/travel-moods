@@ -411,7 +411,18 @@ export async function fetchUserPlaylistsFromDb(userId: string): Promise<CustomPl
         .select('id, name, created_at')
         .eq('user_id', userId)
         .order('created_at', { ascending: false });
-      if (basicRes.error || !basicRes.data) return [];
+      if (basicRes.error || !basicRes.data) {
+        try {
+          const cachedRaw = localStorage.getItem('travel_moods_custom_playlists');
+          if (cachedRaw) {
+            const parsed = JSON.parse(cachedRaw);
+            if (Array.isArray(parsed)) return parsed as CustomPlaylist[];
+          }
+        } catch {
+          // Ignore cache parse error
+        }
+        return [];
+      }
       pls = basicRes.data;
     }
 
@@ -853,6 +864,7 @@ export async function syncUserActivityInDb(
   }
 ) {
   if (!supabase || !user?.id) return;
+  if (readPrivateSession()) return;
   try {
     const username = getDisplayUsername(user) || user.email?.split('@')[0] || 'user';
     const row: Record<string, any> = {
@@ -1757,6 +1769,261 @@ export async function syncFollowedArtistsInDb(
   } catch {
     return false;
   }
+}
+
+export const PRIVATE_SESSION_KEY = 'tm_private_session';
+export const CANVAS_ENABLED_KEY = 'tm_canvas_enabled';
+
+export function readPrivateSession(): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    return localStorage.getItem(PRIVATE_SESSION_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function writePrivateSession(enabled: boolean): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(PRIVATE_SESSION_KEY, enabled ? '1' : '0');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('travel-moods-private-session-updated', { detail: enabled }));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function readCanvasEnabled(): boolean {
+  if (typeof localStorage === 'undefined') return true;
+  try {
+    const raw = localStorage.getItem(CANVAS_ENABLED_KEY);
+    return raw !== '0' && raw !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function writeCanvasEnabled(enabled: boolean): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(CANVAS_ENABLED_KEY, enabled ? '1' : '0');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('travel-moods-canvas-updated', { detail: enabled }));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export interface OwnProfileSnapshot {
+  username: string;
+  fullName: string;
+  avatarUrl: string | null;
+  followersCount: number;
+  followingCount: number;
+  publicPlaylists: CustomPlaylist[];
+  recentActivityTracks: Track[];
+  currentTrack: Track | null;
+  activityUpdatedAt: string | null;
+}
+
+export async function fetchOwnProfileSnapshot(
+  user: User
+): Promise<{ data: OwnProfileSnapshot; error: string | null }> {
+  const fallbackName =
+    user.user_metadata?.full_name ||
+    getDisplayUsername(user) ||
+    user.email?.split('@')[0] ||
+    'Travel Moods Listener';
+  const fallbackHandle = sanitizeUsername(getDisplayUsername(user)) || 'listener';
+  const fallback: OwnProfileSnapshot = {
+    username: fallbackHandle,
+    fullName: fallbackName,
+    avatarUrl: user.user_metadata?.avatar_url || null,
+    followersCount: 0,
+    followingCount: readLocalFollows().length,
+    publicPlaylists: [],
+    recentActivityTracks: [],
+    currentTrack: null,
+    activityUpdatedAt: null,
+  };
+
+  if (!supabase || !user?.id) {
+    return { data: fallback, error: null };
+  }
+
+  let errorMsg: string | null = null;
+  let resolvedUsername = fallbackHandle;
+  let fullName = fallbackName;
+  let avatarUrl: string | null = user.user_metadata?.avatar_url || null;
+  let recentActivityTracks: Track[] = [];
+  let currentTrack: Track | null = null;
+  let activityUpdatedAt: string | null = null;
+  let followersCount = 0;
+  let followingCount = fallback.followingCount;
+  const publicPlaylists: CustomPlaylist[] = [];
+
+  try {
+    const [unameRes, actRes, plRes, f1Res, f2Res] = await Promise.all([
+      supabase.from('usernames').select('username').eq('user_id', user.id).maybeSingle(),
+      supabase
+        .from('user_activity')
+        .select('username, full_name, avatar_url, current_track, recent_tracks, updated_at')
+        .eq('user_id', user.id)
+        .maybeSingle(),
+      supabase
+        .from('playlists')
+        .select('id, name, description, cover_url, is_private, created_at')
+        .eq('user_id', user.id)
+        .eq('is_private', false)
+        .order('created_at', { ascending: false }),
+      userFollowsTableMissing
+        ? Promise.resolve({ count: 0, error: null })
+        : supabase
+            .from('user_follows')
+            .select('follower_id', { count: 'exact', head: true })
+            .eq('following_id', user.id),
+      userFollowsTableMissing
+        ? Promise.resolve({ count: fallback.followingCount, error: null })
+        : supabase
+            .from('user_follows')
+            .select('following_id', { count: 'exact', head: true })
+            .eq('follower_id', user.id),
+    ]);
+
+    if (unameRes.data?.username) {
+      resolvedUsername = unameRes.data.username;
+    }
+    if (actRes.data) {
+      if (actRes.data.username && !unameRes.data?.username) {
+        resolvedUsername = actRes.data.username;
+      }
+      if (actRes.data.full_name) fullName = actRes.data.full_name;
+      if (actRes.data.avatar_url) avatarUrl = actRes.data.avatar_url;
+      if (Array.isArray(actRes.data.recent_tracks)) {
+        recentActivityTracks = actRes.data.recent_tracks.filter(Boolean) as Track[];
+      }
+      if (actRes.data.current_track) {
+        currentTrack = actRes.data.current_track as Track;
+      }
+      activityUpdatedAt = actRes.data.updated_at || null;
+    } else if (actRes.error && actRes.error.code !== 'PGRST116') {
+      errorMsg = actRes.error.message;
+    }
+
+    if (Array.isArray(plRes.data) && plRes.data.length > 0) {
+      const plIds = plRes.data.map((p: any) => p.id);
+      const trRes = await supabase
+        .from('playlist_tracks')
+        .select('playlist_id, track_data, added_at')
+        .in('playlist_id', plIds)
+        .order('added_at', { ascending: true });
+      const trMap = new Map<string, Track[]>();
+      for (const row of trRes.data || []) {
+        const list = trMap.get(row.playlist_id) || [];
+        if (row.track_data) list.push(row.track_data as Track);
+        trMap.set(row.playlist_id, list);
+      }
+      for (const p of plRes.data) {
+        publicPlaylists.push({
+          id: p.id,
+          name: p.name,
+          description: p.description || '',
+          coverUrl: p.cover_url || '',
+          isPrivate: Boolean(p.is_private),
+          tracks: trMap.get(p.id) || [],
+        });
+      }
+    } else if (plRes.error && !errorMsg) {
+      errorMsg = plRes.error.message;
+    }
+
+    if (!userFollowsTableMissing) {
+      if (
+        (f1Res as any)?.error &&
+        ((f1Res as any).error.code === 'PGRST205' || (f1Res as any).error.code === '42P01')
+      ) {
+        userFollowsTableMissing = true;
+      } else {
+        followersCount = Number((f1Res as any)?.count || 0);
+        followingCount = Number((f2Res as any)?.count ?? fallback.followingCount);
+      }
+    }
+  } catch (err: any) {
+    errorMsg = err?.message || 'Unable to reach profile service';
+  }
+
+  return {
+    data: {
+      username: resolvedUsername,
+      fullName,
+      avatarUrl,
+      followersCount,
+      followingCount,
+      publicPlaylists,
+      recentActivityTracks,
+      currentTrack,
+      activityUpdatedAt,
+    },
+    error: errorMsg,
+  };
+}
+
+export async function updateOwnDisplayProfile(
+  user: User,
+  updates: { fullName?: string; username?: string }
+): Promise<{ fullName: string; username: string }> {
+  let finalFullName = (updates.fullName ?? user.user_metadata?.full_name ?? '').trim();
+  let finalUsername = sanitizeUsername(getDisplayUsername(user)) || 'listener';
+
+  if (typeof updates.username === 'string' && updates.username.trim()) {
+    const cleanNew = sanitizeUsername(updates.username);
+    if (cleanNew !== finalUsername) {
+      finalUsername = await updateUsername(user, updates.username);
+    }
+  }
+
+  if (supabase && typeof updates.fullName === 'string' && finalFullName) {
+    const { data, error } = await supabase.auth.updateUser({
+      data: { full_name: finalFullName },
+    });
+    if (error) throw new Error(error.message || 'Could not update display name');
+    if (data?.user) {
+      cacheAuthUserSync(data.user);
+    }
+    try {
+      if (!readPrivateSession()) {
+        await supabase
+          .from('user_activity')
+          .upsert(
+            {
+              user_id: user.id,
+              username: finalUsername,
+              full_name: finalFullName,
+              avatar_url: user.user_metadata?.avatar_url || null,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'user_id' }
+          );
+      }
+    } catch {
+      // Non-fatal if activity row update fails
+    }
+  } else if (!finalFullName) {
+    finalFullName = user.user_metadata?.full_name || finalUsername;
+  }
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('travel-moods-profile-updated', {
+        detail: { fullName: finalFullName, username: finalUsername },
+      })
+    );
+  }
+
+  return { fullName: finalFullName, username: finalUsername };
 }
 
 export type { User };

@@ -33,8 +33,21 @@ interface AuthModalProps {
   onClose: () => void;
   user: User | null;
   initialMode?: 'signin' | 'signup';
+  forceAuthForm?: boolean;
   notice?: string | null;
-  onNavigateMenu?: (type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools' | 'taste' | 'moods') => void;
+  onNavigateMenu?: (
+    type:
+      | 'profile'
+      | 'stats'
+      | 'recents'
+      | 'updates'
+      | 'settings'
+      | 'liked'
+      | 'admin'
+      | 'tools'
+      | 'taste'
+      | 'moods'
+  ) => void;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -42,6 +55,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onClose,
   user,
   initialMode = 'signin',
+  forceAuthForm = false,
   notice,
   onNavigateMenu,
 }) => {
@@ -215,7 +229,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     onClose();
   };
 
-  if (user) {
+  if (user && !forceAuthForm) {
     return (
       <div
         onClick={() => {
@@ -515,8 +529,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <AudioWaveform className="w-5 h-5" strokeWidth={2.5} />
           </div>
           <h2 className="text-2xl sm:text-[32px] font-black tracking-tight leading-tight font-['Poppins',sans-serif]">
-            {mode === 'signin' ? 'Welcome back' : 'Sign up free'}
+            {forceAuthForm && user
+              ? 'Add account'
+              : mode === 'signin'
+              ? 'Welcome back'
+              : 'Sign up free'}
           </h2>
+          {forceAuthForm && user && (
+            <p className="text-xs text-[#b3b3b3]">
+              Currently signed in as <span className="text-[#1ed760] font-mono">@{username || user.email}</span>. Sign in below to switch accounts.
+            </p>
+          )}
         </div>
 
         {notice && (

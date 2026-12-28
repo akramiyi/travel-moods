@@ -189,7 +189,31 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const [plainLyrics, setPlainLyrics] = useState<string | null>(null);
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [showFullLyrics, setShowFullLyrics] = useState(false);
-  const [canvasEnabled, setCanvasEnabled] = useState(true);
+  const [canvasEnabled, setCanvasEnabled] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem('tm_canvas_enabled');
+      return raw !== '0' && raw !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    const syncCanvas = (e: Event) => {
+      const detail = (e as CustomEvent<boolean>).detail;
+      if (typeof detail === 'boolean') {
+        setCanvasEnabled(detail);
+        return;
+      }
+      try {
+        const raw = localStorage.getItem('tm_canvas_enabled');
+        setCanvasEnabled(raw !== '0' && raw !== 'false');
+      } catch {
+        // Ignore
+      }
+    };
+    window.addEventListener('travel-moods-canvas-updated', syncCanvas);
+    return () => window.removeEventListener('travel-moods-canvas-updated', syncCanvas);
+  }, []);
   const [isCanvasVideoReady, setIsCanvasVideoReady] = useState(false);
   const [romanizeLyrics, setRomanizeLyrics] = useState<boolean>(() => {
     try {
@@ -1882,7 +1906,18 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
 
               <button
                 type="button"
-                onClick={() => setCanvasEnabled((p) => !p)}
+                onClick={() => {
+                  setCanvasEnabled((prev) => {
+                    const next = !prev;
+                    try {
+                      localStorage.setItem('tm_canvas_enabled', next ? '1' : '0');
+                      window.dispatchEvent(new CustomEvent('travel-moods-canvas-updated', { detail: next }));
+                    } catch {
+                      // Ignore
+                    }
+                    return next;
+                  });
+                }}
                 className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-white/10 cursor-pointer"
               >
                 <span className="flex items-center gap-3">

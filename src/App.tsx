@@ -92,11 +92,25 @@ export default function App() {
   const [user, setUser] = useState<User | null>(() => getCachedAuthUserSync());
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'signin' | 'signup'>('signin');
+  const [authForceForm, setAuthForceForm] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [openNowPlayingNonce, setOpenNowPlayingNonce] = useState(0);
   const [isNowPlayingOpen, setIsNowPlayingOpen] = useState(false);
   const [hideMusicMobileHeader, setHideMusicMobileHeader] = useState(false);
-  const [menuAction, setMenuAction] = useState<{ type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools' | 'taste' | 'moods'; nonce: number } | null>(null);
+  const [menuAction, setMenuAction] = useState<{
+    type:
+      | 'profile'
+      | 'stats'
+      | 'recents'
+      | 'updates'
+      | 'settings'
+      | 'liked'
+      | 'admin'
+      | 'tools'
+      | 'taste'
+      | 'moods';
+    nonce: number;
+  } | null>(null);
   const [otaBannerManifest, setOtaBannerManifest] = useState<OtaManifest | null>(null);
   const [apkBannerInfo, setApkBannerInfo] = useState<ApkUpdateStatus | null>(null);
   const [apkInstallProgress, setApkInstallProgress] = useState<number | null>(null);
@@ -130,8 +144,13 @@ export default function App() {
     };
   }, []);
 
-  const openAuthWithNotice = (msg?: string, mode: 'signin' | 'signup' = 'signin') => {
+  const openAuthWithNotice = (
+    msg?: string,
+    mode: 'signin' | 'signup' = 'signin',
+    forceForm = false
+  ) => {
     setAuthModalMode(mode);
+    setAuthForceForm(forceForm);
     setAuthNotice(msg || null);
     setShowAuthModal(true);
   };
@@ -500,10 +519,12 @@ export default function App() {
         isOpen={showAuthModal}
         onClose={() => {
           setShowAuthModal(false);
+          setAuthForceForm(false);
           setAuthNotice(null);
         }}
         user={user}
         initialMode={authModalMode}
+        forceAuthForm={authForceForm}
         notice={authNotice}
         onNavigateMenu={(type) => {
           if (type === 'moods') {
@@ -527,9 +548,9 @@ export default function App() {
           menuAction={menuAction}
           onTabChange={setActiveTab}
           onMobileHeaderHiddenChange={setHideMusicMobileHeader}
-          onOpenAuth={(mode) => openAuthWithNotice(undefined, mode || 'signin')}
+          onOpenAuth={(mode, forceForm) => openAuthWithNotice(undefined, mode || 'signin', Boolean(forceForm))}
           onOpenNowPlaying={() => setOpenNowPlayingNonce((n) => n + 1)}
-          onRequireAuth={(msg, mode) => openAuthWithNotice(msg, mode || 'signin')}
+          onRequireAuth={(msg, mode) => openAuthWithNotice(msg, mode || 'signin', false)}
           isAuthModalOpen={showAuthModal}
           onPlayQueue={(tracks, index, label, options) => {
             setExternalPlayRequest({

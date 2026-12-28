@@ -195,6 +195,8 @@ import {
 import { CanvasVideoArt } from './CanvasVideoArt';
 import { MiniMarqueeText } from './MiniMarqueeText';
 import { ArtistLinks, registerKnownArtistRefs, slugifyArtistName } from './ArtistLinks';
+import { ProfileDrawer, ProfileDrawerRoute } from './ProfileDrawer';
+import { ProfileViewsSuite } from './ProfileViews';
 
 const formatCompactCount = (val?: string | number): string => {
   const n = Number(val || 0);
@@ -275,10 +277,23 @@ interface MusicPageProps {
   isNowPlayingOpen?: boolean;
   isAuthModalOpen?: boolean;
   user?: SupabaseUser | null;
-  menuAction?: { type: 'profile' | 'recents' | 'liked' | 'admin' | 'tools' | 'taste'; nonce: number } | null;
+  menuAction?: {
+    type:
+      | 'profile'
+      | 'stats'
+      | 'recents'
+      | 'updates'
+      | 'settings'
+      | 'liked'
+      | 'admin'
+      | 'tools'
+      | 'taste'
+      | 'moods';
+    nonce: number;
+  } | null;
   onTabChange?: (tab: 'moods' | 'music') => void;
   onMobileHeaderHiddenChange?: (hidden: boolean) => void;
-  onOpenAuth?: (mode?: 'signin' | 'signup') => void;
+  onOpenAuth?: (mode?: 'signin' | 'signup', forceForm?: boolean) => void;
   onOpenNowPlaying?: () => void;
   onRequireAuth?: (msg?: string, mode?: 'signin' | 'signup') => void;
   onPlayQueue: (
@@ -848,6 +863,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const [friendLookupInput, setFriendLookupInput] = useState('');
   const [showSocialSql, setShowSocialSql] = useState(false);
   const [showProfileView, setShowProfileView] = useState(false);
+  const [profileSubView, setProfileSubView] = useState<'stats' | 'updates' | 'settings' | null>(null);
+  const [showProfileDrawer, setShowProfileDrawer] = useState(false);
+  const [profileDisplayName, setProfileDisplayName] = useState<string>(
+    () => user?.user_metadata?.full_name || ''
+  );
   const [showAdminUsersView, setShowAdminUsersView] = useState(false);
   const [adminUsers, setAdminUsers] = useState<AdminUserStatusItem[]>([]);
   const [adminUsersLoading, setAdminUsersLoading] = useState(false);
@@ -1109,7 +1129,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     } else if (selectedArtist) {
       targetPath = `/artist/${encodeURIComponent(selectedArtist.id)}`;
     } else if (expandedShelf === 'recent') {
-      targetPath = '/recents';
+      targetPath = '/profile/recents';
+    } else if (profileSubView === 'stats') {
+      targetPath = '/profile/stats';
+    } else if (profileSubView === 'updates') {
+      targetPath = '/profile/updates';
+    } else if (profileSubView === 'settings') {
+      targetPath = '/profile/settings';
     } else if (showProfileView) {
       targetPath = '/profile';
     } else if (showToolsView) {
@@ -1141,6 +1167,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     selectedArtist?.id,
     expandedShelf,
     showProfileView,
+    profileSubView,
     showToolsView,
     showAdminUsersView,
     activeQuery,
@@ -1166,6 +1193,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           setSelectedCollection(null);
           setExpandedShelf(null);
           setShowProfileView(false);
+          setProfileSubView(null);
           setActivePlaylistId(rawId);
         }
       } else if (lower === '/collection/tracks') {
@@ -1175,6 +1203,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         setExpandedShelf(null);
         setShowDownloadedView(false);
         setPublicProfile(null);
+        setShowProfileView(false);
+        setProfileSubView(null);
         setShowLikedView(true);
       } else if (lower === '/collection/downloaded') {
         setActivePlaylistId(null);
@@ -1183,6 +1213,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         setExpandedShelf(null);
         setShowLikedView(false);
         setPublicProfile(null);
+        setShowProfileView(false);
+        setProfileSubView(null);
         setShowDownloadedView(true);
       } else if (lower.startsWith('/@')) {
         const handle = decodeURIComponent(path.slice(2)).split('/')[0];
@@ -1194,6 +1226,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           setSelectedCollection(null);
           setExpandedShelf(null);
           setShowProfileView(false);
+          setProfileSubView(null);
           setPublicProfileLoading(true);
           fetchPublicProfileByUsername(handle)
             .then((data) => {
@@ -1203,18 +1236,55 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             .catch(() => setPublicProfileError(`Could not load @${handle}.`))
             .finally(() => setPublicProfileLoading(false));
         }
-      } else if (lower === '/recents') {
+      } else if (lower === '/recents' || lower === '/profile/recents') {
         setActivePlaylistId(null);
         setShowLikedView(false);
+        setShowDownloadedView(false);
+        setPublicProfile(null);
         setSelectedArtist(null);
         setSelectedCollection(null);
+        setShowProfileView(false);
+        setProfileSubView(null);
         setExpandedShelf('recent');
-      } else if (lower === '/profile') {
+      } else if (lower === '/profile/stats') {
         setActivePlaylistId(null);
         setShowLikedView(false);
+        setShowDownloadedView(false);
+        setPublicProfile(null);
         setSelectedArtist(null);
         setSelectedCollection(null);
         setExpandedShelf(null);
+        setShowProfileView(false);
+        setProfileSubView('stats');
+      } else if (lower === '/profile/updates') {
+        setActivePlaylistId(null);
+        setShowLikedView(false);
+        setShowDownloadedView(false);
+        setPublicProfile(null);
+        setSelectedArtist(null);
+        setSelectedCollection(null);
+        setExpandedShelf(null);
+        setShowProfileView(false);
+        setProfileSubView('updates');
+      } else if (lower === '/profile/settings') {
+        setActivePlaylistId(null);
+        setShowLikedView(false);
+        setShowDownloadedView(false);
+        setPublicProfile(null);
+        setSelectedArtist(null);
+        setSelectedCollection(null);
+        setExpandedShelf(null);
+        setShowProfileView(false);
+        setProfileSubView('settings');
+      } else if (lower === '/profile') {
+        setActivePlaylistId(null);
+        setShowLikedView(false);
+        setShowDownloadedView(false);
+        setPublicProfile(null);
+        setSelectedArtist(null);
+        setSelectedCollection(null);
+        setExpandedShelf(null);
+        setProfileSubView(null);
         setShowProfileView(true);
       } else if (lower.startsWith('/album/')) {
         const albId = decodeURIComponent(path.slice('/album/'.length)).split('/')[0];
@@ -1238,6 +1308,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         setSelectedCollection(null);
         setExpandedShelf(null);
         setShowProfileView(false);
+        setProfileSubView(null);
         setShowAdminUsersView(false);
         setSearchInput('');
         setActiveQuery('');
@@ -1252,6 +1323,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         setSelectedCollection(null);
         setExpandedShelf(null);
         setShowProfileView(false);
+        setProfileSubView(null);
         setShowAdminUsersView(false);
         setBottomNav('library');
       } else if (lower === '/tools' || lower === '/premium') {
@@ -1263,6 +1335,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         setSelectedCollection(null);
         setExpandedShelf(null);
         setShowProfileView(false);
+        setProfileSubView(null);
         setShowAdminUsersView(false);
         setShowToolsView(true);
       } else if (lower === '/music' || lower === '/') {
@@ -1275,6 +1348,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           setSelectedCollection(null);
           setExpandedShelf(null);
           setShowProfileView(false);
+          setProfileSubView(null);
           setShowAdminUsersView(false);
           setSearchInput('');
           setActiveQuery('');
@@ -1294,8 +1368,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   useEffect(() => {
     if (!user) {
       setUsername('');
+      setProfileDisplayName('');
       return;
     }
+    setProfileDisplayName(user.user_metadata?.full_name || '');
     const cached = getDisplayUsername(user);
     if (cached) {
       setUsername(cached);
@@ -1303,6 +1379,34 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       getOrCreateUsername(user).then((u) => setUsername(u));
     }
   }, [user]);
+
+  useEffect(() => {
+    const onProfileUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<{ fullName?: string; username?: string }>).detail;
+      if (detail?.fullName) setProfileDisplayName(detail.fullName);
+      if (detail?.username) setUsername(detail.username);
+    };
+    window.addEventListener('travel-moods-profile-updated', onProfileUpdated);
+    return () => window.removeEventListener('travel-moods-profile-updated', onProfileUpdated);
+  }, []);
+
+  useEffect(() => {
+    if (!showProfileDrawer || !user) return;
+    getOrCreateUsername(user).then((u) => {
+      if (u) setUsername(u);
+    });
+    fetchUserPlaylistsFromDb(user.id)
+      .then((dbPlaylists) => {
+        if (!Array.isArray(dbPlaylists) || dbPlaylists.length === 0) return;
+        setCustomPlaylists((prev) => {
+          const byId = new Map(prev.map((p) => [p.id, p]));
+          for (const pl of dbPlaylists) byId.set(pl.id, pl);
+          return Array.from(byId.values());
+        });
+      })
+      .catch(() => {});
+    void fetchUserPreferencesFromDb(user.id);
+  }, [showProfileDrawer, user]);
 
   const loadAdminUsers = useCallback(async () => {
     if (!user || !isAdminEmail(user.email)) return;
@@ -1331,6 +1435,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setPublicProfileLoading(false);
     setDetailLoading(false);
     setShowProfileView(false);
+    setProfileSubView(null);
     setShowToolsView(false);
     setShowAdminUsersView(false);
     setExpandedShelf(null);
@@ -1344,7 +1449,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     if (!menuAction) return;
     closeAllSubViews();
     if (menuAction.type === 'profile') setShowProfileView(true);
+    else if (menuAction.type === 'stats') setProfileSubView('stats');
     else if (menuAction.type === 'recents') setExpandedShelf('recent');
+    else if (menuAction.type === 'updates') setProfileSubView('updates');
+    else if (menuAction.type === 'settings') setProfileSubView('settings');
     else if (menuAction.type === 'liked') setShowLikedView(true);
     else if (menuAction.type === 'tools') setShowToolsView(true);
     else if (menuAction.type === 'taste') {
@@ -1609,6 +1717,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       showLikedView ||
       showDownloadedView ||
       showProfileView ||
+      profileSubView ||
       showToolsView ||
       publicProfile ||
       publicProfileError ||
@@ -2934,6 +3043,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
   useEffect(() => {
     const onAndroidBackPage = (e: Event) => {
+      if (showProfileDrawer) {
+        setShowProfileDrawer(false);
+        e.preventDefault();
+        return;
+      }
       if (legalModalTab) {
         setLegalModalTab(null);
         e.preventDefault();
@@ -3009,6 +3123,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     return () => window.removeEventListener('travel-moods-close-page-view', onAndroidBackPage);
   }, [
     legalModalTab,
+    showProfileDrawer,
     showEditPlaylistModal,
     showImportModal,
     showNamePrompt,
@@ -3030,8 +3145,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   const renderMobileAvatarButton = () => (
     <button
       type="button"
-      onClick={() => onOpenAuth?.()}
-      aria-label={user ? 'Account & Profile' : 'Sign In'}
+      onClick={() => setShowProfileDrawer(true)}
+      aria-label={user ? 'Open profile drawer' : 'Open account drawer'}
       className="w-8 h-8 rounded-full overflow-hidden shrink-0 bg-[#1f1f1f] flex items-center justify-center cursor-pointer active:scale-95 transition-transform [-webkit-tap-highlight-color:transparent]"
     >
       {user?.user_metadata?.avatar_url ? (
@@ -5009,6 +5124,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               publicProfileLoading ||
               Boolean(publicProfileError) ||
               showProfileView ||
+              Boolean(profileSubView) ||
               showAdminUsersView ||
               expandedShelf ||
               activeCustomPlaylist ||
@@ -9850,13 +9966,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         </div>
       )}
 
-      {/* Spotify-Style User Profile Inline View */}
+      {/* Desktop Classic User Profile Inline View (Desktop Only) */}
       {showProfileView && user && !activeCustomPlaylist && (
         <div
-          className={`fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#2b3a42] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
+          className={`hidden lg:block fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-[35] lg:left-[var(--tm-left,296px)] lg:top-16 lg:rounded-lg ${desktopOverlayPosClass} bg-[#121212] bg-gradient-to-b from-[#2b3a42] via-[#121212] to-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)] lg:pb-10`}
         >
-          {renderMobileStatusBarScrim()}
-          <div className="max-w-4xl mx-auto pt-[max(1rem,calc(var(--tm-safe-top)+8px))] lg:pt-5 space-y-6">
+          <div className="max-w-4xl mx-auto pt-5 space-y-6">
             <button
               type="button"
               onClick={() => setShowProfileView(false)}
@@ -9884,7 +9999,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   Profile
                 </span>
                 <h2 className="text-3xl sm:text-5xl font-black text-white truncate">
-                  {user.user_metadata?.full_name || 'Travel Moods Listener'}
+                  {profileDisplayName || user.user_metadata?.full_name || 'Travel Moods Listener'}
                 </h2>
                 <p className="text-xs sm:text-sm text-[#b3b3b3]">
                   <span className="text-[#1ed760] font-mono">@{username || 'listener'}</span> •{' '}
@@ -9928,141 +10043,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     <span>Edit Music Taste</span>
                   </button>
                 </div>
-                {(userPreferences.preferredLanguages.length > 0 ||
-                  userPreferences.preferredMoods.length > 0 ||
-                  likedArtists.length > 0) && (
-                  <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                    {userPreferences.preferredLanguages.map((lang) => (
-                      <span
-                        key={`prof-lang-${lang}`}
-                        className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-white/85"
-                      >
-                        {ONBOARDING_LANGUAGES.find((o) => o.id === lang)?.label || lang}
-                      </span>
-                    ))}
-                    {userPreferences.preferredMoods.map((mood) => (
-                      <span
-                        key={`prof-mood-${mood}`}
-                        className="px-2 py-0.5 rounded-full bg-[#1ed760]/15 text-[10px] font-semibold text-[#1ed760]"
-                      >
-                        {ONBOARDING_MOODS.find((o) => o.id === mood)?.label || mood}
-                      </span>
-                    ))}
-                    {likedArtists.length > 0 && (
-                      <span className="px-2 py-0.5 rounded-full bg-white/5 text-[10px] font-mono text-[#b3b3b3]">
-                        {likedArtists.length} followed artist{likedArtists.length === 1 ? '' : 's'}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Friends Listening Feed & Follow by @username */}
-            <div className="p-4 rounded-xl bg-[#181818] border border-white/10 space-y-3">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2">
-                  <Headphones className="w-4 h-4 text-[#1ed760]" />
-                  <h3 className="text-sm font-bold text-white">Friends Activity</h3>
-                  <span className="text-[11px] font-mono text-[#b3b3b3]">
-                    {followedHandles.length} following
-                  </span>
-                </div>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!friendLookupInput.trim()) return;
-                    const h = friendLookupInput.trim();
-                    setFriendLookupInput('');
-                    openPublicProfile(h);
-                  }}
-                  className="flex items-center gap-1.5"
-                >
-                  <input
-                    type="text"
-                    value={friendLookupInput}
-                    onChange={(e) => setFriendLookupInput(e.target.value)}
-                    placeholder="Find @username..."
-                    className="h-8 px-3 rounded-full bg-black/50 border border-white/15 text-xs text-white placeholder:text-white/40 focus:outline-none focus:border-[#1ed760]"
-                  />
-                  <button
-                    type="submit"
-                    className="h-8 px-3 rounded-full bg-[#1ed760] text-black text-xs font-bold cursor-pointer"
-                  >
-                    Find
-                  </button>
-                </form>
-              </div>
-
-              {friendsFeed.length === 0 ? (
-                <p className="text-xs text-[#b3b3b3]">
-                  Follow listeners via their <span className="font-mono text-white">/@username</span> link to see what they are playing live.
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {friendsFeed.map((fr) => (
-                    <div
-                      key={`friend-${fr.userId}`}
-                      className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-black/35 hover:bg-black/50"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => openPublicProfile(fr.username)}
-                        className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
-                      >
-                        <div className="w-9 h-9 rounded-full bg-[#282828] flex items-center justify-center overflow-hidden shrink-0">
-                          {fr.avatarUrl ? (
-                            <img src={fr.avatarUrl} alt={fr.username} className="w-full h-full object-cover" />
-                          ) : (
-                            <span className="text-xs font-bold text-[#1ed760]">
-                              {fr.username[0]?.toUpperCase() || 'U'}
-                            </span>
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-white truncate">
-                            {fr.fullName || `@${fr.username}`}{' '}
-                            {fr.isPlaying && (
-                              <span className="ml-1 inline-block w-1.5 h-1.5 rounded-full bg-[#1ed760]" />
-                            )}
-                          </p>
-                          <p className="text-[11px] text-[#b3b3b3] truncate">
-                            {fr.currentTrack
-                              ? `${fr.currentTrack.title} • ${fr.currentTrack.artist}`
-                              : `@${fr.username}`}
-                          </p>
-                        </div>
-                      </button>
-                      {fr.currentTrack && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onPlayQueue([fr.currentTrack!], 0, `@${fr.username} listening`)
-                          }
-                          className="w-8 h-8 rounded-full bg-[#1ed760] text-black flex items-center justify-center shrink-0 cursor-pointer"
-                          title={`Play ${fr.currentTrack.title}`}
-                        >
-                          <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setShowSocialSql((p) => !p)}
-                  className="text-[11px] font-mono text-white/50 hover:text-white cursor-pointer"
-                >
-                  {showSocialSql ? 'Hide Supabase Social SQL' : 'Supabase Follow SQL setup'}
-                </button>
-                {showSocialSql && (
-                  <pre className="mt-2 p-2.5 rounded-lg bg-black/70 text-[10px] font-mono text-emerald-300 overflow-x-auto select-all">
-                    {PUBLIC_SOCIAL_SQL}
-                  </pre>
-                )}
               </div>
             </div>
 
@@ -10074,7 +10054,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
                   {customPlaylists.map((pl) => (
                     <button
-                      key={`prof-pl-${pl.id}`}
+                      key={`prof-desk-pl-${pl.id}`}
                       type="button"
                       onClick={() => {
                         setShowProfileView(false);
@@ -10100,6 +10080,91 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Mobile-Only Spotify-Style User Profile, Listening Stats, Updates & Settings Views */}
+      {(showProfileView || profileSubView) && !activeCustomPlaylist && (
+        <ProfileViewsSuite
+          activeSubView={profileSubView || 'profile'}
+          user={user}
+          username={username}
+          customPlaylists={customPlaylists}
+          likedSongs={likedSongs}
+          likedArtists={likedArtists}
+          playedHistory={playedHistory}
+          friendsFeed={friendsFeed}
+          followedHandles={followedHandles}
+          artistAvatarLookup={
+            new Map(
+              topArtists.map((a) => [
+                a.name.trim().toLowerCase(),
+                { id: a.id, coverUrl: a.coverUrl },
+              ])
+            )
+          }
+          userPreferences={userPreferences}
+          onboardingLanguages={ONBOARDING_LANGUAGES}
+          onboardingMoods={ONBOARDING_MOODS}
+          offlineTracksCount={offlineTracks.length}
+          offlineStorageMb={(
+            offlineTracks.reduce((sum, t) => sum + (Number(t.fileSize) || 0), 0) /
+            (1024 * 1024)
+          ).toFixed(1)}
+          romanizeLyrics={romanizeLyrics}
+          onToggleRomanizeLyrics={toggleRomanizeLyrics}
+          desktopOverlayPosClass={desktopOverlayPosClass}
+          renderMobileStatusBarScrim={renderMobileStatusBarScrim}
+          onClose={() => {
+            setShowProfileView(false);
+            setProfileSubView(null);
+          }}
+          onNavigateSubView={(view) => {
+            closeAllSubViews();
+            if (view === 'recents') {
+              setExpandedShelf('recent');
+            } else if (view === 'tools') {
+              setShowToolsView(true);
+            } else if (view === 'profile') {
+              setShowProfileView(true);
+            } else {
+              setProfileSubView(view);
+            }
+          }}
+          onOpenPlaylistDetails={(playlistId) => {
+            setShowProfileView(false);
+            setProfileSubView(null);
+            setActivePlaylistId(playlistId);
+          }}
+          onOpenArtistProfile={(artistIdOrSlug, fallbackName) => {
+            setShowProfileView(false);
+            setProfileSubView(null);
+            void openArtistProfile(artistIdOrSlug, fallbackName);
+          }}
+          onOpenPublicProfile={openPublicProfile}
+          onPlayQueue={(tracks, index, label) => onPlayQueue(tracks, index, label)}
+          onOpenAuth={(mode, forceForm) => onOpenAuth?.(mode, forceForm)}
+          onOpenTasteEditor={() => {
+            setOnboardingMode('edit');
+            setShowOnboardingModal(true);
+          }}
+          onOpenDownloadedView={() => {
+            closeAllSubViews();
+            setShowDownloadedView(true);
+          }}
+          onOpenLegalModal={(tab) => setLegalModalTab(tab)}
+          onOpenMoodsTab={() => onTabChange?.('moods')}
+          onToast={(msg) => {
+            setPlaylistToast(msg);
+            window.setTimeout(() => setPlaylistToast(null), 2400);
+          }}
+          onUsernameUpdated={(nextU) => setUsername(nextU)}
+          onOpenArtistFromLink={openArtistProfileFromLink}
+          onCreatePlaylistPrompt={() => {
+            if (!requireAuth('Please sign in to create playlists.')) return;
+            setNewPlaylistName(`My playlist #${customPlaylists.length + 1}`);
+            setShowNamePrompt(true);
+          }}
+        />
       )}
 
       {/* Public Profile View (/@username) & Follow / Public Playlists */}
@@ -10912,7 +10977,15 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               });
 
               return (
-                <div className="max-w-3xl space-y-6">
+                <div className="max-w-3xl space-y-5">
+                  <div className="flex items-center gap-2 px-1">
+                    <span className="h-8 px-3.5 rounded-full bg-[#242424] text-white text-xs font-semibold inline-flex items-center">
+                      Music
+                    </span>
+                    <span className="text-xs text-[#b3b3b3]">
+                      {recentSongs.length} {recentSongs.length === 1 ? 'track' : 'tracks'}
+                    </span>
+                  </div>
                   {groups.length === 0 ? (
                     <p className="text-sm text-[#b3b3b3] py-10">No recently played songs yet.</p>
                   ) : (
@@ -12952,6 +13025,45 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           </div>
         </div>
       )}
+      {/* Spotify-Style Left Slide-in Profile Drawer */}
+      <ProfileDrawer
+        isOpen={showProfileDrawer}
+        onClose={() => setShowProfileDrawer(false)}
+        user={user}
+        username={username}
+        displayName={profileDisplayName}
+        hasUpdatesBadge={friendsFeed.some((f) => Boolean(f.currentTrack))}
+        activeRoute={
+          (showProfileView
+            ? 'profile'
+            : profileSubView === 'stats'
+            ? 'stats'
+            : expandedShelf === 'recent'
+            ? 'recents'
+            : profileSubView === 'updates'
+            ? 'updates'
+            : profileSubView === 'settings'
+            ? 'settings'
+            : showAdminUsersView
+            ? 'admin'
+            : null) as ProfileDrawerRoute | null
+        }
+        onNavigate={(route) => {
+          closeAllSubViews();
+          if (route === 'profile') setShowProfileView(true);
+          else if (route === 'stats') setProfileSubView('stats');
+          else if (route === 'recents') setExpandedShelf('recent');
+          else if (route === 'updates') setProfileSubView('updates');
+          else if (route === 'settings') setProfileSubView('settings');
+          else if (route === 'admin' && isAdminEmail(user?.email)) {
+            setShowAdminUsersView(true);
+            loadAdminUsers();
+          }
+        }}
+        onAddAccount={() => {
+          onOpenAuth?.('signin', Boolean(user));
+        }}
+      />
     </>
   );
 };
