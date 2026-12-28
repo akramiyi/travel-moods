@@ -5154,16 +5154,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         </div>
       )}
 
-      {/* Spotify-Style Mobile Mini-Player Bar + Seamless Solid Black Dock (no gap/poster bleed underneath!) */}
+      {/* Spotify-Style Mobile Mini-Player Bar + 100% Solid Opaque Black Dock (no bleed-through!) */}
       {isMusicPage && currentTrack.id !== 'placeholder' && (
         <>
           <div
             aria-hidden="true"
-            className="lg:hidden fixed bottom-0 inset-x-0 z-[38] h-[calc(var(--tm-mini-bottom)+10px)] bg-black pointer-events-none"
-          />
-          <div
-            aria-hidden="true"
-            className="lg:hidden fixed inset-x-0 bottom-[calc(var(--tm-mini-bottom)+10px)] z-[38] h-3.5 bg-gradient-to-t from-black/90 to-transparent pointer-events-none"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-[38] h-[calc(var(--tm-mini-bottom)+14px)] bg-[#000000] opacity-100 pointer-events-none"
           />
           <div
             onClick={(e) => e.stopPropagation()}
@@ -5209,7 +5205,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             miniSwipeRef.current = null;
           }}
           style={{ backgroundColor: miniCoverPalette.ambientHex }}
-          className="lg:hidden fixed left-[max(0.5rem,var(--tm-safe-left))] right-[max(0.5rem,var(--tm-safe-right))] bottom-[var(--tm-mini-bottom)] z-40 h-[var(--tm-mini-h)] rounded-lg bg-gradient-to-r from-black/15 via-transparent to-black/25 backdrop-blur-md px-2.5 flex items-center gap-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.6)] overflow-hidden text-white touch-pan-y transition-colors duration-500"
+          className="lg:hidden fixed left-[max(0.5rem,var(--tm-safe-left))] right-[max(0.5rem,var(--tm-safe-right))] bottom-[var(--tm-mini-bottom)] z-40 h-[var(--tm-mini-h)] rounded-lg opacity-100 px-2.5 flex items-center gap-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.65)] overflow-hidden text-white touch-pan-y transition-colors duration-500"
         >
           <div
             role="button"

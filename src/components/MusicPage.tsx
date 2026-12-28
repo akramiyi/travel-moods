@@ -1588,6 +1588,33 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     return () => onMobileHeaderHiddenChange?.(false);
   }, [bottomNav, hasMobileSubView, onMobileHeaderHiddenChange]);
 
+  const isCenterOfflineCardVisible =
+    !networkStatus.connected &&
+    bottomNav === 'home' &&
+    !hasMobileSubView &&
+    !activeQuery &&
+    !showCreateSheet;
+
+  const bottomBannerStatus: 'none' | 'offline' | 'slow' =
+    networkStatus.bannerStatus === 'slow'
+      ? 'slow'
+      : networkStatus.bannerStatus === 'offline' && !isCenterOfflineCardVisible
+        ? 'offline'
+        : 'none';
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.dataset.tmCustomBannerManaged = '1';
+    document.documentElement.style.setProperty(
+      '--tm-net-banner-h',
+      bottomBannerStatus === 'none' ? '0px' : '22px'
+    );
+    return () => {
+      delete document.documentElement.dataset.tmCustomBannerManaged;
+      document.documentElement.style.setProperty('--tm-net-banner-h', '0px');
+    };
+  }, [bottomBannerStatus]);
+
   const requireAuth = useCallback(
     (msg = 'Please sign up or sign in first.', mode: 'signin' | 'signup' = 'signin') => {
       if (user) return true;
@@ -4910,7 +4937,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           {activeQuery && renderMobileStatusBarScrim('')}
           {/* Mobile Home Sticky Header (Opaque Safe-Area Shield + Avatar + Green Chips, Matches Spotify Mobile) */}
           {!activeQuery && (
-            <div className="flex lg:hidden sticky top-0 z-30 bg-[#121212] pt-[calc(max(8px,var(--tm-safe-top))+4px)] [@media(max-height:500px)]:pt-[max(4px,var(--tm-safe-top))] pb-2.5 px-3.5 items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap">
+            <div className="flex lg:hidden sticky top-0 z-30 bg-[#121212] pt-[calc(max(8px,var(--tm-safe-top))+4px)] [@media(max-height:500px)]:pt-[max(4px,var(--tm-safe-top))] pb-1.5 px-3.5 items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap">
               {renderMobileAvatarButton()}
               {[
                 { id: 'all', label: 'All' },
@@ -4955,9 +4982,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             />
           </div>
           <div
-            className={`relative z-10 max-w-[1600px] mx-auto px-3.5 sm:px-6 lg:px-10 pt-2 lg:pt-4 ${
+            className={`relative z-10 max-w-[1600px] mx-auto px-3.5 sm:px-6 lg:px-10 pt-1.5 lg:pt-4 ${
               hasBottomBanner ? 'pb-[calc(var(--tm-content-pb)+68px)]' : 'pb-[var(--tm-content-pb)]'
-            } lg:pb-10 space-y-5 ${
+            } lg:pb-10 ${
               showLikedView ||
               showDownloadedView ||
               Boolean(publicProfile) ||
@@ -4974,52 +5001,50 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 : ''
             }`}
           >
-        {/* Home Header: Desktop Filter Chips (Mobile Sticky Header lives directly above so scroll never clips status bar) */}
-        <div className="space-y-4">
-          {!activeQuery && (
-            <div className="hidden lg:flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap pb-1">
-              {[
-                { id: 'all', label: 'All' },
-                { id: 'romance', label: 'Romance' },
-                { id: 'party', label: 'Party' },
-                { id: 'lofi', label: 'Lo-Fi' },
-                { id: 'sad', label: 'Sad' },
-                { id: 'workout', label: 'Workout' },
-                { id: 'retro', label: 'Retro' },
-              ].map((chip) => (
-                <button
-                  key={`desk-chip-${chip.id}`}
-                  type="button"
-                  onClick={() => setSelectedVibe(chip.id)}
-                  className={`h-8 px-3 rounded-full text-sm shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer ${
-                    selectedVibe === chip.id
-                      ? 'bg-white text-black font-semibold'
-                      : 'bg-white/10 text-white font-normal hover:bg-white/[0.18]'
-                  }`}
-                >
-                  {chip.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {errorMsg && networkStatus.connected && (
-            <div className="p-3 rounded-xl bg-amber-950/50 border border-amber-500/35 text-xs text-amber-200 flex items-center justify-between gap-2">
-              <span>{errorMsg}</span>
+        {/* Home Header: Desktop Filter Chips (kept outside space-y-5 so mobile adds zero top phantom gap) */}
+        {!activeQuery && (
+          <div className="hidden lg:flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap pb-1 lg:mb-4">
+            {[
+              { id: 'all', label: 'All' },
+              { id: 'romance', label: 'Romance' },
+              { id: 'party', label: 'Party' },
+              { id: 'lofi', label: 'Lo-Fi' },
+              { id: 'sad', label: 'Sad' },
+              { id: 'workout', label: 'Workout' },
+              { id: 'retro', label: 'Retro' },
+            ].map((chip) => (
               <button
+                key={`desk-chip-${chip.id}`}
                 type="button"
-                onClick={() => {
-                  bootBackoffAttemptRef.current = 0;
-                  void loadInitialMusic(selectedVibe, undefined, { silent: apiTracks.length > 0 });
-                }}
-                className="flex items-center gap-1 px-3 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white font-semibold cursor-pointer shrink-0"
+                onClick={() => setSelectedVibe(chip.id)}
+                className={`h-8 px-3 rounded-full text-sm shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer ${
+                  selectedVibe === chip.id
+                    ? 'bg-white text-black font-semibold'
+                    : 'bg-white/10 text-white font-normal hover:bg-white/[0.18]'
+                }`}
               >
-                <RefreshCw className={`w-3 h-3 ${isFeedRefreshing ? 'animate-spin' : ''}`} />
-                <span>Retry</span>
+                {chip.label}
               </button>
-            </div>
-          )}
-        </div>
+            ))}
+          </div>
+        )}
+
+        {errorMsg && networkStatus.connected && (
+          <div className="mb-4 p-3 rounded-xl bg-amber-950/50 border border-amber-500/35 text-xs text-amber-200 flex items-center justify-between gap-2">
+            <span>{errorMsg}</span>
+            <button
+              type="button"
+              onClick={() => {
+                bootBackoffAttemptRef.current = 0;
+                void loadInitialMusic(selectedVibe, undefined, { silent: apiTracks.length > 0 });
+              }}
+              className="flex items-center gap-1 px-3 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white font-semibold cursor-pointer shrink-0"
+            >
+              <RefreshCw className={`w-3 h-3 ${isFeedRefreshing ? 'animate-spin' : ''}`} />
+              <span>Retry</span>
+            </button>
+          </div>
+        )}
 
         {/* Spotify-Style Search Results View (when active on Home) */}
         {activeQuery && bottomNav === 'home' && (
@@ -5458,7 +5483,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           handleQuickPickOpen(item);
                         }
                       }}
-                      className="h-12 rounded-[4px] overflow-hidden bg-white/[0.10] hover:bg-white/[0.20] flex items-center gap-2.5 sm:gap-3 text-left transition-[background-color] duration-300 ease-out group cursor-pointer relative pr-2"
+                      className="h-12 rounded-[4px] overflow-hidden bg-white/[0.07] hover:bg-white/[0.12] flex items-center gap-2.5 sm:gap-3 text-left transition-[background-color] duration-300 ease-out group cursor-pointer relative pr-2"
                     >
                       <div
                         className={`w-12 h-12 shrink-0 overflow-hidden flex items-center justify-center ${
@@ -5478,7 +5503,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           <Music className="w-5 h-5 text-white/90" />
                         )}
                       </div>
-                      <span className="font-bold text-[13px] sm:text-[14px] text-white line-clamp-2 leading-[1.2] flex-1 min-w-0 pr-0 sm:pr-7">
+                      <span className="text-[13px] font-semibold text-white line-clamp-2 leading-tight flex-1 min-w-0 pr-0 sm:pr-7">
                         {item.title}
                       </span>
                       <button
@@ -6140,38 +6165,46 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           );
 
           return (
-          <>
+          <div className="space-y-5">
         {/* Row 2: 2x4 Dynamic Quick-Picks Grid */}
         {quickPicksSection}
 
-        {/* Real Offline Card (Only shown when @capacitor/network or navigator.onLine confirms offline) */}
+        {/* Centered Offline Empty State Card (Spotify Style when connected === false) */}
         {!networkStatus.connected && (
-          <div
+          <section
             role="status"
             data-tm-offline-card="true"
-            className="rounded-xl bg-[#181818] border border-white/[0.08] px-4 py-3.5 text-center space-y-2"
+            className="min-h-[220px] rounded-2xl bg-[#181818] border border-white/[0.06] px-6 py-8 flex flex-col items-center justify-center text-center space-y-3"
           >
-            <h3 className="text-[15px] font-bold text-white tracking-tight">
+            <h3 className="text-[24px] leading-tight font-bold text-[#FFFFFF] tracking-tight">
               While you&apos;re offline
             </h3>
-            <p className="text-xs text-[#b3b3b3] max-w-xs mx-auto leading-relaxed">
+            <p className="text-sm text-[#B3B3B3] max-w-sm leading-relaxed">
+              Your downloaded songs will appear here. Download music to listen offline.
               {offlineTracks.length > 0
-                ? `${offlineTracks.length} downloaded ${offlineTracks.length === 1 ? 'song' : 'songs'} available for offline playback.`
-                : 'Your downloaded songs will appear here for offline playback.'}
+                ? ` (${offlineTracks.length} ${offlineTracks.length === 1 ? 'song' : 'songs'} ready)`
+                : ''}
             </p>
-            {offlineTracks.length > 0 && (
+            <div className="pt-1 flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
                 onClick={() => {
                   closeAllSubViews();
                   setShowDownloadedView(true);
                 }}
-                className="mt-1 inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white text-black text-xs font-bold cursor-pointer hover:scale-[1.03] active:scale-95 transition-transform"
+                className="px-5 py-2 rounded-full bg-[#FFFFFF] hover:scale-[1.03] active:scale-95 text-[#000000] text-xs font-bold cursor-pointer transition-transform"
               >
-                Open Downloads
+                Go to Downloaded
               </button>
-            )}
-          </div>
+              <button
+                type="button"
+                onClick={() => void refreshHomeFeed({ silent: false, force: true })}
+                className="px-4 py-2 rounded-full border border-white/25 hover:border-white text-white text-xs font-bold cursor-pointer transition-colors"
+              >
+                Browse Online
+              </button>
+            </div>
+          </section>
         )}
 
         {/* Row 3: Recommended for Today (Inspired by your recent activity) */}
@@ -6203,7 +6236,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             {recentSongsSection}
           </>
         )}
-          </>
+          </div>
           );
         })()}
 
@@ -10757,27 +10790,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               return (
                 <div className="max-w-3xl space-y-6">
                   {groups.length === 0 ? (
-                    <p className="text-sm text-[#b3b3b3] py-10">No recently played songs yet.</p>
-                  ) : (
-                    groups.map((grp) => (
-                      <div key={grp.label} className="space-y-1.5">
-                        <h3 className="text-base sm:text-lg font-bold text-white px-2 pb-1">
-                          {grp.label}
-                        </h3>
-                        <div className="space-y-0.5">
-                          {grp.items.map(({ track: t, idx }) => {
-                            const isActive = currentTrackId === t.id;
-                            const isLiked = likedSongs.some((x) => x.id === t.id);
-                            const timeLabel = t.playedAt
-                              ? new Date(t.playedAt).toLocaleTimeString([], {
-                                  hour: 'numeric',
-                                  minute: '2-digit',
-                                  hour12: true,
-                                }).toLowerCase()
-                              : '';
-                            return (
-                              <div
-                                key={`rec-row-${t.id}-${idx}`}
                                 className="flex items-center gap-3.5 px-2.5 py-2 rounded-md hover:bg-[#1f1f1f] transition-colors group"
                               >
                                 <button
@@ -12311,7 +12323,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           <div
             role="region"
             aria-label="Preview of Travel Moods"
-            className="lg:hidden fixed inset-x-2 bottom-[calc(var(--tm-nav-h)+var(--tm-safe-bottom)+6px)] z-40 rounded-lg px-3.5 py-2 flex items-center justify-between gap-3 bg-gradient-to-r from-[#af2896] via-[#6c5ce7] to-[#509bf5] shadow-2xl text-white"
+            className="lg:hidden fixed inset-x-2 bottom-[calc(var(--tm-nav-h)+var(--tm-net-banner-h,0px)+var(--tm-safe-bottom)+6px)] z-40 rounded-lg px-3.5 py-2 flex items-center justify-between gap-3 bg-gradient-to-r from-[#af2896] via-[#6c5ce7] to-[#509bf5] shadow-2xl text-white"
           >
             <div className="min-w-0 flex-1">
               <p className="text-xs font-extrabold leading-tight truncate">
@@ -12353,116 +12365,127 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           }`;
 
         return (
-          <nav
-            aria-label="Music navigation"
-            data-tm-bottom-nav="true"
-            className="lg:hidden fixed bottom-0 inset-x-0 z-50 h-auto pb-[var(--tm-safe-bottom)] pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] bg-[#000000] opacity-100 border-t border-[#1f1f1f] flex flex-col select-none"
-          >
-            <div className="h-[var(--tm-nav-h)] [@media(max-height:500px)]:h-[48px] w-full grid grid-cols-5 items-stretch">
-              <button
-                type="button"
-                aria-current={isHomeActive ? 'page' : undefined}
-                onClick={handleGoHome}
-                className={tabBtnClass(isHomeActive)}
-              >
-                <Home
-                  className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
-                  strokeWidth={isHomeActive ? 2.1 : 1.7}
-                  fill={isHomeActive ? 'currentColor' : 'none'}
-                />
-                <span className={labelClass(isHomeActive)}>Home</span>
-              </button>
-
-              <button
-                type="button"
-                aria-current={isSearchActive ? 'page' : undefined}
-                onClick={() => {
-                  if (isSearchActive) {
-                    if (activeQuery) clearSearch();
-                    window.setTimeout(() => searchInputRef.current?.focus(), 120);
-                  } else {
-                    closeAllSubViews();
-                    setBottomNav('search');
-                  }
-                }}
-                className={tabBtnClass(isSearchActive)}
-              >
-                <Search
-                  className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
-                  strokeWidth={isSearchActive ? 2.5 : 1.7}
-                />
-                <span className={labelClass(isSearchActive)}>Search</span>
-              </button>
-
-              <button
-                type="button"
-                aria-current={isLibraryActive ? 'page' : undefined}
-                onClick={() => {
-                  closeAllSubViews();
-                  setBottomNav('library');
-                }}
-                className={tabBtnClass(isLibraryActive)}
-              >
-                <LibraryBig
-                  className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
-                  strokeWidth={isLibraryActive ? 2.4 : 1.7}
-                />
-                <span className={labelClass(isLibraryActive)}>Your Library</span>
-              </button>
-
-              <button
-                type="button"
-                aria-current={isToolsActive ? 'page' : undefined}
-                onClick={() => {
-                  closeAllSubViews();
-                  setShowToolsView(true);
-                }}
-                className={tabBtnClass(isToolsActive)}
-              >
-                <Sparkles
-                  className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
-                  strokeWidth={isToolsActive ? 2.2 : 1.7}
-                  fill={isToolsActive ? 'currentColor' : 'none'}
-                />
-                <span className={labelClass(isToolsActive)}>Unlimited</span>
-              </button>
-
-              <button
-                type="button"
-                aria-label={showCreateSheet ? 'Close create sheet' : 'Create'}
-                aria-expanded={showCreateSheet}
-                onClick={() => setShowCreateSheet((prev) => !prev)}
-                className={tabBtnClass(false)}
-              >
-                {showCreateSheet ? (
-                  <span className="w-11 h-11 rounded-full bg-[#FFFFFF] text-[#000000] shadow-2xl flex items-center justify-center">
-                    <X className="w-6 h-6 stroke-[2.3]" />
-                  </span>
-                ) : (
-                  <>
-                    <Plus
-                      className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
-                      strokeWidth={1.7}
-                    />
-                    <span className={labelClass(false)}>Create</span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            {networkStatus.bannerStatus !== 'none' && (
+          <>
+            {bottomBannerStatus !== 'none' && (
               <div
                 role="status"
                 aria-live="polite"
-                data-tm-network-banner={networkStatus.bannerStatus}
-                className="h-[22px] w-full bg-[#000000] flex items-center justify-center px-3"
+                data-tm-network-banner={bottomBannerStatus}
+                className={`fixed inset-x-0 z-[65] h-[22px] bottom-[calc(var(--tm-nav-h)+var(--tm-safe-bottom))] ${
+                  hasActiveTrack
+                    ? 'lg:bottom-[72px]'
+                    : hasBottomBanner
+                      ? 'lg:bottom-[76px]'
+                      : 'lg:bottom-0'
+                } bg-[#181818] border-t border-white/10 opacity-100 flex items-center justify-center px-3`}
               >
-                <span className="text-[11px] font-medium text-[#FFFFFF] leading-none tracking-tight">
-                  {networkStatus.bannerStatus === 'offline' ? "You're offline" : 'Slow connection'}
+                <span
+                  className={`text-[11px] font-semibold leading-none tracking-tight ${
+                    bottomBannerStatus === 'slow' ? 'text-[#FFFFFF]' : 'text-[#B3B3B3]'
+                  }`}
+                >
+                  {bottomBannerStatus === 'offline' ? "You're offline" : 'Slow connection'}
                 </span>
               </div>
             )}
-          </nav>
+            <nav
+              aria-label="Music navigation"
+              data-tm-bottom-nav="true"
+              className="lg:hidden fixed bottom-0 inset-x-0 z-50 h-auto pb-[var(--tm-safe-bottom)] pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] bg-[#000000] opacity-100 border-t border-[#1f1f1f] flex flex-col select-none"
+            >
+              <div className="h-[var(--tm-nav-h)] [@media(max-height:500px)]:h-[48px] w-full grid grid-cols-5 items-stretch">
+                <button
+                  type="button"
+                  aria-current={isHomeActive ? 'page' : undefined}
+                  onClick={handleGoHome}
+                  className={tabBtnClass(isHomeActive)}
+                >
+                  <Home
+                    className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
+                    strokeWidth={isHomeActive ? 2.1 : 1.7}
+                    fill={isHomeActive ? 'currentColor' : 'none'}
+                  />
+                  <span className={labelClass(isHomeActive)}>Home</span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-current={isSearchActive ? 'page' : undefined}
+                  onClick={() => {
+                    if (isSearchActive) {
+                      if (activeQuery) clearSearch();
+                      window.setTimeout(() => searchInputRef.current?.focus(), 120);
+                    } else {
+                      closeAllSubViews();
+                      setBottomNav('search');
+                    }
+                  }}
+                  className={tabBtnClass(isSearchActive)}
+                >
+                  <Search
+                    className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
+                    strokeWidth={isSearchActive ? 2.5 : 1.7}
+                  />
+                  <span className={labelClass(isSearchActive)}>Search</span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-current={isLibraryActive ? 'page' : undefined}
+                  onClick={() => {
+                    closeAllSubViews();
+                    setBottomNav('library');
+                  }}
+                  className={tabBtnClass(isLibraryActive)}
+                >
+                  <LibraryBig
+                    className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
+                    strokeWidth={isLibraryActive ? 2.4 : 1.7}
+                  />
+                  <span className={labelClass(isLibraryActive)}>Your Library</span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-current={isToolsActive ? 'page' : undefined}
+                  onClick={() => {
+                    closeAllSubViews();
+                    setShowToolsView(true);
+                  }}
+                  className={tabBtnClass(isToolsActive)}
+                >
+                  <Sparkles
+                    className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
+                    strokeWidth={isToolsActive ? 2.2 : 1.7}
+                    fill={isToolsActive ? 'currentColor' : 'none'}
+                  />
+                  <span className={labelClass(isToolsActive)}>Unlimited</span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-label={showCreateSheet ? 'Close create sheet' : 'Create'}
+                  aria-expanded={showCreateSheet}
+                  onClick={() => setShowCreateSheet((prev) => !prev)}
+                  className={tabBtnClass(false)}
+                >
+                  {showCreateSheet ? (
+                    <span className="w-11 h-11 rounded-full bg-[#FFFFFF] text-[#000000] shadow-2xl flex items-center justify-center">
+                      <X className="w-6 h-6 stroke-[2.3]" />
+                    </span>
+                  ) : (
+                    <>
+                      <Plus
+                        className="w-6 h-6 [@media(max-height:500px)]:w-5 [@media(max-height:500px)]:h-5 shrink-0"
+                        strokeWidth={1.7}
+                      />
+                      <span className={labelClass(false)}>Create</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </nav>
+          </>
         );
       })()}
 
