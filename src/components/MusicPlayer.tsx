@@ -700,6 +700,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     currentTrack?.id && currentTrack.id !== 'placeholder' ? currentTrack.coverUrl : undefined,
     currentTrack ? `${currentTrack.title || ''}-${currentTrack.artist || ''}` : 'travel-moods'
   );
+  const darkMiniPlayerBg = (() => {
+    const clean = /^#?[0-9a-f]{6}$/i.test(miniCoverPalette.ambientHex)
+      ? miniCoverPalette.ambientHex.replace('#', '')
+      : '181818';
+    const r = Math.round(18 + (parseInt(clean.slice(0, 2), 16) - 18) * 0.25);
+    const g = Math.round(18 + (parseInt(clean.slice(2, 4), 16) - 18) * 0.25);
+    const b = Math.round(18 + (parseInt(clean.slice(4, 6), 16) - 18) * 0.25);
+    return `rgba(${r}, ${g}, ${b}, 0.96)`;
+  })();
   const isNativeAudioTrack = Boolean(currentTrack?.audioUrl || currentTrack?.stream_url);
 
   useEffect(() => {
@@ -3995,7 +4004,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           }`
         : variant === 'mini'
         ? `w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer touch-manipulation transition-colors disabled:opacity-40 ${
-            isOffline ? 'text-[#1ed760] hover:bg-white/10' : 'text-white/85 hover:text-white hover:bg-white/10'
+            isOffline ? 'text-[#1ed760] hover:bg-white/10' : 'text-white hover:bg-white/10'
           }`
         : `p-2 rounded-full transition-colors cursor-pointer touch-manipulation disabled:opacity-40 ${
             isOffline ? 'text-[#1ed760] hover:bg-white/10' : 'text-white/80 hover:text-white hover:bg-white/10'
@@ -5154,13 +5163,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         </div>
       )}
 
-      {/* Spotify-Style Mobile Mini-Player Bar + Transparent Top Gradient Dock Backing */}
+      {/* Spotify-Style Mobile Mini-Player Bar (Single Dock Gradient Owned by MusicPage) */}
       {isMusicPage && currentTrack.id !== 'placeholder' && (
-        <>
-          <div
-            aria-hidden="true"
-            className="lg:hidden fixed inset-x-0 bottom-[var(--tm-overlay-bottom)] z-[38] h-[calc(var(--tm-mini-h)+10px)] bg-gradient-to-t from-black/18 via-black/8 to-transparent pointer-events-none"
-          />
           <div
             onClick={(e) => e.stopPropagation()}
             onTouchStart={(e) => {
@@ -5204,8 +5208,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             setMiniSwipeOffset(0);
             miniSwipeRef.current = null;
           }}
-          style={{ backgroundColor: miniCoverPalette.ambientRgba.replace(/[\d.]+\)$/, '0.88)') }}
-          className="lg:hidden fixed left-[max(0.5rem,var(--tm-safe-left))] right-[max(0.5rem,var(--tm-safe-right))] bottom-[var(--tm-mini-bottom)] z-40 h-[var(--tm-mini-h)] rounded-lg opacity-100 px-2.5 flex items-center gap-2.5 shadow-[0_4px_14px_rgba(0,0,0,0.45)] overflow-hidden text-white touch-pan-y transition-colors duration-500"
+          style={{ backgroundColor: darkMiniPlayerBg }}
+          className="lg:hidden fixed left-[max(0.5rem,var(--tm-safe-left))] right-[max(0.5rem,var(--tm-safe-right))] bottom-[var(--tm-mini-bottom)] z-40 h-[var(--tm-mini-h)] rounded-lg border border-white/10 opacity-100 px-2.5 flex items-center gap-2.5 shadow-[0_6px_20px_rgba(0,0,0,0.65)] overflow-hidden text-white touch-pan-y transition-colors duration-500"
         >
           <div
             role="button"
@@ -5228,7 +5232,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               referrerPolicy="no-referrer"
               className="w-10 h-10 rounded-md object-cover shrink-0 bg-[#1f1f1f]"
             />
-            <div className="min-w-0 flex-1 overflow-hidden [text-shadow:0_1px_2px_rgba(0,0,0,0.75)]">
+            <div className="min-w-0 flex-1 overflow-hidden [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">
               <div
                 className="min-w-0 w-full"
                 style={{
@@ -5297,7 +5301,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             <div className="h-full bg-white rounded-full transition-all duration-150" style={{ width: `${progress}%` }} />
           </div>
           </div>
-        </>
       )}
 
       {/* Synced Lyrics Modal */}
