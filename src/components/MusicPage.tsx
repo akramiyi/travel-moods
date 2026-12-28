@@ -5205,7 +5205,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               sharedPlaylistView ||
               selectedArtist ||
               selectedCollection
-                ? 'hidden'
+                ? 'lg:hidden'
                 : ''
             }`}
           >
