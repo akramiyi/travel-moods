@@ -6,6 +6,11 @@ import { SEARCH_TRACKS } from '../data/searchTracks';
 import { resolveApiUrl, STREAM_PROXY_URL } from './capacitorAudio';
 import { fetchWithResilience } from './networkManager';
 import {
+  cacheFetch,
+  clearClientCacheEntry,
+  invalidateClientCacheByTags,
+} from './clientCache';
+import {
   getArtistFeedbackMaps,
   getCachedRecommendations,
   getLikedArtistsFromLibrary,
@@ -14,6 +19,12 @@ import {
   getUserTasteFromStorage,
   setCachedRecommendations,
 } from './recommendationFeedback';
+
+const CLIENT_SEARCH_TTL_MS = 8 * 60 * 1000;
+const CLIENT_CATALOG_TTL_MS = 10 * 60 * 1000;
+const CLIENT_TRACKS_TTL_MS = 10 * 60 * 1000;
+const CLIENT_RESOLVE_TTL_MS = 5 * 60 * 1000;
+const CLIENT_RECO_TTL_MS = 5 * 60 * 1000;
 
 export interface SearchArtistItem {
   id: string;
@@ -48,106 +59,151 @@ export async function fetchMusicTracks(options?: {
   limit?: number;
   offset?: number;
   tag?: string;
+  language?: string;
+  forceFresh?: boolean;
+  onRevalidate?: (result: MusicFetchResult) => void;
 }): Promise<MusicFetchResult> {
   const limit = options?.limit ?? 16;
   const offset = options?.offset ?? 0;
   const tag = options?.tag ?? 'all';
+  const language = (options?.language || '').trim().toLowerCase();
 
-  const res = await fetchWithResilience(
-    resolveApiUrl(`/api/music/tracks?limit=${limit}&offset=${offset}&tag=${encodeURIComponent(tag)}`),
-    undefined,
-    { timeoutMs: 12000, retries: 2 }
-  );
-  if (!res.ok) {
-    throw new Error(`Tracks request failed (${res.status})`);
-  }
-  const data = await res.json();
-  return {
-    tracks: Array.isArray(data?.tracks) ? data.tracks : [],
-    provider: data?.provider || 'freetouse',
-    hasJamendoKey: Boolean(data?.hasJamendoKey),
-  };
+  return cacheFetch<MusicFetchResult>({
+    endpoint: 'tracks',
+    params: { tag, language: language || undefined, limit, offset },
+    ttlMs: CLIENT_TRACKS_TTL_MS,
+    staleTtlMs: CLIENT_TRACKS_TTL_MS * 2,
+    tags: ['tracks', `tracks:${tag.toLowerCase()}`, ...(language ? [`tracks:${language}`] : [])],
+    forceFresh: options?.forceFresh,
+    onRevalidate: options?.onRevalidate,
+    shouldCache: (r) => Array.isArray(r?.tracks) && r.tracks.length > 0,
+    fetcher: async () => {
+      const url = `/api/music/tracks?limit=${limit}&offset=${offset}&tag=${encodeURIComponent(tag)}${
+        language ? `&language=${encodeURIComponent(language)}` : ''
+      }`;
+      const res = await fetchWithResilience(resolveApiUrl(url), undefined, {
+        timeoutMs: 12000,
+        retries: 2,
+      });
+      if (!res.ok) {
+        throw new Error(`Tracks request failed (${res.status})`);
+      }
+      const data = await res.json();
+      return {
+        tracks: Array.isArray(data?.tracks) ? data.tracks : [],
+        provider: data?.provider || 'freetouse',
+        hasJamendoKey: Boolean(data?.hasJamendoKey),
+      };
+    },
+  });
 }
 
 export async function searchMusicTracks(
   query: string,
   limit: number = 16,
   page: number = 1,
-  options?: { throwOnNetworkError?: boolean; retries?: number; timeoutMs?: number }
+  options?: {
+    throwOnNetworkError?: boolean;
+    retries?: number;
+    timeoutMs?: number;
+    forceFresh?: boolean;
+    onRevalidate?: (result: MusicFetchResult) => void;
+  }
 ): Promise<MusicFetchResult> {
   const trimmed = query.trim();
   const qLower = trimmed.toLowerCase();
   const safePage = Math.max(1, Math.floor(page));
 
-  let networkFailure: unknown = null;
-  try {
-    const res = await fetchWithResilience(
-      resolveApiUrl(`/api/music/search?q=${encodeURIComponent(trimmed)}&limit=${limit}&page=${safePage}`),
-      undefined,
-      {
-        timeoutMs: options?.timeoutMs ?? 12000,
-        retries: options?.retries ?? 2,
-      }
-    );
-    if (res.ok) {
-      const data = await res.json();
-      const tracks: Track[] = Array.isArray(data?.tracks) ? data.tracks : [];
-      const artists: SearchArtistItem[] = Array.isArray(data?.artists) ? data.artists : [];
-      const albums: CatalogAlbum[] = Array.isArray(data?.albums) ? data.albums : [];
-      if (tracks.length > 0 || artists.length > 0 || albums.length > 0) {
-        return {
-          tracks,
-          artists,
-          albums,
-          provider: data?.provider || 'jiosaavn-mirror',
-          hasJamendoKey: Boolean(data?.hasJamendoKey),
-        };
-      }
-    } else {
-      networkFailure = new Error(`Search failed (${res.status})`);
-    }
-  } catch (err) {
-    networkFailure = err;
+  if (!trimmed) {
+    return { tracks: [], provider: 'none', hasJamendoKey: false };
   }
 
-  if (options?.throwOnNetworkError && networkFailure) {
-    throw networkFailure;
-  }
+  return cacheFetch<MusicFetchResult>({
+    endpoint: 'search',
+    params: { q: trimmed, limit, page: safePage },
+    ttlMs: CLIENT_SEARCH_TTL_MS,
+    staleTtlMs: CLIENT_SEARCH_TTL_MS * 2,
+    tags: ['search', `search:${qLower}`],
+    forceFresh: options?.forceFresh,
+    onRevalidate: options?.onRevalidate,
+    shouldCache: (r) =>
+      r.provider !== 'local' &&
+      (r.tracks.length > 0 || (r.artists?.length || 0) > 0 || (r.albums?.length || 0) > 0),
+    fetcher: async () => {
+      let networkFailure: unknown = null;
+      try {
+        const res = await fetchWithResilience(
+          resolveApiUrl(
+            `/api/music/search?q=${encodeURIComponent(trimmed)}&limit=${limit}&page=${safePage}`
+          ),
+          undefined,
+          {
+            timeoutMs: options?.timeoutMs ?? 12000,
+            retries: options?.retries ?? 2,
+          }
+        );
+        if (res.ok) {
+          const data = await res.json();
+          const tracks: Track[] = Array.isArray(data?.tracks) ? data.tracks : [];
+          const artists: SearchArtistItem[] = Array.isArray(data?.artists) ? data.artists : [];
+          const albums: CatalogAlbum[] = Array.isArray(data?.albums) ? data.albums : [];
+          if (tracks.length > 0 || artists.length > 0 || albums.length > 0) {
+            return {
+              tracks,
+              artists,
+              albums,
+              provider: data?.provider || 'jiosaavn-mirror',
+              hasJamendoKey: Boolean(data?.hasJamendoKey),
+            };
+          }
+        } else {
+          networkFailure = new Error(`Search failed (${res.status})`);
+        }
+      } catch (err) {
+        networkFailure = err;
+      }
 
-  if (safePage === 1 && qLower) {
-    const localMatches: Track[] = SEARCH_TRACKS.filter(
-      (t) => t.title.toLowerCase().includes(qLower) || t.artist.toLowerCase().includes(qLower)
-    )
-      .slice(0, limit)
-      .map((t) => ({
-        id: t.id,
-        track_id: t.track_id,
-        youtubeId: t.id,
-        title: t.title,
-        artist: t.artist,
-        album: 'Travel Moods',
-        year: '',
-        duration: '',
-        coverUrl: t.artwork,
-        stream_url: t.stream_url,
-        audioUrl: buildProxyStreamUrl(t.stream_url),
-        lyricsSnippet: '',
-      }));
+      if (options?.throwOnNetworkError && networkFailure) {
+        throw networkFailure;
+      }
 
-    if (localMatches.length > 0) {
+      if (safePage === 1 && qLower) {
+        const localMatches: Track[] = SEARCH_TRACKS.filter(
+          (t) =>
+            t.title.toLowerCase().includes(qLower) || t.artist.toLowerCase().includes(qLower)
+        )
+          .slice(0, limit)
+          .map((t) => ({
+            id: t.id,
+            track_id: t.track_id,
+            youtubeId: t.id,
+            title: t.title,
+            artist: t.artist,
+            album: 'Travel Moods',
+            year: '',
+            duration: '',
+            coverUrl: t.artwork,
+            stream_url: t.stream_url,
+            audioUrl: buildProxyStreamUrl(t.stream_url),
+            lyricsSnippet: '',
+          }));
+
+        if (localMatches.length > 0) {
+          return {
+            tracks: localMatches,
+            provider: 'local',
+            hasJamendoKey: false,
+          };
+        }
+      }
+
       return {
-        tracks: localMatches,
+        tracks: [],
         provider: 'local',
         hasJamendoKey: false,
       };
-    }
-  }
-
-  return {
-    tracks: [],
-    provider: 'local',
-    hasJamendoKey: false,
-  };
+    },
+  });
 }
 
 export interface CatalogAlbum {
@@ -199,103 +255,241 @@ export interface CollectionDetailsData {
   tracks: Track[];
 }
 
-export async function fetchCatalogAlbums(q: string = 'hindi top', limit: number = 12): Promise<CatalogAlbum[]> {
-  try {
-    const res = await fetchWithResilience(
-      resolveApiUrl(`/api/music/catalog?type=albums&q=${encodeURIComponent(q)}&limit=${limit}`),
-      undefined,
-      { timeoutMs: 12000, retries: 2 }
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data?.items) ? data.items : [];
-  } catch {
-    return [];
-  }
+export async function fetchCatalogAlbums(
+  q: string = 'hindi top',
+  limit: number = 12,
+  options?: { forceFresh?: boolean; onRevalidate?: (items: CatalogAlbum[]) => void }
+): Promise<CatalogAlbum[]> {
+  return cacheFetch<CatalogAlbum[]>({
+    endpoint: 'catalog',
+    params: { type: 'albums', q, limit },
+    ttlMs: CLIENT_CATALOG_TTL_MS,
+    staleTtlMs: CLIENT_CATALOG_TTL_MS * 2,
+    tags: ['catalog', 'catalog:albums', `catalog:albums:${q.toLowerCase()}`],
+    forceFresh: options?.forceFresh,
+    onRevalidate: options?.onRevalidate,
+    shouldCache: (items) => Array.isArray(items) && items.length > 0,
+    fetcher: async () => {
+      try {
+        const res = await fetchWithResilience(
+          resolveApiUrl(`/api/music/catalog?type=albums&q=${encodeURIComponent(q)}&limit=${limit}`),
+          undefined,
+          { timeoutMs: 12000, retries: 2 }
+        );
+        if (!res.ok) return [];
+        const data = await res.json();
+        return Array.isArray(data?.items) ? data.items : [];
+      } catch {
+        return [];
+      }
+    },
+  });
 }
 
-export async function fetchCatalogPlaylists(q: string = 'hindi top', limit: number = 12): Promise<CatalogPlaylist[]> {
-  try {
-    const res = await fetchWithResilience(
-      resolveApiUrl(`/api/music/catalog?type=playlists&q=${encodeURIComponent(q)}&limit=${limit}`),
-      undefined,
-      { timeoutMs: 12000, retries: 2 }
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data?.items) ? data.items : [];
-  } catch {
-    return [];
-  }
+export async function fetchCatalogPlaylists(
+  q: string = 'hindi top',
+  limit: number = 12,
+  options?: { forceFresh?: boolean; onRevalidate?: (items: CatalogPlaylist[]) => void }
+): Promise<CatalogPlaylist[]> {
+  return cacheFetch<CatalogPlaylist[]>({
+    endpoint: 'catalog',
+    params: { type: 'playlists', q, limit },
+    ttlMs: CLIENT_CATALOG_TTL_MS,
+    staleTtlMs: CLIENT_CATALOG_TTL_MS * 2,
+    tags: ['catalog', 'catalog:playlists', `catalog:playlists:${q.toLowerCase()}`],
+    forceFresh: options?.forceFresh,
+    onRevalidate: options?.onRevalidate,
+    shouldCache: (items) => Array.isArray(items) && items.length > 0,
+    fetcher: async () => {
+      try {
+        const res = await fetchWithResilience(
+          resolveApiUrl(`/api/music/catalog?type=playlists&q=${encodeURIComponent(q)}&limit=${limit}`),
+          undefined,
+          { timeoutMs: 12000, retries: 2 }
+        );
+        if (!res.ok) return [];
+        const data = await res.json();
+        return Array.isArray(data?.items) ? data.items : [];
+      } catch {
+        return [];
+      }
+    },
+  });
 }
 
-export async function fetchCatalogArtists(q: string = 'arijit', limit: number = 12): Promise<CatalogArtist[]> {
-  try {
-    const res = await fetchWithResilience(
-      resolveApiUrl(`/api/music/catalog?type=artists&q=${encodeURIComponent(q)}&limit=${limit}`),
-      undefined,
-      { timeoutMs: 12000, retries: 2 }
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data?.items) ? data.items : [];
-  } catch {
-    return [];
-  }
+export async function fetchCatalogArtists(
+  q: string = 'arijit',
+  limit: number = 12,
+  options?: { forceFresh?: boolean; onRevalidate?: (items: CatalogArtist[]) => void }
+): Promise<CatalogArtist[]> {
+  return cacheFetch<CatalogArtist[]>({
+    endpoint: 'catalog',
+    params: { type: 'artists', q, limit },
+    ttlMs: CLIENT_CATALOG_TTL_MS,
+    staleTtlMs: CLIENT_CATALOG_TTL_MS * 2,
+    tags: ['catalog', 'catalog:artists', `catalog:artists:${q.toLowerCase()}`],
+    forceFresh: options?.forceFresh,
+    onRevalidate: options?.onRevalidate,
+    shouldCache: (items) => Array.isArray(items) && items.length > 0,
+    fetcher: async () => {
+      try {
+        const res = await fetchWithResilience(
+          resolveApiUrl(`/api/music/catalog?type=artists&q=${encodeURIComponent(q)}&limit=${limit}`),
+          undefined,
+          { timeoutMs: 12000, retries: 2 }
+        );
+        if (!res.ok) return [];
+        const data = await res.json();
+        return Array.isArray(data?.items) ? data.items : [];
+      } catch {
+        return [];
+      }
+    },
+  });
 }
 
-export async function fetchCollectionDetails(type: 'album' | 'playlist', id: string): Promise<CollectionDetailsData | null> {
-  try {
-    const res = await fetchWithResilience(
-      resolveApiUrl(`/api/music/catalog?type=${type}&id=${encodeURIComponent(id)}`),
-      undefined,
-      { timeoutMs: 14000, retries: 2 }
-    );
-    if (!res.ok) return null;
-    const raw = await res.json();
-    const meta = raw?.details || raw;
-    const tracks: Track[] = Array.isArray(raw?.tracks) ? raw.tracks : [];
-    return {
-      id: String(meta?.id || id),
-      type: (meta?.type === 'playlist' ? 'playlist' : type) as 'album' | 'playlist',
-      name: String(meta?.name || meta?.title || 'Collection'),
-      description: String(meta?.subtitle || meta?.description || ''),
-      coverUrl: String(meta?.coverUrl || tracks[0]?.coverUrl || ''),
-      tracks,
-    };
-  } catch {
-    return null;
-  }
+export async function fetchCollectionDetails(
+  type: 'album' | 'playlist',
+  id: string
+): Promise<CollectionDetailsData | null> {
+  if (!id.trim()) return null;
+  return cacheFetch<CollectionDetailsData | null>({
+    endpoint: 'catalog',
+    params: { type, id },
+    ttlMs: CLIENT_CATALOG_TTL_MS,
+    staleTtlMs: CLIENT_CATALOG_TTL_MS * 2,
+    tags: ['catalog', `catalog:${type}`, `catalog:${type}:${id}`],
+    shouldCache: (col) => Boolean(col && col.tracks && col.tracks.length > 0),
+    fetcher: async () => {
+      try {
+        const res = await fetchWithResilience(
+          resolveApiUrl(`/api/music/catalog?type=${type}&id=${encodeURIComponent(id)}`),
+          undefined,
+          { timeoutMs: 14000, retries: 2 }
+        );
+        if (!res.ok) return null;
+        const raw = await res.json();
+        const meta = raw?.details || raw;
+        const tracks: Track[] = Array.isArray(raw?.tracks) ? raw.tracks : [];
+        return {
+          id: String(meta?.id || id),
+          type: (meta?.type === 'playlist' ? 'playlist' : type) as 'album' | 'playlist',
+          name: String(meta?.name || meta?.title || 'Collection'),
+          description: String(meta?.subtitle || meta?.description || ''),
+          coverUrl: String(meta?.coverUrl || tracks[0]?.coverUrl || ''),
+          tracks,
+        };
+      } catch {
+        return null;
+      }
+    },
+  });
 }
 
 export async function fetchArtistDetails(id: string): Promise<ArtistProfileData | null> {
-  try {
-    const res = await fetchWithResilience(
-      resolveApiUrl(`/api/music/catalog?type=artist&id=${encodeURIComponent(id)}`),
-      undefined,
-      { timeoutMs: 14000, retries: 2 }
-    );
-    if (!res.ok) return null;
-    const raw = await res.json();
-    const meta = raw?.artist || raw;
-    if (!meta || (!meta.id && !meta.name && !Array.isArray(raw?.topSongs))) return null;
-    return {
-      id: String(meta.id || id),
-      name: String(meta.name || 'Artist'),
-      coverUrl: String(meta.coverUrl || ''),
-      bio: typeof meta.bio === 'string' ? meta.bio : undefined,
-      fanCount: Number(meta.fanCount || 0) || undefined,
-      followerCount: meta.followerCount,
-      isVerified: Boolean(meta.isVerified ?? true),
-      topSongs: Array.isArray(raw?.topSongs) ? raw.topSongs : [],
-      topAlbums: Array.isArray(raw?.topAlbums) ? raw.topAlbums : [],
-      singles: Array.isArray(raw?.singles) ? raw.singles : [],
-      latestRelease: Array.isArray(raw?.latestRelease) ? raw.latestRelease : [],
-      featuredPlaylists: Array.isArray(raw?.featuredPlaylists) ? raw.featuredPlaylists : [],
-      similarArtists: Array.isArray(raw?.similarArtists) ? raw.similarArtists : [],
-    };
-  } catch {
-    return null;
+  if (!id.trim()) return null;
+  return cacheFetch<ArtistProfileData | null>({
+    endpoint: 'catalog',
+    params: { type: 'artist', id },
+    ttlMs: CLIENT_CATALOG_TTL_MS,
+    staleTtlMs: CLIENT_CATALOG_TTL_MS * 2,
+    tags: ['catalog', 'catalog:artist', `catalog:artist:${id}`],
+    shouldCache: (art) => Boolean(art && (art.topSongs.length > 0 || art.topAlbums.length > 0)),
+    fetcher: async () => {
+      try {
+        const res = await fetchWithResilience(
+          resolveApiUrl(`/api/music/catalog?type=artist&id=${encodeURIComponent(id)}`),
+          undefined,
+          { timeoutMs: 14000, retries: 2 }
+        );
+        if (!res.ok) return null;
+        const raw = await res.json();
+        const meta = raw?.artist || raw;
+        if (!meta || (!meta.id && !meta.name && !Array.isArray(raw?.topSongs))) return null;
+        return {
+          id: String(meta.id || id),
+          name: String(meta.name || 'Artist'),
+          coverUrl: String(meta.coverUrl || ''),
+          bio: typeof meta.bio === 'string' ? meta.bio : undefined,
+          fanCount: Number(meta.fanCount || 0) || undefined,
+          followerCount: meta.followerCount,
+          isVerified: Boolean(meta.isVerified ?? true),
+          topSongs: Array.isArray(raw?.topSongs) ? raw.topSongs : [],
+          topAlbums: Array.isArray(raw?.topAlbums) ? raw.topAlbums : [],
+          singles: Array.isArray(raw?.singles) ? raw.singles : [],
+          latestRelease: Array.isArray(raw?.latestRelease) ? raw.latestRelease : [],
+          featuredPlaylists: Array.isArray(raw?.featuredPlaylists) ? raw.featuredPlaylists : [],
+          similarArtists: Array.isArray(raw?.similarArtists) ? raw.similarArtists : [],
+        };
+      } catch {
+        return null;
+      }
+    },
+  });
+}
+
+export async function resolveTrackAudioCached(options: {
+  id?: string;
+  title?: string;
+  artist?: string;
+  forceFresh?: boolean;
+  timeoutMs?: number;
+  retries?: number;
+}): Promise<Track | null> {
+  const id = (options.id || '').trim();
+  const title = (options.title || '').trim();
+  const artist = (options.artist || '').trim();
+  if (!id && !title) return null;
+
+  const params = id ? { id } : { title, artist: artist || undefined };
+  const tags = [
+    'resolve',
+    ...(id ? [`resolve:${id}`] : []),
+    ...(title ? [`resolve-title:${title.toLowerCase()}`] : []),
+  ];
+
+  return cacheFetch<Track | null>({
+    endpoint: 'resolve',
+    params,
+    ttlMs: CLIENT_RESOLVE_TTL_MS,
+    staleTtlMs: CLIENT_RESOLVE_TTL_MS,
+    tags,
+    checkAudioExpiry: true,
+    forceFresh: options.forceFresh,
+    shouldCache: (t) => Boolean(t && (t.rawAudioUrl || t.audioUrl)),
+    fetcher: async () => {
+      const qs = new URLSearchParams();
+      if (id) qs.set('id', id);
+      if (title) qs.set('title', title);
+      if (artist) qs.set('artist', artist);
+      if (options.forceFresh) qs.set('force', '1');
+
+      const res = await fetchWithResilience(
+        resolveApiUrl(`/api/music/resolve?${qs.toString()}`),
+        undefined,
+        {
+          timeoutMs: options.timeoutMs ?? 12000,
+          retries: options.retries ?? 2,
+        }
+      );
+      if (!res.ok) return null;
+      const data = await res.json();
+      return (data?.track as Track | null) || null;
+    },
+  });
+}
+
+export function invalidateTrackResolveCache(id?: string, title?: string, artist?: string): void {
+  const cleanId = (id || '').trim();
+  const cleanTitle = (title || '').trim();
+  const cleanArtist = (artist || '').trim();
+  if (cleanId) {
+    clearClientCacheEntry('resolve', { id: cleanId });
+    invalidateClientCacheByTags([`resolve:${cleanId}`]);
+  }
+  if (cleanTitle) {
+    clearClientCacheEntry('resolve', { title: cleanTitle, artist: cleanArtist || undefined });
+    invalidateClientCacheByTags([`resolve-title:${cleanTitle.toLowerCase()}`]);
   }
 }
 
@@ -559,54 +753,94 @@ export async function fetchPersonalizedRecommendations(params: {
   preferredLanguages?: string[];
   preferredMoods?: string[];
   limit?: number;
+  forceFresh?: boolean;
 }): Promise<Track[]> {
-  try {
-    const { recentIds, recentTitles } = getRecentHistory();
-    const { likeCountsByArtist, skipCountsByArtist } = getArtistFeedbackMaps();
-    const likedGenres = getLikedGenresFromLibrary();
-    const likedArtists = getLikedArtistsFromLibrary();
-    const fallbackTaste = getUserTasteFromStorage();
+  const { recentIds, recentTitles } = getRecentHistory();
+  const { likeCountsByArtist, skipCountsByArtist } = getArtistFeedbackMaps();
+  const likedGenres = getLikedGenresFromLibrary();
+  const likedArtists = getLikedArtistsFromLibrary();
+  const fallbackTaste = getUserTasteFromStorage();
 
-    const followedArtists =
-      params.followedArtists && params.followedArtists.length > 0
-        ? params.followedArtists
-        : fallbackTaste.followedArtists;
-    const preferredLanguages =
-      params.preferredLanguages && params.preferredLanguages.length > 0
-        ? params.preferredLanguages
-        : fallbackTaste.preferredLanguages;
-    const preferredMoods =
-      params.preferredMoods && params.preferredMoods.length > 0
-        ? params.preferredMoods
-        : fallbackTaste.preferredMoods;
+  const followedArtists =
+    params.followedArtists && params.followedArtists.length > 0
+      ? params.followedArtists
+      : fallbackTaste.followedArtists;
+  const preferredLanguages =
+    params.preferredLanguages && params.preferredLanguages.length > 0
+      ? params.preferredLanguages
+      : fallbackTaste.preferredLanguages;
+  const preferredMoods =
+    params.preferredMoods && params.preferredMoods.length > 0
+      ? params.preferredMoods
+      : fallbackTaste.preferredMoods;
+  const limit = params.limit || 12;
 
-    const res = await fetchWithResilience(
-      resolveApiUrl('/api/music/recommendations'),
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          language: preferredLanguages[0] || 'hindi',
-          mood: preferredMoods[0] || '',
-          localHour: new Date().getHours(),
-          recentIds,
-          recentTitles,
-          likeCountsByArtist,
-          skipCountsByArtist,
-          likedGenres,
-          likedArtists,
-          followedArtists,
-          preferredLanguages,
-          preferredMoods,
-          limit: params.limit || 12,
-        }),
-      },
-      { timeoutMs: 14000, retries: 2 }
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data?.tracks) ? data.tracks : [];
-  } catch {
-    return [];
+  return cacheFetch<Track[]>({
+    endpoint: 'recommendations',
+    params: {
+      langs: preferredLanguages.join(','),
+      moods: preferredMoods.join(','),
+      artists: followedArtists.slice(0, 6).join(','),
+      limit,
+    },
+    ttlMs: CLIENT_RECO_TTL_MS,
+    staleTtlMs: CLIENT_RECO_TTL_MS * 2,
+    tags: ['recommendations:personalized', 'taste:personalized'],
+    forceFresh: params.forceFresh,
+    shouldCache: (tracks) => Array.isArray(tracks) && tracks.length > 0,
+    fetcher: async () => {
+      try {
+        const res = await fetchWithResilience(
+          resolveApiUrl('/api/music/recommendations'),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              language: preferredLanguages[0] || 'hindi',
+              mood: preferredMoods[0] || '',
+              localHour: new Date().getHours(),
+              recentIds,
+              recentTitles,
+              likeCountsByArtist,
+              skipCountsByArtist,
+              likedGenres,
+              likedArtists,
+              followedArtists,
+              preferredLanguages,
+              preferredMoods,
+              limit,
+            }),
+          },
+          { timeoutMs: 14000, retries: 2 }
+        );
+        if (!res.ok) return [];
+        const data = await res.json();
+        return Array.isArray(data?.tracks) ? data.tracks : [];
+      } catch {
+        return [];
+      }
+    },
+  });
+}
+
+let clientBootWarmed = false;
+export function warmPopularClientCaches(language: string = 'hindi'): void {
+  if (clientBootWarmed || typeof window === 'undefined') return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  clientBootWarmed = true;
+
+  const lang = (language || 'hindi').trim().toLowerCase() || 'hindi';
+  const runWarm = () => {
+    void Promise.allSettled([
+      fetchMusicTracks({ tag: 'trending', language: lang, limit: 12 }),
+      fetchCatalogAlbums(`${lang} top`, 8),
+      fetchCatalogArtists(`${lang} popular`, 8),
+    ]);
+  };
+
+  if (typeof (window as any).requestIdleCallback === 'function') {
+    (window as any).requestIdleCallback(runWarm, { timeout: 2500 });
+  } else {
+    window.setTimeout(runWarm, 1200);
   }
 }

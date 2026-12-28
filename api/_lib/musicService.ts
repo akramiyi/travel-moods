@@ -1,6 +1,8 @@
 // api/_lib/musicService.ts
 // Official music catalog, 30s preview lookup, byte-range stream validation, and LRCLIB synced lyrics.
 
+import { LRUCache } from '../../lib/cache.js';
+
 export interface MusicCatalogTrack {
   id: string;
   youtubeId: string;
@@ -17,9 +19,14 @@ export interface MusicCatalogTrack {
   isPreview?: boolean;
 }
 
-const catalogCache = new Map<string, { data: any; expiry: number }>();
+const catalogCache = new LRUCache<any>(200);
 const CATALOG_TTL = 5 * 60 * 1000; // 5 minutes
 const SEARCH_TTL = 2 * 60 * 1000; // 2 minutes
+
+function getCachedCatalogValue<T>(key: string): T | null {
+  const hit = catalogCache.getEntry(key);
+  return hit && hit.state === 'FRESH' ? (hit.entry.value as T) : null;
+}
 
 function formatSeconds(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return '0:00';
@@ -207,9 +214,9 @@ export async function getCatalogTracks(options: {
   const tag = options.tag?.trim().toLowerCase() || 'all';
   const cacheKey = `catalog:${hasJamendoKey ? 'j' : 'f'}:${tag}:${limit}:${offset}`;
 
-  const cached = catalogCache.get(cacheKey);
-  if (cached && cached.expiry > Date.now()) {
-    return cached.data;
+  const cached = getCachedCatalogValue<{ tracks: MusicCatalogTrack[]; provider: string; hasJamendoKey: boolean }>(cacheKey);
+  if (cached) {
+    return cached;
   }
 
   let tracks: MusicCatalogTrack[] = [];
@@ -239,7 +246,7 @@ export async function getCatalogTracks(options: {
   }
 
   const payload = { tracks, provider, hasJamendoKey };
-  catalogCache.set(cacheKey, { data: payload, expiry: Date.now() + CATALOG_TTL });
+  catalogCache.set(cacheKey, payload, { ttlMs: CATALOG_TTL, staleTtlMs: CATALOG_TTL, endpoint: 'service-catalog', tags: [`catalog:${tag}`] });
   return payload;
 }
 
@@ -257,9 +264,9 @@ export async function searchCatalogTracks(options: {
   }
 
   const cacheKey = `search:${hasJamendoKey ? 'j' : 'f'}:${q.toLowerCase()}:${limit}`;
-  const cached = catalogCache.get(cacheKey);
-  if (cached && cached.expiry > Date.now()) {
-    return cached.data;
+  const cached = getCachedCatalogValue<{ tracks: MusicCatalogTrack[]; provider: string; hasJamendoKey: boolean }>(cacheKey);
+  if (cached) {
+    return cached;
   }
 
   let tracks: MusicCatalogTrack[] = [];
@@ -284,7 +291,7 @@ export async function searchCatalogTracks(options: {
   }
 
   const payload = { tracks, provider, hasJamendoKey };
-  catalogCache.set(cacheKey, { data: payload, expiry: Date.now() + SEARCH_TTL });
+  catalogCache.set(cacheKey, payload, { ttlMs: SEARCH_TTL, staleTtlMs: SEARCH_TTL, endpoint: 'service-search', tags: ['search'] });
   return payload;
 }
 
@@ -298,9 +305,9 @@ export async function resolveBackgroundAudioForTrack(options: {
   if (!title) return null;
 
   const cacheKey = `resolve:${options.jamendoClientId ? 'j' : 'n'}:${title.toLowerCase()}:${artist.toLowerCase()}`;
-  const cached = catalogCache.get(cacheKey);
-  if (cached && cached.expiry > Date.now()) {
-    return cached.data;
+  const cached = getCachedCatalogValue<MusicCatalogTrack>(cacheKey);
+  if (cached) {
+    return cached;
   }
 
   // 1. Try Jamendo API first (full-length track if matched)
@@ -312,7 +319,7 @@ export async function resolveBackgroundAudioForTrack(options: {
         limit: 1,
       });
       if (jamendoMatches.length > 0) {
-        catalogCache.set(cacheKey, { data: jamendoMatches[0], expiry: Date.now() + CATALOG_TTL });
+        catalogCache.set(cacheKey, jamendoMatches[0], { ttlMs: CATALOG_TTL, staleTtlMs: CATALOG_TTL, endpoint: 'service-resolve', tags: ['resolve'] });
         return jamendoMatches[0];
       }
     } catch {
@@ -348,7 +355,7 @@ export async function resolveBackgroundAudioForTrack(options: {
           source: 'itunes-preview',
           isPreview: true,
         };
-        catalogCache.set(cacheKey, { data: resolved, expiry: Date.now() + CATALOG_TTL });
+        catalogCache.set(cacheKey, resolved, { ttlMs: CATALOG_TTL, staleTtlMs: CATALOG_TTL, endpoint: 'service-resolve', tags: ['resolve'] });
         return resolved;
       }
     }
@@ -371,9 +378,9 @@ export async function fetchSyncedLyrics(title: string, artist?: string) {
   }
 
   const cacheKey = `lyrics:${cleanTitle.toLowerCase()}:${cleanArtist.toLowerCase()}`;
-  const cached = catalogCache.get(cacheKey);
-  if (cached && cached.expiry > Date.now()) {
-    return cached.data;
+  const cached = getCachedCatalogValue<{ trackName?: string; artistName?: string; syncedLyrics: string | null; plainLyrics: string | null }>(cacheKey);
+  if (cached) {
+    return cached;
   }
 
   // 1. Exact match via LRCLIB /api/get
@@ -394,7 +401,7 @@ export async function fetchSyncedLyrics(title: string, artist?: string) {
           syncedLyrics: data.syncedLyrics || null,
           plainLyrics: data.plainLyrics || null,
         };
-        catalogCache.set(cacheKey, { data: result, expiry: Date.now() + CATALOG_TTL });
+        catalogCache.set(cacheKey, result, { ttlMs: CATALOG_TTL, staleTtlMs: CATALOG_TTL, endpoint: 'service-lyrics', tags: ['lyrics'] });
         return result;
       }
     }
@@ -422,7 +429,7 @@ export async function fetchSyncedLyrics(title: string, artist?: string) {
             syncedLyrics: best.syncedLyrics || null,
             plainLyrics: best.plainLyrics || null,
           };
-          catalogCache.set(cacheKey, { data: result, expiry: Date.now() + CATALOG_TTL });
+          catalogCache.set(cacheKey, result, { ttlMs: CATALOG_TTL, staleTtlMs: CATALOG_TTL, endpoint: 'service-lyrics', tags: ['lyrics'] });
           return result;
         }
       }

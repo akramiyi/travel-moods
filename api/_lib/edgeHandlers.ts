@@ -24,21 +24,314 @@ import { fetchPinterestBoardImages } from './pinterest.js';
 import { generateMoodPlaylist } from './moodPlaylist.js';
 import { resolveCanvasVideo } from './canvasService.js';
 import { generateRecommendations } from '../music/recommendationEngine.js';
+import {
+  buildEdgeCacheRequest,
+  buildServerCacheKey,
+  getCacheConfig,
+  isAudioExpiryValid,
+  matchEdgeCache,
+  normalizeParamsString,
+  parseAudioUrlExpiryMs,
+  purgeEdgeCacheByTags,
+  putEdgeCache,
+  serverLruCache,
+  type CacheStatusLabel,
+} from '../../lib/cache.js';
+import { sharedSingleflight } from '../../lib/singleflight.js';
 
 export type EdgeEnv = Record<string, string | undefined>;
+export type WaitUntilFn = (promise: Promise<unknown>) => void;
+
+const ADMIN_EMAIL = 'meakramiyi@gmail.com';
+let isolateWarmed = false;
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Range, Authorization',
-  'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges, Content-Type',
+  'Access-Control-Allow-Headers': 'Content-Type, Range, Authorization, x-admin-token',
+  'Access-Control-Expose-Headers':
+    'Content-Length, Content-Range, Accept-Ranges, Content-Type, X-Cache, X-Cache-Status, X-Cache-Singleflight',
 };
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(
+  body: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>
+): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+    headers: { 'Content-Type': 'application/json', ...CORS_HEADERS, ...(extraHeaders || {}) },
   });
+}
+
+function scheduleBackground(waitUntil: WaitUntilFn | undefined, task: Promise<unknown>): void {
+  const safe = task.catch(() => undefined);
+  if (typeof waitUntil === 'function') {
+    try {
+      waitUntil(safe);
+      return;
+    } catch {
+      // Fall through to detached execution
+    }
+  }
+  void safe;
+}
+
+function extractPayloadAudioExpiry(payload: any): number | undefined {
+  const track = payload?.track;
+  if (!track || typeof track !== 'object') return undefined;
+  return parseAudioUrlExpiryMs(track.rawAudioUrl || track.audioUrl);
+}
+
+interface CachedGetOptions<T> {
+  req: Request;
+  env: EdgeEnv;
+  waitUntil?: WaitUntilFn;
+  endpoint: 'search' | 'resolve' | 'catalog' | 'tracks' | 'lyrics' | 'canvas';
+  params: Record<string, string | number | boolean | undefined | null>;
+  baseTtlSec: number;
+  queryHint?: string;
+  tags: string[];
+  checkAudioExpiry?: boolean;
+  forceRefresh?: boolean;
+  shouldCache?: (payload: T) => boolean;
+  getTtlOverrideSec?: (payload: T, defaultTtlSec: number) => number;
+  fetcher: () => Promise<T>;
+}
+
+async function serveCachedGet<T>(opts: CachedGetOptions<T>): Promise<Response> {
+  const config = getCacheConfig(opts.env);
+  const url = new URL(opts.req.url);
+  const bypassRead =
+    !config.enabled ||
+    url.searchParams.get('nocache') === '1' ||
+    opts.forceRefresh === true;
+
+  if (!config.enabled || url.searchParams.get('nocache') === '1') {
+    const payload = await opts.fetcher();
+    return jsonResponse(payload, 200, {
+      'X-Cache': 'MISS',
+      'X-Cache-Status': 'BYPASS',
+      'Cache-Control': 'no-store',
+    });
+  }
+
+  const normParams = normalizeParamsString(opts.params);
+  const cacheKey = buildServerCacheKey(opts.endpoint, opts.params);
+  const edgeReq = buildEdgeCacheRequest(url.origin, opts.endpoint, normParams);
+
+  const computeAndStore = async (): Promise<{ payload: T; ttlSec: number }> => {
+    const payload = await opts.fetcher();
+    const adaptiveTtl = serverLruCache.computeAdaptiveTtlSec(
+      opts.endpoint,
+      opts.baseTtlSec,
+      cacheKey,
+      opts.queryHint || ''
+    );
+    const finalTtl = opts.getTtlOverrideSec
+      ? Math.max(30, opts.getTtlOverrideSec(payload, adaptiveTtl))
+      : adaptiveTtl;
+    const okToCache = opts.shouldCache ? opts.shouldCache(payload) : true;
+
+    if (okToCache) {
+      const now = Date.now();
+      const ttlMs = finalTtl * 1000;
+      const audioExpiresAt = opts.checkAudioExpiry ? extractPayloadAudioExpiry(payload) : undefined;
+      serverLruCache.set(cacheKey, payload, {
+        ttlMs,
+        staleTtlMs: ttlMs * 2,
+        tags: opts.tags,
+        endpoint: opts.endpoint,
+        audioExpiresAt,
+        now,
+      });
+      scheduleBackground(
+        opts.waitUntil,
+        putEdgeCache(edgeReq, payload, {
+          createdAt: now,
+          expiresAt: now + ttlMs,
+          staleUntil: now + ttlMs * 2,
+          ttlSec: finalTtl,
+          tags: opts.tags,
+          audioExpiresAt,
+        })
+      );
+    }
+
+    return { payload, ttlSec: finalTtl };
+  };
+
+  const triggerBackgroundRevalidate = () => {
+    scheduleBackground(
+      opts.waitUntil,
+      sharedSingleflight.run(`swr:${cacheKey}`, () => computeAndStore())
+    );
+  };
+
+  if (!bypassRead) {
+    // L1: Per-isolate In-Memory LRU check
+    const l1 = serverLruCache.getEntry(cacheKey);
+    if (l1) {
+      const entry = l1.entry;
+      const audioExp = opts.checkAudioExpiry
+        ? entry.audioExpiresAt ?? extractPayloadAudioExpiry(entry.value)
+        : undefined;
+      if (opts.checkAudioExpiry && audioExp !== undefined) {
+        const valid = isAudioExpiryValid(audioExp);
+        serverLruCache.recordExpiryGuardResult(valid);
+        if (!valid) {
+          serverLruCache.delete(cacheKey);
+        } else {
+          if (l1.state === 'STALE') triggerBackgroundRevalidate();
+          const xCache = l1.state === 'STALE' ? 'STALE' : 'HIT';
+          const statusLabel: CacheStatusLabel =
+            l1.state === 'STALE' ? 'REVALIDATING' : 'HIT-EXPIRY-GUARD';
+          const maxAge = Math.max(10, Math.round(entry.ttlMs / 1000));
+          return jsonResponse(entry.value, 200, {
+            'X-Cache': xCache,
+            'X-Cache-Status': statusLabel,
+            'Cache-Control': `public, max-age=${maxAge}, stale-while-revalidate=${maxAge}`,
+          });
+        }
+      } else {
+        if (l1.state === 'STALE') triggerBackgroundRevalidate();
+        const xCache = l1.state === 'STALE' ? 'STALE' : 'HIT';
+        const statusLabel: CacheStatusLabel = l1.state === 'STALE' ? 'REVALIDATING' : 'L1-HIT';
+        const maxAge = Math.max(10, Math.round(entry.ttlMs / 1000));
+        return jsonResponse(entry.value, 200, {
+          'X-Cache': xCache,
+          'X-Cache-Status': statusLabel,
+          'Cache-Control': `public, max-age=${maxAge}, stale-while-revalidate=${maxAge}`,
+        });
+      }
+    }
+
+    // L2: Cloudflare Edge Cache API fallback
+    const l2 = await matchEdgeCache<T>(edgeReq);
+    if (l2) {
+      const audioExp = opts.checkAudioExpiry
+        ? l2.audioExpiresAt ?? extractPayloadAudioExpiry(l2.value)
+        : undefined;
+      let expiryValid = true;
+      if (opts.checkAudioExpiry && audioExp !== undefined) {
+        expiryValid = isAudioExpiryValid(audioExp);
+        serverLruCache.recordExpiryGuardResult(expiryValid);
+      }
+
+      if (expiryValid) {
+        serverLruCache.recordL2Hit();
+        serverLruCache.set(cacheKey, l2.value, {
+          ttlMs: l2.ttlMs,
+          staleTtlMs: Math.max(l2.ttlMs, l2.staleUntil - l2.createdAt),
+          tags: l2.tags.length > 0 ? l2.tags : opts.tags,
+          endpoint: opts.endpoint,
+          audioExpiresAt: audioExp,
+          now: l2.createdAt,
+        });
+        if (l2.state === 'STALE') triggerBackgroundRevalidate();
+        const maxAge = Math.max(10, Math.round(l2.ttlMs / 1000));
+        const statusLabel: CacheStatusLabel =
+          l2.state === 'STALE'
+            ? 'REVALIDATING'
+            : opts.checkAudioExpiry && audioExp !== undefined
+            ? 'HIT-EXPIRY-GUARD'
+            : 'L2-HIT';
+        return jsonResponse(l2.value, 200, {
+          'X-Cache': l2.state === 'STALE' ? 'STALE' : 'HIT',
+          'X-Cache-Status': statusLabel,
+          'Cache-Control': `public, max-age=${maxAge}, stale-while-revalidate=${maxAge}`,
+        });
+      }
+    }
+  }
+
+  // L5: Singleflight request coalescing on upstream miss / expiry guard miss
+  serverLruCache.recordMiss();
+  const sf = await sharedSingleflight.do(cacheKey, computeAndStore);
+  const { payload, ttlSec } = sf.value;
+  const cached = opts.shouldCache ? opts.shouldCache(payload) : true;
+  return jsonResponse(payload, 200, {
+    'X-Cache': 'MISS',
+    'X-Cache-Status': opts.forceRefresh ? 'BYPASS' : 'MISS',
+    'X-Cache-Singleflight': sf.coalesced ? 'COALESCED' : 'LEADER',
+    'Cache-Control': cached
+      ? `public, max-age=${ttlSec}, stale-while-revalidate=${ttlSec}`
+      : 'no-store',
+  });
+}
+
+async function verifyAdminRequest(
+  req: Request,
+  env: EdgeEnv
+): Promise<{ ok: boolean; via?: 'token' | 'supabase-jwt'; status: number; reason: string }> {
+  const config = getCacheConfig(env);
+  const adminTokenHeader = (req.headers.get('x-admin-token') || '').trim();
+  const authHeader = (req.headers.get('authorization') || '').trim();
+  const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+
+  if (config.adminToken && (adminTokenHeader === config.adminToken || bearer === config.adminToken)) {
+    return { ok: true, via: 'token', status: 200, reason: 'ok' };
+  }
+
+  if (bearer && bearer.split('.').length === 3) {
+    const sbUrl = (
+      getEnv(env, 'SUPABASE_URL') ||
+      getEnv(env, 'VITE_SUPABASE_URL') ||
+      'https://tfykgzrycygmtlxezmjv.supabase.co'
+    ).replace(/\/+$/, '');
+    const sbKey = getEnv(env, 'SUPABASE_ANON_KEY') || getEnv(env, 'VITE_SUPABASE_ANON_KEY');
+    try {
+      const headers: Record<string, string> = { Authorization: `Bearer ${bearer}` };
+      if (sbKey) headers.apikey = sbKey;
+      const res = await fetch(`${sbUrl}/auth/v1/user`, {
+        headers,
+        signal: AbortSignal.timeout(4500),
+      });
+      if (res.ok) {
+        const user: any = await res.json();
+        const email = String(user?.email || '').trim().toLowerCase();
+        if (email === ADMIN_EMAIL) {
+          return { ok: true, via: 'supabase-jwt', status: 200, reason: 'ok' };
+        }
+        return { ok: false, status: 403, reason: 'Forbidden: admin account required' };
+      }
+    } catch {
+      return { ok: false, status: 403, reason: 'Unable to verify admin session' };
+    }
+  }
+
+  return {
+    ok: false,
+    status: adminTokenHeader || bearer ? 403 : 401,
+    reason: adminTokenHeader || bearer ? 'Forbidden' : 'Unauthorized',
+  };
+}
+
+function warmIsolatePopularCaches(origin: string, env: EdgeEnv, waitUntil?: WaitUntilFn): void {
+  if (isolateWarmed) return;
+  const config = getCacheConfig(env);
+  if (!config.enabled) return;
+  isolateWarmed = true;
+
+  const base = origin && origin.startsWith('http') ? origin : 'https://travel-moods.pages.dev';
+  const warmTasks = Promise.allSettled([
+    handleTracksRequest(
+      new Request(`${base}/api/music/tracks?tag=trending&language=hindi&limit=12`, { method: 'GET' }),
+      env,
+      waitUntil
+    ),
+    handleCatalogRequest(
+      new Request(`${base}/api/music/catalog?type=albums&q=hindi%20top&limit=8`, { method: 'GET' }),
+      env,
+      waitUntil
+    ),
+    handleCatalogRequest(
+      new Request(`${base}/api/music/catalog?type=artists&q=hindi%20popular&limit=8`, { method: 'GET' }),
+      env,
+      waitUntil
+    ),
+  ]);
+  scheduleBackground(waitUntil, warmTasks);
 }
 
 function getEnv(env: EdgeEnv, key: string): string {
@@ -142,7 +435,11 @@ function mapThirdPartySong(item: any) {
   };
 }
 
-export async function handleSearchRequest(req: Request, env: EdgeEnv = {}): Promise<Response> {
+export async function handleSearchRequest(
+  req: Request,
+  env: EdgeEnv = {},
+  waitUntil?: WaitUntilFn
+): Promise<Response> {
   if (req.method !== 'GET') return jsonResponse({ error: 'Method Not Allowed' }, 405);
   const url = new URL(req.url);
   const query = (url.searchParams.get('q') || '').trim();
@@ -150,388 +447,528 @@ export async function handleSearchRequest(req: Request, env: EdgeEnv = {}): Prom
   const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
   if (!query) return jsonResponse({ tracks: [], artists: [], albums: [], provider: 'none' });
 
-  const customBase = getEnv(env, 'SAAVN_API_BASE') || getEnv(env, 'MUSIC_SEARCH_API_BASE');
-  let tracks: any[] = [];
-  let artists: any[] = [];
-  let albums: any[] = [];
-  let provider = 'jiosaavn-direct';
+  const config = getCacheConfig(env);
+  return serveCachedGet({
+    req,
+    env,
+    waitUntil,
+    endpoint: 'search',
+    params: { q: query, limit, page },
+    baseTtlSec: config.ttlSearchSec,
+    queryHint: query,
+    tags: ['search', `search:${query.toLowerCase()}`],
+    shouldCache: (p: any) =>
+      Boolean(
+        p &&
+          !p.error &&
+          ((Array.isArray(p.tracks) && p.tracks.length > 0) ||
+            (Array.isArray(p.artists) && p.artists.length > 0) ||
+            (Array.isArray(p.albums) && p.albums.length > 0))
+      ),
+    fetcher: async () => {
+      const customBase = getEnv(env, 'SAAVN_API_BASE') || getEnv(env, 'MUSIC_SEARCH_API_BASE');
+      let tracks: any[] = [];
+      let artists: any[] = [];
+      let albums: any[] = [];
+      let provider = 'jiosaavn-direct';
 
-  if (customBase) {
-    const cleanBase = customBase.replace(/\/+$/, '').replace(/\/search\/songs$/i, '');
-    try {
-      const [sRes, aRes, alRes] = await Promise.all([
-        fetch(`${cleanBase}/search/songs?query=${encodeURIComponent(query)}&page=${page}&limit=${Math.min(40, limit * 2)}`, {
-          headers: { Accept: 'application/json' },
-        }),
-        page === 1
-          ? fetch(`${cleanBase}/search/artists?query=${encodeURIComponent(query)}&limit=3`, {
+      if (customBase) {
+        const cleanBase = customBase.replace(/\/+$/, '').replace(/\/search\/songs$/i, '');
+        try {
+          const [sRes, aRes, alRes] = await Promise.all([
+            fetch(`${cleanBase}/search/songs?query=${encodeURIComponent(query)}&page=${page}&limit=${Math.min(40, limit * 2)}`, {
               headers: { Accept: 'application/json' },
-            }).catch(() => null)
-          : Promise.resolve(null),
-        page === 1
-          ? fetch(`${cleanBase}/search/albums?query=${encodeURIComponent(query)}&limit=10`, {
-              headers: { Accept: 'application/json' },
-            }).catch(() => null)
-          : Promise.resolve(null),
-      ]);
-      if (sRes.ok) {
-        const d: any = await sRes.json();
-        const raw = Array.isArray(d?.data?.results) ? d.data.results : [];
-        if (raw.length > 0) {
-          tracks = raw.map(mapThirdPartySong);
-          provider = 'saavn-mirror';
+            }),
+            page === 1
+              ? fetch(`${cleanBase}/search/artists?query=${encodeURIComponent(query)}&limit=3`, {
+                  headers: { Accept: 'application/json' },
+                }).catch(() => null)
+              : Promise.resolve(null),
+            page === 1
+              ? fetch(`${cleanBase}/search/albums?query=${encodeURIComponent(query)}&limit=10`, {
+                  headers: { Accept: 'application/json' },
+                }).catch(() => null)
+              : Promise.resolve(null),
+          ]);
+          if (sRes.ok) {
+            const d: any = await sRes.json();
+            const raw = Array.isArray(d?.data?.results) ? d.data.results : [];
+            if (raw.length > 0) {
+              tracks = raw.map(mapThirdPartySong);
+              provider = 'saavn-mirror';
+            }
+          }
+          if (aRes && aRes.ok) {
+            const ad: any = await aRes.json();
+            const rawArt = Array.isArray(ad?.data?.results) ? ad.data.results : [];
+            artists = rawArt.slice(0, 3).map((a: any) => {
+              const imgs = Array.isArray(a?.image) ? a.image : [];
+              return {
+                id: String(a.id),
+                name: decodeHtml(a.name),
+                coverUrl: imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '',
+                role: 'Artist',
+              };
+            });
+          }
+          if (alRes && alRes.ok) {
+            const ald: any = await alRes.json();
+            const rawAl = Array.isArray(ald?.data?.results) ? ald.data.results : [];
+            albums = rawAl.map((a: any) => {
+              const imgs = Array.isArray(a?.image) ? a.image : [];
+              return {
+                id: String(a?.id || ''),
+                name: decodeHtml(a?.name || a?.title || 'Album'),
+                artist: decodeHtml(
+                  a?.artists?.primary?.map((x: any) => x?.name).filter(Boolean).join(', ') || 'Various Artists'
+                ),
+                year: a?.year ? String(a.year) : '',
+                coverUrl: imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '',
+              };
+            });
+          }
+        } catch {
+          // Fall back to direct JioSaavn below
         }
       }
-      if (aRes && aRes.ok) {
-        const ad: any = await aRes.json();
-        const rawArt = Array.isArray(ad?.data?.results) ? ad.data.results : [];
-        artists = rawArt.slice(0, 3).map((a: any) => {
-          const imgs = Array.isArray(a?.image) ? a.image : [];
-          return {
-            id: String(a.id),
-            name: decodeHtml(a.name),
-            coverUrl: imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '',
-            role: 'Artist',
-          };
-        });
-      }
-      if (alRes && alRes.ok) {
-        const ald: any = await alRes.json();
-        const rawAl = Array.isArray(ald?.data?.results) ? ald.data.results : [];
-        albums = rawAl.map((a: any) => {
-          const imgs = Array.isArray(a?.image) ? a.image : [];
-          return {
-            id: String(a?.id || ''),
-            name: decodeHtml(a?.name || a?.title || 'Album'),
-            artist: decodeHtml(
-              a?.artists?.primary?.map((x: any) => x?.name).filter(Boolean).join(', ') || 'Various Artists'
-            ),
-            year: a?.year ? String(a.year) : '',
-            coverUrl: imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '',
-          };
-        });
-      }
-    } catch {
-      // Fall back to direct JioSaavn below
-    }
-  }
 
-  if (tracks.length === 0) {
-    try {
-      const [directTracks, directArtists, directAlbums] = await Promise.all([
-        searchSongsDirect(query, limit, page),
-        artists.length > 0 || page > 1 ? Promise.resolve(artists) : searchArtistsDirect(query, 4),
-        albums.length > 0 || page > 1 ? Promise.resolve(albums) : searchAlbumsDirect(query, 10),
-      ]);
-      tracks = directTracks;
-      artists = directArtists;
-      albums = directAlbums;
+      if (tracks.length === 0) {
+        try {
+          const [directTracks, directArtists, directAlbums] = await Promise.all([
+            searchSongsDirect(query, limit, page),
+            artists.length > 0 || page > 1 ? Promise.resolve(artists) : searchArtistsDirect(query, 4),
+            albums.length > 0 || page > 1 ? Promise.resolve(albums) : searchAlbumsDirect(query, 10),
+          ]);
+          tracks = directTracks;
+          artists = directArtists;
+          albums = directAlbums;
 
-      if (page === 1 && /\btum\s+hi\b/i.test(query)) {
-        const hasHindi = tracks.some((t) => t.language === 'hindi');
-        if (!hasHindi) {
-          const altTracks = await searchSongsDirect(query.replace(/\btum\s+hi\b/gi, 'tu hi'), 15, 1);
-          if (altTracks.length > 0) tracks = [...altTracks, ...tracks];
+          if (page === 1 && /\btum\s+hi\b/i.test(query)) {
+            const hasHindi = tracks.some((t) => t.language === 'hindi');
+            if (!hasHindi) {
+              const altTracks = await searchSongsDirect(query.replace(/\btum\s+hi\b/gi, 'tu hi'), 15, 1);
+              if (altTracks.length > 0) tracks = [...altTracks, ...tracks];
+            }
+          }
+
+          if (page === 1 && /\b(alan\s+walker|faded|on\s+my\s+way|headlights|the\s+spectre|darkside|sing\s+me\s+to\s+sleep)\b/i.test(query)) {
+            tracks = [...ALAN_WALKER_TOP_SONGS, ...tracks];
+          }
+        } catch {
+          // Ignore
         }
       }
 
-      if (page === 1 && /\b(alan\s+walker|faded|on\s+my\s+way|headlights|the\s+spectre|darkside|sing\s+me\s+to\s+sleep)\b/i.test(query)) {
-        tracks = [...ALAN_WALKER_TOP_SONGS, ...tracks];
+      // Filter obvious devotional/junk mismatches when specifically searching Atif Aslam or Rahat Fateh Ali Khan
+      if (/^atif\s+aslam$/i.test(query) || /^rahat\s+fateh\s+ali\s+khan$/i.test(query)) {
+        tracks = tracks.filter(
+          (t) => !/dhun|swaminarayan|calming cadence|\(irn\)|laundry|cubing|wedding crashers|autumn song|dreamy dynamics|atif siddiqi|aslams cat|atif aslam songs/i.test(`${t.title || ''} ${t.artist || ''}`)
+        );
       }
-    } catch {
-      // Ignore
-    }
-  }
 
-  // Filter obvious devotional/junk mismatches when specifically searching Atif Aslam or Rahat Fateh Ali Khan
-  if (/^atif\s+aslam$/i.test(query) || /^rahat\s+fateh\s+ali\s+khan$/i.test(query)) {
-    tracks = tracks.filter(
-      (t) => !/dhun|swaminarayan|calming cadence|\(irn\)|laundry|cubing|wedding crashers|autumn song|dreamy dynamics|atif siddiqi|aslams cat|atif aslam songs/i.test(`${t.title || ''} ${t.artist || ''}`)
-    );
-  }
+      const byId = new Set<string>();
+      const best = new Map<string, any>();
+      for (const tr of tracks) {
+        if (!tr.id || byId.has(tr.id)) continue;
+        byId.add(tr.id);
+        const baseTitle = normalizeBaseTitle(tr.title || '');
+        const hasVariant = /\(([^)]*(reprise|remix|lofi|lo-fi|slowed|unplugged|mashup|sped up|instrumental)[^)]*)\)/i.test(tr.title || '');
+        const key = `${baseTitle}${hasVariant ? `::${String(tr.title).toLowerCase()}` : ''}::${normalizePrimaryArtist(tr.artist)}`;
+        const prev = best.get(key);
+        if (!prev || (tr.playCount || 0) > (prev.playCount || 0)) best.set(key, tr);
+      }
 
-  const byId = new Set<string>();
-  const best = new Map<string, any>();
-  for (const tr of tracks) {
-    if (!tr.id || byId.has(tr.id)) continue;
-    byId.add(tr.id);
-    const baseTitle = normalizeBaseTitle(tr.title || '');
-    const hasVariant = /\(([^)]*(reprise|remix|lofi|lo-fi|slowed|unplugged|mashup|sped up|instrumental)[^)]*)\)/i.test(tr.title || '');
-    const key = `${baseTitle}${hasVariant ? `::${String(tr.title).toLowerCase()}` : ''}::${normalizePrimaryArtist(tr.artist)}`;
-    const prev = best.get(key);
-    if (!prev || (tr.playCount || 0) > (prev.playCount || 0)) best.set(key, tr);
-  }
+      const ranked = Array.from(best.values())
+        .sort((a, b) => scoreTrackRelevance(b, query) - scoreTrackRelevance(a, query))
+        .slice(0, limit);
 
-  const ranked = Array.from(best.values())
-    .sort((a, b) => scoreTrackRelevance(b, query) - scoreTrackRelevance(a, query))
-    .slice(0, limit);
+      // Deduplicate albums by normalized name + primary artist so movie results stay crisp
+      const seenAlbIds = new Set<string>();
+      const seenAlbKeys = new Set<string>();
+      const cleanAlbums = albums
+        .filter((al) => {
+          if (!al?.id || !al?.name || seenAlbIds.has(al.id)) return false;
+          const k = `${al.name.toLowerCase().trim()}::${(al.artist || '').split(',')[0]?.toLowerCase().trim()}`;
+          if (seenAlbKeys.has(k)) return false;
+          seenAlbIds.add(al.id);
+          seenAlbKeys.add(k);
+          return true;
+        })
+        .slice(0, 8);
 
-  // Deduplicate albums by normalized name + primary artist so movie results stay crisp
-  const seenAlbIds = new Set<string>();
-  const seenAlbKeys = new Set<string>();
-  const cleanAlbums = albums
-    .filter((al) => {
-      if (!al?.id || !al?.name || seenAlbIds.has(al.id)) return false;
-      const k = `${al.name.toLowerCase().trim()}::${(al.artist || '').split(',')[0]?.toLowerCase().trim()}`;
-      if (seenAlbKeys.has(k)) return false;
-      seenAlbIds.add(al.id);
-      seenAlbKeys.add(k);
-      return true;
-    })
-    .slice(0, 8);
-
-  return jsonResponse({
-    tracks: ranked,
-    artists,
-    albums: cleanAlbums,
-    page,
-    provider,
-    hasJamendoKey: Boolean(getEnv(env, 'JAMENDO_CLIENT_ID')),
+      return {
+        tracks: ranked,
+        artists,
+        albums: cleanAlbums,
+        page,
+        provider,
+        hasJamendoKey: Boolean(getEnv(env, 'JAMENDO_CLIENT_ID')),
+      };
+    },
   });
 }
 
-export async function handleResolveRequest(req: Request, env: EdgeEnv = {}): Promise<Response> {
+export async function handleResolveRequest(
+  req: Request,
+  env: EdgeEnv = {},
+  waitUntil?: WaitUntilFn
+): Promise<Response> {
   if (req.method !== 'GET') return jsonResponse({ error: 'Method Not Allowed' }, 405);
   const url = new URL(req.url);
   const id = (url.searchParams.get('id') || url.searchParams.get('trackId') || '').trim();
   const title = (url.searchParams.get('title') || '').trim();
   const artist = (url.searchParams.get('artist') || '').trim();
+  const forceRefresh = url.searchParams.get('force') === '1' || url.searchParams.get('refresh') === '1';
 
-  if (id) {
-    const customBase = getEnv(env, 'MUSIC_RESOLVE_API_BASE') || getEnv(env, 'SAAVN_API_BASE');
-    if (customBase) {
-      const clean = customBase.replace(/\/+$/, '').replace(/\/songs$/i, '') + '/songs';
-      try {
-        const res = await fetch(`${clean}?ids=${encodeURIComponent(id)}`, { headers: { Accept: 'application/json' } });
-        if (res.ok) {
-          const d: any = await res.json();
-          const item = Array.isArray(d?.data) ? d.data[0] : d?.data || d;
-          const dl = Array.isArray(item?.downloadUrl) ? item.downloadUrl : [];
-          const best = dl[dl.length - 1];
-          const rawAudioUrl = item?.stream_url || best?.url || best?.link || '';
-          if (rawAudioUrl) {
-            const imgs = Array.isArray(item?.image) ? item.image : [];
-            return jsonResponse({
-              track: {
-                id: item?.id || id,
-                title: decodeHtml(item?.name || item?.title || title || 'Unknown Track'),
-                artist: decodeHtml(item?.artists?.primary?.[0]?.name || item?.primaryArtists || artist || 'Unknown Artist'),
-                album: decodeHtml(item?.album?.name || item?.album || ''),
-                duration: formatSec(item?.duration),
-                coverUrl: imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '',
-                rawAudioUrl,
-                audioUrl: rawAudioUrl,
-                source: 'third-party',
-              },
-            });
-          }
-        }
-      } catch {
-        // Fall through to JioSaavn direct
-      }
-    }
-
-    const directTrack = await resolveSongByIdDirect(id, title, artist);
-    if (directTrack) {
-      return jsonResponse({ track: directTrack });
-    }
-    if (!title) {
-      return jsonResponse({ track: null, fallback: true, error: 'Resolve failed' });
-    }
+  if (!id && !title) {
+    return jsonResponse({ error: 'Missing id or title parameter', track: null }, 400);
   }
 
-  if (!title) return jsonResponse({ error: 'Missing id or title parameter', track: null }, 400);
-  const track = await resolveBackgroundAudioForTrack({
-    jamendoClientId: getEnv(env, 'JAMENDO_CLIENT_ID'),
-    title,
-    artist,
+  const config = getCacheConfig(env);
+  const tags = ['resolve', ...(id ? [`resolve:${id}`] : []), ...(title ? [`resolve-title:${title.toLowerCase()}`] : [])];
+
+  return serveCachedGet({
+    req,
+    env,
+    waitUntil,
+    endpoint: 'resolve',
+    params: { id: id || undefined, title: id ? undefined : title, artist: id ? undefined : artist },
+    baseTtlSec: config.ttlResolveSec,
+    queryHint: `${id} ${title}`.trim(),
+    tags,
+    checkAudioExpiry: true,
+    forceRefresh,
+    shouldCache: (p: any) =>
+      Boolean(p?.track && !p?.fallback && (p.track.rawAudioUrl || p.track.audioUrl)),
+    fetcher: async () => {
+      if (id) {
+        const customBase = getEnv(env, 'MUSIC_RESOLVE_API_BASE') || getEnv(env, 'SAAVN_API_BASE');
+        if (customBase) {
+          const clean = customBase.replace(/\/+$/, '').replace(/\/songs$/i, '') + '/songs';
+          try {
+            const res = await fetch(`${clean}?ids=${encodeURIComponent(id)}`, { headers: { Accept: 'application/json' } });
+            if (res.ok) {
+              const d: any = await res.json();
+              const item = Array.isArray(d?.data) ? d.data[0] : d?.data || d;
+              const dl = Array.isArray(item?.downloadUrl) ? item.downloadUrl : [];
+              const best = dl[dl.length - 1];
+              const rawAudioUrl = item?.stream_url || best?.url || best?.link || '';
+              if (rawAudioUrl) {
+                const imgs = Array.isArray(item?.image) ? item.image : [];
+                return {
+                  track: {
+                    id: item?.id || id,
+                    title: decodeHtml(item?.name || item?.title || title || 'Unknown Track'),
+                    artist: decodeHtml(item?.artists?.primary?.[0]?.name || item?.primaryArtists || artist || 'Unknown Artist'),
+                    album: decodeHtml(item?.album?.name || item?.album || ''),
+                    duration: formatSec(item?.duration),
+                    coverUrl: imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '',
+                    rawAudioUrl,
+                    audioUrl: rawAudioUrl,
+                    source: 'third-party',
+                  },
+                };
+              }
+            }
+          } catch {
+            // Fall through to JioSaavn direct
+          }
+        }
+
+        const directTrack = await resolveSongByIdDirect(id, title, artist);
+        if (directTrack) {
+          return { track: directTrack };
+        }
+        if (!title) {
+          return { track: null, fallback: true, error: 'Resolve failed' };
+        }
+      }
+
+      const track = await resolveBackgroundAudioForTrack({
+        jamendoClientId: getEnv(env, 'JAMENDO_CLIENT_ID'),
+        title,
+        artist,
+      });
+      return { track };
+    },
   });
-  return jsonResponse({ track });
 }
 
-export async function handleCatalogRequest(req: Request, env: EdgeEnv = {}): Promise<Response> {
+export async function handleCatalogRequest(
+  req: Request,
+  env: EdgeEnv = {},
+  waitUntil?: WaitUntilFn
+): Promise<Response> {
   if (req.method !== 'GET') return jsonResponse({ error: 'Method Not Allowed' }, 405);
   const url = new URL(req.url);
-  const type = (url.searchParams.get('type') || '').trim();
+  const type = (url.searchParams.get('type') || '').trim().toLowerCase();
   const q = (url.searchParams.get('q') || 'top').trim();
   const id = (url.searchParams.get('id') || '').trim();
   const limit = parseInt(url.searchParams.get('limit') || '12', 10) || 12;
 
-  const customBase = getEnv(env, 'SAAVN_API_BASE').replace(/\/+$/, '');
-  if (customBase) {
-    try {
-      let targetUrl = '';
-      if (type === 'albums') targetUrl = `${customBase}/search/albums?query=${encodeURIComponent(q)}&limit=${limit}`;
-      else if (type === 'playlists') targetUrl = `${customBase}/search/playlists?query=${encodeURIComponent(q)}&limit=${limit}`;
-      else if (type === 'artists') targetUrl = `${customBase}/search/artists?query=${encodeURIComponent(q)}&limit=${limit}`;
-      else if (type === 'album' && id) targetUrl = `${customBase}/albums?id=${encodeURIComponent(id)}`;
-      else if (type === 'playlist' && id) targetUrl = `${customBase}/playlists?id=${encodeURIComponent(id)}`;
-      else if (type === 'artist' && id) targetUrl = `${customBase}/artists?id=${encodeURIComponent(id)}`;
-      else if (type === 'suggestions' && id) targetUrl = `${customBase}/songs/${encodeURIComponent(id)}/suggestions?limit=${limit}`;
+  const validListType = type === 'albums' || type === 'playlists' || type === 'artists';
+  const validDetailType = (type === 'album' || type === 'playlist' || type === 'artist' || type === 'suggestions') && Boolean(id);
+  if (!validListType && !validDetailType) {
+    return jsonResponse({ error: 'Invalid catalog type or missing id' }, 400);
+  }
 
-      if (targetUrl) {
-        const res = await fetch(targetUrl, { headers: { Accept: 'application/json' } });
-        if (res.ok) {
-          const d: any = await res.json();
-          const p = d?.data || d;
-          if (type === 'albums') {
-            return jsonResponse({
-              items: (Array.isArray(p?.results) ? p.results : []).map((a: any) => ({
-                id: String(a?.id || ''),
-                name: decodeHtml(a?.name || a?.title || 'Album'),
-                artist: decodeHtml(a?.artists?.primary?.map((x: any) => x?.name).filter(Boolean).join(', ') || 'Various Artists'),
-                year: a?.year ? String(a.year) : '',
-                coverUrl: Array.isArray(a?.image) ? a.image[a.image.length - 1]?.url || '' : '',
-              })),
-            });
+  const config = getCacheConfig(env);
+  const tags = [
+    'catalog',
+    `catalog:${type}`,
+    ...(id ? [`catalog:${type}:${id}`] : []),
+    ...(validListType ? [`catalog:${type}:${q.toLowerCase()}`] : []),
+  ];
+
+  return serveCachedGet({
+    req,
+    env,
+    waitUntil,
+    endpoint: 'catalog',
+    params: validListType ? { type, q, limit } : { type, id, limit },
+    baseTtlSec: config.ttlCatalogSec,
+    queryHint: validListType ? q : `${type} ${id}`,
+    tags,
+    shouldCache: (p: any) =>
+      Boolean(
+        p &&
+          !p.error &&
+          ((Array.isArray(p.items) && p.items.length > 0) ||
+            (Array.isArray(p.tracks) && p.tracks.length > 0) ||
+            (Array.isArray(p.topSongs) && p.topSongs.length > 0) ||
+            Boolean(p.details?.id) ||
+            Boolean(p.id))
+      ),
+    fetcher: async () => {
+      const customBase = getEnv(env, 'SAAVN_API_BASE').replace(/\/+$/, '');
+      if (customBase) {
+        try {
+          let targetUrl = '';
+          if (type === 'albums') targetUrl = `${customBase}/search/albums?query=${encodeURIComponent(q)}&limit=${limit}`;
+          else if (type === 'playlists') targetUrl = `${customBase}/search/playlists?query=${encodeURIComponent(q)}&limit=${limit}`;
+          else if (type === 'artists') targetUrl = `${customBase}/search/artists?query=${encodeURIComponent(q)}&limit=${limit}`;
+          else if (type === 'album' && id) targetUrl = `${customBase}/albums?id=${encodeURIComponent(id)}`;
+          else if (type === 'playlist' && id) targetUrl = `${customBase}/playlists?id=${encodeURIComponent(id)}`;
+          else if (type === 'artist' && id) targetUrl = `${customBase}/artists?id=${encodeURIComponent(id)}`;
+          else if (type === 'suggestions' && id) targetUrl = `${customBase}/songs/${encodeURIComponent(id)}/suggestions?limit=${limit}`;
+
+          if (targetUrl) {
+            const res = await fetch(targetUrl, { headers: { Accept: 'application/json' } });
+            if (res.ok) {
+              const d: any = await res.json();
+              const p = d?.data || d;
+              if (type === 'albums') {
+                return {
+                  items: (Array.isArray(p?.results) ? p.results : []).map((a: any) => ({
+                    id: String(a?.id || ''),
+                    name: decodeHtml(a?.name || a?.title || 'Album'),
+                    artist: decodeHtml(a?.artists?.primary?.map((x: any) => x?.name).filter(Boolean).join(', ') || 'Various Artists'),
+                    year: a?.year ? String(a.year) : '',
+                    coverUrl: Array.isArray(a?.image) ? a.image[a.image.length - 1]?.url || '' : '',
+                  })),
+                };
+              }
+              if (type === 'playlists') {
+                return {
+                  items: (Array.isArray(p?.results) ? p.results : []).map((pl: any) => ({
+                    id: String(pl?.id || ''),
+                    name: decodeHtml(pl?.name || pl?.title || 'Playlist'),
+                    subtitle: pl?.songCount ? `${pl.songCount} songs` : 'Curated Playlist',
+                    coverUrl: Array.isArray(pl?.image) ? pl.image[pl.image.length - 1]?.url || '' : '',
+                  })),
+                };
+              }
+              if (type === 'artists') {
+                return {
+                  items: (Array.isArray(p?.results) ? p.results : []).map((ar: any) => ({
+                    id: String(ar?.id || ''),
+                    name: decodeHtml(ar?.name || 'Artist'),
+                    role: ar?.role || 'Artist',
+                    coverUrl: Array.isArray(ar?.image) ? ar.image[ar.image.length - 1]?.url || '' : '',
+                  })),
+                };
+              }
+              if (type === 'album' || type === 'playlist') {
+                return {
+                  details: {
+                    id: String(p?.id || id),
+                    type,
+                    name: decodeHtml(p?.name || p?.title || ''),
+                    subtitle: decodeHtml(p?.description || ''),
+                    year: p?.year ? String(p.year) : '',
+                    coverUrl: Array.isArray(p?.image) ? p.image[p.image.length - 1]?.url || '' : '',
+                  },
+                  tracks: (Array.isArray(p?.songs) ? p.songs : []).map(mapThirdPartySong),
+                };
+              }
+              if (type === 'artist') {
+                return {
+                  id: String(p?.id || id),
+                  name: decodeHtml(p?.name || 'Artist'),
+                  bio: decodeHtml(p?.bio?.[0]?.text || ''),
+                  fanCount: Number(p?.fanCount || 0) || 0,
+                  followerCount: Number(p?.followerCount || 0) || 0,
+                  isVerified: Boolean(p?.isVerified),
+                  coverUrl: Array.isArray(p?.image) ? p.image[p.image.length - 1]?.url || '' : '',
+                  topSongs: (Array.isArray(p?.topSongs) ? p.topSongs : []).map(mapThirdPartySong),
+                  topAlbums: (Array.isArray(p?.topAlbums) ? p.topAlbums : []).map((a: any) => ({
+                    id: String(a?.id || ''),
+                    name: decodeHtml(a?.name || a?.title || 'Album'),
+                    artist: decodeHtml(p?.name || ''),
+                    year: a?.year ? String(a.year) : '',
+                    coverUrl: Array.isArray(a?.image) ? a.image[a.image.length - 1]?.url || '' : '',
+                  })),
+                  singles: (Array.isArray(p?.singles) ? p.singles : []).map((a: any) => ({
+                    id: String(a?.id || ''),
+                    name: decodeHtml(a?.name || a?.title || 'Single'),
+                    artist: decodeHtml(p?.name || ''),
+                    year: a?.year ? String(a.year) : '',
+                    coverUrl: Array.isArray(a?.image) ? a.image[a.image.length - 1]?.url || '' : '',
+                    type: 'Single',
+                  })),
+                  latestRelease: [],
+                  featuredPlaylists: [],
+                  similarArtists: [],
+                };
+              }
+              if (type === 'suggestions') {
+                return {
+                  tracks: (Array.isArray(p) ? p : Array.isArray(p?.results) ? p.results : []).map(mapThirdPartySong),
+                };
+              }
+            }
           }
-          if (type === 'playlists') {
-            return jsonResponse({
-              items: (Array.isArray(p?.results) ? p.results : []).map((pl: any) => ({
-                id: String(pl?.id || ''),
-                name: decodeHtml(pl?.name || pl?.title || 'Playlist'),
-                subtitle: pl?.songCount ? `${pl.songCount} songs` : 'Curated Playlist',
-                coverUrl: Array.isArray(pl?.image) ? pl.image[pl.image.length - 1]?.url || '' : '',
-              })),
-            });
-          }
-          if (type === 'artists') {
-            return jsonResponse({
-              items: (Array.isArray(p?.results) ? p.results : []).map((ar: any) => ({
-                id: String(ar?.id || ''),
-                name: decodeHtml(ar?.name || 'Artist'),
-                role: ar?.role || 'Artist',
-                coverUrl: Array.isArray(ar?.image) ? ar.image[ar.image.length - 1]?.url || '' : '',
-              })),
-            });
-          }
-          if (type === 'album' || type === 'playlist') {
-            return jsonResponse({
-              details: {
-                id: String(p?.id || id),
-                type,
-                name: decodeHtml(p?.name || p?.title || ''),
-                subtitle: decodeHtml(p?.description || ''),
-                year: p?.year ? String(p.year) : '',
-                coverUrl: Array.isArray(p?.image) ? p.image[p.image.length - 1]?.url || '' : '',
-              },
-              tracks: (Array.isArray(p?.songs) ? p.songs : []).map(mapThirdPartySong),
-            });
-          }
-          if (type === 'artist') {
-            return jsonResponse({
-              id: String(p?.id || id),
-              name: decodeHtml(p?.name || 'Artist'),
-              bio: decodeHtml(p?.bio?.[0]?.text || ''),
-              fanCount: Number(p?.fanCount || 0) || 0,
-              followerCount: Number(p?.followerCount || 0) || 0,
-              isVerified: Boolean(p?.isVerified),
-              coverUrl: Array.isArray(p?.image) ? p.image[p.image.length - 1]?.url || '' : '',
-              topSongs: (Array.isArray(p?.topSongs) ? p.topSongs : []).map(mapThirdPartySong),
-              topAlbums: (Array.isArray(p?.topAlbums) ? p.topAlbums : []).map((a: any) => ({
-                id: String(a?.id || ''),
-                name: decodeHtml(a?.name || a?.title || 'Album'),
-                artist: decodeHtml(p?.name || ''),
-                year: a?.year ? String(a.year) : '',
-                coverUrl: Array.isArray(a?.image) ? a.image[a.image.length - 1]?.url || '' : '',
-              })),
-              singles: (Array.isArray(p?.singles) ? p.singles : []).map((a: any) => ({
-                id: String(a?.id || ''),
-                name: decodeHtml(a?.name || a?.title || 'Single'),
-                artist: decodeHtml(p?.name || ''),
-                year: a?.year ? String(a.year) : '',
-                coverUrl: Array.isArray(a?.image) ? a.image[a.image.length - 1]?.url || '' : '',
-                type: 'Single',
-              })),
-              latestRelease: [],
-              featuredPlaylists: [],
-              similarArtists: [],
-            });
-          }
-          if (type === 'suggestions') {
-            return jsonResponse({
-              tracks: (Array.isArray(p) ? p : Array.isArray(p?.results) ? p.results : []).map(mapThirdPartySong),
-            });
-          }
+        } catch {
+          // Fall back to JioSaavn direct below
         }
       }
-    } catch {
-      // Fall back to JioSaavn direct below
-    }
-  }
 
-  try {
-    if (type === 'albums') return jsonResponse({ items: await searchAlbumsDirect(q, limit) });
-    if (type === 'playlists') return jsonResponse({ items: await searchPlaylistsDirect(q, limit) });
-    if (type === 'artists') return jsonResponse({ items: await searchArtistsDirect(q, limit) });
-    if (type === 'album' && id) return jsonResponse((await getAlbumByIdDirect(id)) || { items: [], tracks: [] });
-    if (type === 'playlist' && id) return jsonResponse((await getPlaylistByIdDirect(id)) || { items: [], tracks: [] });
-    if (type === 'artist' && id) return jsonResponse((await getArtistByIdDirect(id)) || { items: [], tracks: [] });
-    if (type === 'suggestions' && id) return jsonResponse({ tracks: await getSuggestionsDirect(id, limit) });
-    return jsonResponse({ error: 'Invalid catalog type or missing id' }, 400);
-  } catch {
-    return jsonResponse({ items: [], tracks: [] });
-  }
+      try {
+        if (type === 'albums') return { items: await searchAlbumsDirect(q, limit) };
+        if (type === 'playlists') return { items: await searchPlaylistsDirect(q, limit) };
+        if (type === 'artists') return { items: await searchArtistsDirect(q, limit) };
+        if (type === 'album' && id) return (await getAlbumByIdDirect(id)) || { items: [], tracks: [] };
+        if (type === 'playlist' && id) return (await getPlaylistByIdDirect(id)) || { items: [], tracks: [] };
+        if (type === 'artist' && id) return (await getArtistByIdDirect(id)) || { items: [], tracks: [] };
+        if (type === 'suggestions' && id) return { tracks: await getSuggestionsDirect(id, limit) };
+        return { items: [], tracks: [] };
+      } catch {
+        return { items: [], tracks: [] };
+      }
+    },
+  });
 }
 
-export async function handleTracksRequest(req: Request, env: EdgeEnv = {}): Promise<Response> {
+export async function handleTracksRequest(
+  req: Request,
+  env: EdgeEnv = {},
+  waitUntil?: WaitUntilFn
+): Promise<Response> {
   if (req.method !== 'GET') return jsonResponse({ error: 'Method Not Allowed' }, 405);
   const url = new URL(req.url);
   const limit = parseInt(url.searchParams.get('limit') || '15', 10) || 15;
   const offset = parseInt(url.searchParams.get('offset') || '0', 10) || 0;
   const tag = (url.searchParams.get('tag') || 'all').toLowerCase();
   const languageParam = (url.searchParams.get('language') || '').trim().toLowerCase();
+  const config = getCacheConfig(env);
 
-  if (tag === 'trending' || tag === 'new-releases' || tag === 'new_releases') {
-    const lang = languageParam || 'hindi';
-    const query = tag === 'trending' ? `trending ${lang}` : `new releases ${lang}`;
-    const rawTracks = await searchSongsDirect(query, limit);
-    return jsonResponse({
-      tracks: rawTracks.slice(0, limit).map(({ language: _lg, ...rest }) => rest),
-      provider: 'jiosaavn-direct',
-      hasJamendoKey: Boolean(getEnv(env, 'JAMENDO_CLIENT_ID')),
-    });
-  }
+  return serveCachedGet({
+    req,
+    env,
+    waitUntil,
+    endpoint: 'tracks',
+    params: { tag, language: languageParam || undefined, limit, offset },
+    baseTtlSec: config.ttlTracksSec,
+    queryHint: `${tag} ${languageParam}`.trim(),
+    tags: ['tracks', `tracks:${tag}`, ...(languageParam ? [`tracks:${languageParam}`] : [])],
+    shouldCache: (p: any) => Boolean(p && Array.isArray(p.tracks) && p.tracks.length > 0),
+    fetcher: async () => {
+      if (tag === 'trending' || tag === 'new-releases' || tag === 'new_releases') {
+        const lang = languageParam || 'hindi';
+        const query = tag === 'trending' ? `trending ${lang}` : `new releases ${lang}`;
+        const rawTracks = await searchSongsDirect(query, limit);
+        return {
+          tracks: rawTracks.slice(0, limit).map(({ language: _lg, ...rest }) => rest),
+          provider: 'jiosaavn-direct',
+          hasJamendoKey: Boolean(getEnv(env, 'JAMENDO_CLIENT_ID')),
+        };
+      }
 
-  const payload = await getCatalogTracks({
-    jamendoClientId: getEnv(env, 'JAMENDO_CLIENT_ID'),
-    limit,
-    offset,
-    tag,
+      return getCatalogTracks({
+        jamendoClientId: getEnv(env, 'JAMENDO_CLIENT_ID'),
+        limit,
+        offset,
+        tag,
+      });
+    },
   });
-  return jsonResponse(payload);
 }
 
-export async function handleLyricsRequest(req: Request): Promise<Response> {
+export async function handleLyricsRequest(
+  req: Request,
+  env: EdgeEnv = {},
+  waitUntil?: WaitUntilFn
+): Promise<Response> {
   if (req.method !== 'GET') return jsonResponse({ error: 'Method Not Allowed' }, 405);
   const url = new URL(req.url);
   const title = url.searchParams.get('title') || '';
   const artist = url.searchParams.get('artist') || '';
   if (!title.trim()) return jsonResponse({ error: 'Missing title parameter' }, 400);
-  const lyrics = await fetchSyncedLyrics(title, artist);
-  return jsonResponse(lyrics);
+
+  const config = getCacheConfig(env);
+  return serveCachedGet({
+    req,
+    env,
+    waitUntil,
+    endpoint: 'lyrics',
+    params: { title, artist: artist || undefined },
+    baseTtlSec: config.ttlLyricsSec,
+    queryHint: `${title} ${artist}`.trim(),
+    tags: ['lyrics', `lyrics:${title.trim().toLowerCase()}`],
+    shouldCache: () => true,
+    getTtlOverrideSec: (p: any, defaultTtl) => (p?.syncedLyrics || p?.plainLyrics ? defaultTtl : 120),
+    fetcher: () => fetchSyncedLyrics(title, artist),
+  });
 }
 
-export async function handleCanvasRequest(req: Request, env: EdgeEnv = {}): Promise<Response> {
+export async function handleCanvasRequest(
+  req: Request,
+  env: EdgeEnv = {},
+  waitUntil?: WaitUntilFn
+): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
   if (req.method !== 'GET') return jsonResponse({ error: 'Method Not Allowed' }, 405);
+  const url = new URL(req.url);
+  const trackId = (url.searchParams.get('trackId') || url.searchParams.get('id') || '').trim();
+  const title = (url.searchParams.get('title') || '').trim();
+  const artist = (url.searchParams.get('artist') || '').trim();
+  const config = getCacheConfig(env);
+
   try {
-    const url = new URL(req.url);
-    const trackId = url.searchParams.get('trackId') || url.searchParams.get('id') || '';
-    const title = url.searchParams.get('title') || '';
-    const artist = url.searchParams.get('artist') || '';
-    const result = await Promise.race([
-      resolveCanvasVideo({
-        trackId,
-        title,
-        artist,
-        canvasApiBase: getEnv(env, 'CANVAS_API_BASE'),
-      }),
-      new Promise<{ canvasUrl: null; source: null }>((resolve) =>
-        setTimeout(() => resolve({ canvasUrl: null, source: null }), 4500)
-      ),
-    ]);
-    return jsonResponse(result, 200);
+    return await serveCachedGet({
+      req,
+      env,
+      waitUntil,
+      endpoint: 'canvas',
+      params: { trackId: trackId || undefined, title: title || undefined, artist: artist || undefined },
+      baseTtlSec: config.ttlCanvasSec,
+      queryHint: `${title} ${artist}`.trim(),
+      tags: ['canvas', ...(trackId ? [`canvas:${trackId}`] : [])],
+      shouldCache: () => true,
+      getTtlOverrideSec: (p: any, defaultTtl) => (p?.canvasUrl ? defaultTtl : 120),
+      fetcher: async () =>
+        Promise.race([
+          resolveCanvasVideo({
+            trackId,
+            title,
+            artist,
+            canvasApiBase: getEnv(env, 'CANVAS_API_BASE'),
+          }),
+          new Promise<{ canvasUrl: null; source: null }>((resolve) =>
+            setTimeout(() => resolve({ canvasUrl: null, source: null }), 4500)
+          ),
+        ]),
+    });
   } catch {
     return jsonResponse({ canvasUrl: null, source: null }, 200);
   }
@@ -723,15 +1160,113 @@ export async function handleMoodPlaylistRequest(req: Request, env: EdgeEnv = {})
   }
 }
 
-export async function routeApiRequest(req: Request, env: EdgeEnv = {}): Promise<Response> {
+export async function handleCacheStatsRequest(
+  req: Request,
+  env: EdgeEnv = {}
+): Promise<Response> {
+  if (req.method !== 'GET') return jsonResponse({ error: 'Method Not Allowed' }, 405);
+  const auth = await verifyAdminRequest(req, env);
+  if (!auth.ok) return jsonResponse({ error: auth.reason }, auth.status);
+
+  const config = getCacheConfig(env);
+  return jsonResponse(
+    {
+      cacheEnabled: config.enabled,
+      authVia: auth.via,
+      stats: serverLruCache.getStats(),
+      singleflight: sharedSingleflight.getStats(),
+      config: {
+        ttlSearchSec: config.ttlSearchSec,
+        ttlResolveSec: config.ttlResolveSec,
+        ttlCatalogSec: config.ttlCatalogSec,
+        ttlTracksSec: config.ttlTracksSec,
+        ttlLyricsSec: config.ttlLyricsSec,
+        ttlCanvasSec: config.ttlCanvasSec,
+      },
+    },
+    200,
+    { 'Cache-Control': 'no-store' }
+  );
+}
+
+export async function handleCacheInvalidateRequest(
+  req: Request,
+  env: EdgeEnv = {}
+): Promise<Response> {
+  if (req.method !== 'POST' && req.method !== 'GET') {
+    return jsonResponse({ error: 'Method Not Allowed' }, 405);
+  }
+  const auth = await verifyAdminRequest(req, env);
+  if (!auth.ok) return jsonResponse({ error: auth.reason }, auth.status);
+
+  const url = new URL(req.url);
+  const tagsParam = url.searchParams.get('tags') || '';
+  let tags: string[] = tagsParam
+    ? tagsParam
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
+
+  if (req.method === 'POST') {
+    try {
+      const body: any = await req.json();
+      if (Array.isArray(body?.tags)) {
+        tags.push(...body.tags.map((t: unknown) => String(t).trim()).filter(Boolean));
+      } else if (typeof body?.tags === 'string') {
+        tags.push(
+          ...body.tags
+            .split(',')
+            .map((t: string) => t.trim())
+            .filter(Boolean)
+        );
+      }
+    } catch {
+      // Optional JSON body
+    }
+  }
+
+  tags = Array.from(new Set(tags));
+  if (tags.length === 0) tags = ['*'];
+
+  const { removedKeys } = serverLruCache.invalidateByTags(tags);
+  const edgePurged = await purgeEdgeCacheByTags(tags);
+  return jsonResponse(
+    {
+      ok: true,
+      tags,
+      invalidated: removedKeys.length,
+      removedKeys,
+      edgePurged,
+    },
+    200,
+    { 'Cache-Control': 'no-store' }
+  );
+}
+
+export async function routeApiRequest(
+  req: Request,
+  env: EdgeEnv = {},
+  waitUntil?: WaitUntilFn
+): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
-  const pathname = new URL(req.url).pathname.replace(/\/+$/, '');
-  if (pathname === '/api/music/search') return handleSearchRequest(req, env);
-  if (pathname === '/api/music/resolve') return handleResolveRequest(req, env);
-  if (pathname === '/api/music/catalog') return handleCatalogRequest(req, env);
-  if (pathname === '/api/music/tracks') return handleTracksRequest(req, env);
-  if (pathname === '/api/music/lyrics') return handleLyricsRequest(req);
-  if (pathname === '/api/music/canvas') return handleCanvasRequest(req, env);
+  const url = new URL(req.url);
+  const pathname = url.pathname.replace(/\/+$/, '');
+
+  if (pathname === '/api/music/cache-stats') return handleCacheStatsRequest(req, env);
+  if (pathname === '/api/music/cache-invalidate') return handleCacheInvalidateRequest(req, env);
+
+  // L7: Warm essential home shelves once per cold worker isolate (non-blocking via waitUntil)
+  if (req.method === 'GET' && pathname.startsWith('/api/music/')) {
+    warmIsolatePopularCaches(url.origin, env, waitUntil);
+  }
+
+  if (pathname === '/api/music/search') return handleSearchRequest(req, env, waitUntil);
+  if (pathname === '/api/music/resolve') return handleResolveRequest(req, env, waitUntil);
+  if (pathname === '/api/music/catalog') return handleCatalogRequest(req, env, waitUntil);
+  if (pathname === '/api/music/tracks') return handleTracksRequest(req, env, waitUntil);
+  if (pathname === '/api/music/lyrics') return handleLyricsRequest(req, env, waitUntil);
+  if (pathname === '/api/music/canvas') return handleCanvasRequest(req, env, waitUntil);
   if (pathname === '/api/music/recommendations' || pathname === '/api/music/recommendationEngine') {
     return handleRecommendationsRequest(req);
   }

@@ -4,7 +4,13 @@ import { TRACK_LIST } from '../data/cyberData';
 import { MiniMarqueeText } from './MiniMarqueeText';
 import { ArtistLinks } from './ArtistLinks';
 import { useCoverPalette } from '../utils/coverColor';
-import { buildProxyStreamUrl, fetchSongSuggestions, searchMusicTracks } from '../utils/musicApi';
+import {
+  buildProxyStreamUrl,
+  fetchSongSuggestions,
+  invalidateTrackResolveCache,
+  resolveTrackAudioCached,
+  searchMusicTracks,
+} from '../utils/musicApi';
 import { fetchWithResilience } from '../utils/networkManager';
 import {
   recordArtistLike,
@@ -1198,27 +1204,25 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         }
       }
       try {
-        const res = await fetchWithResilience(
-          resolveApiUrl(`/api/music/resolve?id=${encodeURIComponent(trk.track_id)}`),
-          undefined,
-          { timeoutMs: 12000, retries: 2 }
-        );
-        if (!res.ok) return null;
-        const data = await res.json();
-        const raw = data?.track?.rawAudioUrl || data?.track?.audioUrl || '';
+        const trackData = await resolveTrackAudioCached({
+          id: trk.track_id,
+          timeoutMs: 12000,
+          retries: 2,
+        });
+        const raw = trackData?.rawAudioUrl || trackData?.audioUrl || '';
         if (!raw) return null;
         const entry = {
-          audioUrl: data.track.audioUrl || raw,
+          audioUrl: trackData?.audioUrl || raw,
           rawAudioUrl: raw,
-          coverUrl: data.track.coverUrl || trk.coverUrl,
+          coverUrl: trackData?.coverUrl || trk.coverUrl,
           fetchedAt: Date.now(),
         };
         resolvedUrlCacheRef.current.set(trk.track_id, entry);
         return {
           id: trk.track_id,
           url: raw,
-          title: trk.title || data.track.title || 'Travel Moods',
-          artist: trk.artist || data.track.artist || 'Travel Moods',
+          title: trk.title || trackData?.title || 'Travel Moods',
+          artist: trk.artist || trackData?.artist || 'Travel Moods',
           album: trk.album || 'Travel Moods',
           artworkUrl: entry.coverUrl,
         };
@@ -2058,38 +2062,34 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         setIsPlaying(autoplay);
 
         try {
-          const res = await fetchWithResilience(
-            resolveApiUrl(`/api/music/resolve?id=${encodeURIComponent(targetTrack.track_id)}`),
-            undefined,
-            { timeoutMs: 12000, retries: 2 }
-          );
+          const trackData = await resolveTrackAudioCached({
+            id: targetTrack.track_id,
+            timeoutMs: 12000,
+            retries: 2,
+          });
           if (token !== resolveTokenRef.current) return;
 
-          if (res.ok) {
-            const data = await res.json();
-            if (token !== resolveTokenRef.current) return;
-            if (data?.track?.audioUrl) {
-              retryCountRef.current = 0;
-              resolvedUrlCacheRef.current.set(targetTrack.track_id, {
-                audioUrl: data.track.audioUrl,
-                rawAudioUrl: data.track.rawAudioUrl,
-                coverUrl: data.track.coverUrl,
-                fetchedAt: Date.now(),
-              });
-              const resolvedTrack: Track = {
-                ...targetTrack,
-                duration:
-                  targetTrack.duration && targetTrack.duration !== '0:00'
-                    ? targetTrack.duration
-                    : data.track.duration || targetTrack.duration,
-                audioUrl: data.track.audioUrl,
-                rawAudioUrl: data.track.rawAudioUrl,
-                coverUrl: data.track.coverUrl || targetTrack.coverUrl,
-              };
-              setActiveAudioOverride(resolvedTrack);
-              startNativeAudio(resolvedTrack.audioUrl!, autoplay, resumeAt, resolvedTrack.rawAudioUrl);
-              return;
-            }
+          if (trackData?.audioUrl) {
+            retryCountRef.current = 0;
+            resolvedUrlCacheRef.current.set(targetTrack.track_id, {
+              audioUrl: trackData.audioUrl,
+              rawAudioUrl: trackData.rawAudioUrl,
+              coverUrl: trackData.coverUrl,
+              fetchedAt: Date.now(),
+            });
+            const resolvedTrack: Track = {
+              ...targetTrack,
+              duration:
+                targetTrack.duration && targetTrack.duration !== '0:00'
+                  ? targetTrack.duration
+                  : trackData.duration || targetTrack.duration,
+              audioUrl: trackData.audioUrl,
+              rawAudioUrl: trackData.rawAudioUrl,
+              coverUrl: trackData.coverUrl || targetTrack.coverUrl,
+            };
+            setActiveAudioOverride(resolvedTrack);
+            startNativeAudio(resolvedTrack.audioUrl!, autoplay, resumeAt, resolvedTrack.rawAudioUrl);
+            return;
           }
         } catch {
           // Fall through to stream_url / title fallback
@@ -2118,37 +2118,32 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       setIsPlaying(autoplay);
 
       try {
-        const res = await fetchWithResilience(
-          resolveApiUrl(`/api/music/resolve?title=${encodeURIComponent(
-            targetTrack.title
-          )}&artist=${encodeURIComponent(targetTrack.artist)}`),
-          undefined,
-          { timeoutMs: 12000, retries: 2 }
-        );
+        const trackData = await resolveTrackAudioCached({
+          title: targetTrack.title,
+          artist: targetTrack.artist,
+          timeoutMs: 12000,
+          retries: 2,
+        });
         if (token !== resolveTokenRef.current) return;
 
-        if (res.ok) {
-          const data = await res.json();
-          if (token !== resolveTokenRef.current) return;
-          if (data?.track?.audioUrl) {
-            retryCountRef.current = 0;
-            const resolvedTrack: Track = {
-              ...targetTrack,
-              audioUrl: data.track.audioUrl,
-              rawAudioUrl: data.track.rawAudioUrl,
-              source: data.track.source,
-              isPreview: data.track.isPreview,
-              coverUrl: data.track.coverUrl || targetTrack.coverUrl,
-            };
-            setActiveAudioOverride(resolvedTrack);
-            setBgStatusBanner(
-              resolvedTrack.isPreview
-                ? 'Playing 30s Lock-Screen Preview (iTunes)'
-                : 'Playing Full Lock-Screen Audio (Jamendo)'
-            );
-            startNativeAudio(resolvedTrack.audioUrl!, autoplay);
-            return;
-          }
+        if (trackData?.audioUrl) {
+          retryCountRef.current = 0;
+          const resolvedTrack: Track = {
+            ...targetTrack,
+            audioUrl: trackData.audioUrl,
+            rawAudioUrl: trackData.rawAudioUrl,
+            source: trackData.source,
+            isPreview: trackData.isPreview,
+            coverUrl: trackData.coverUrl || targetTrack.coverUrl,
+          };
+          setActiveAudioOverride(resolvedTrack);
+          setBgStatusBanner(
+            resolvedTrack.isPreview
+              ? 'Playing 30s Lock-Screen Preview (iTunes)'
+              : 'Playing Full Lock-Screen Audio (Jamendo)'
+          );
+          startNativeAudio(resolvedTrack.audioUrl!, autoplay);
+          return;
         }
       } catch {
         // Resolve error handled below
@@ -2331,19 +2326,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         return;
       }
 
-      const res = await fetchWithResilience(
-        resolveApiUrl(`/api/music/resolve?id=${encodeURIComponent(nextCandidate.track_id)}`),
-        undefined,
-        { timeoutMs: 12000, retries: 1 }
-      );
-      if (!res.ok) return;
-      const d = await res.json();
-      if (d?.track?.audioUrl) {
+      const trackData = await resolveTrackAudioCached({
+        id: nextCandidate.track_id,
+        timeoutMs: 12000,
+        retries: 1,
+      });
+      if (trackData?.audioUrl) {
         const nowTs = Date.now();
         const entry = {
-          audioUrl: d.track.audioUrl as string,
-          rawAudioUrl: d.track.rawAudioUrl as string | undefined,
-          coverUrl: d.track.coverUrl as string | undefined,
+          audioUrl: trackData.audioUrl as string,
+          rawAudioUrl: trackData.rawAudioUrl as string | undefined,
+          coverUrl: trackData.coverUrl as string | undefined,
           fetchedAt: nowTs,
         };
         resolvedUrlCacheRef.current.set(nextCandidate.track_id, entry);
@@ -4166,25 +4159,34 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             return;
           }
 
-          // 2nd retry: re-resolve fresh stream URL from backend without pausing session
+          // 2nd retry: invalidate stale/expired resolve cache & re-resolve fresh stream URL without pausing session
 
           if (!currentTrack?.stream_url && !streamExpiredRetriedRef.current && (currentTrack?.track_id || currentTrack?.title)) {
             streamExpiredRetriedRef.current = true;
+            if (currentTrack.track_id) {
+              resolvedUrlCacheRef.current.delete(currentTrack.track_id);
+            }
+            invalidateTrackResolveCache(currentTrack.track_id, currentTrack.title, currentTrack.artist);
             try {
-              const resolveUrl = resolveApiUrl(
-                currentTrack.track_id
-                  ? `/api/music/resolve?id=${encodeURIComponent(currentTrack.track_id)}`
-                  : `/api/music/resolve?title=${encodeURIComponent(
-                      currentTrack.title
-                    )}&artist=${encodeURIComponent(currentTrack.artist)}`
-              );
-              const res = await fetchWithResilience(resolveUrl, undefined, { timeoutMs: 12000, retries: 2 });
-              if (res.ok) {
-                const data = await res.json();
-                if (data?.track?.audioUrl) {
-                  startNativeAudio(data.track.audioUrl, true);
-                  return;
+              const freshTrack = await resolveTrackAudioCached({
+                id: currentTrack.track_id || undefined,
+                title: currentTrack.track_id ? undefined : currentTrack.title,
+                artist: currentTrack.track_id ? undefined : currentTrack.artist,
+                forceFresh: true,
+                timeoutMs: 12000,
+                retries: 2,
+              });
+              if (freshTrack?.audioUrl) {
+                if (currentTrack.track_id) {
+                  resolvedUrlCacheRef.current.set(currentTrack.track_id, {
+                    audioUrl: freshTrack.audioUrl,
+                    rawAudioUrl: freshTrack.rawAudioUrl,
+                    coverUrl: freshTrack.coverUrl,
+                    fetchedAt: Date.now(),
+                  });
                 }
+                startNativeAudio(freshTrack.audioUrl, true, 0, freshTrack.rawAudioUrl);
+                return;
               }
             } catch {
               // Fall through to auto-skip

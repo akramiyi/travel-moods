@@ -10,6 +10,8 @@ import {
   fetchCollectionDetails,
   fetchArtistDetails,
   fetchPersonalizedRecommendations,
+  resolveTrackAudioCached,
+  warmPopularClientCaches,
   CatalogAlbum,
   CatalogArtist,
   ArtistProfileData,
@@ -1479,24 +1481,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           const resolved = await Promise.all(
             idList.map(async (id) => {
               try {
-                const res = await fetch(`/api/music/resolve?id=${encodeURIComponent(id)}`);
-                if (!res.ok) return null;
-                const data = await res.json();
-                if (data?.track) return data.track as Track;
-                if (data?.audioUrl) {
-                  return {
-                    id,
-                    track_id: id,
-                    title: data.title || 'Shared Track',
-                    artist: data.artist || 'Unknown Artist',
-                    album: data.album || sharedPlaylistName,
-                    year: '2026',
-                    duration: data.duration || '0:00',
-                    coverUrl: data.coverUrl || '/pwa-512x512.png',
-                    audioUrl: data.audioUrl,
-                    stream_url: data.stream_url,
-                  } as Track;
-                }
+                const track = await resolveTrackAudioCached({ id });
+                if (track) return track;
                 return null;
               } catch {
                 return null;
@@ -1742,10 +1728,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       uniqueMissing.map(async (t) => {
         const tid = t.track_id || t.id;
         try {
-          const res = await fetch(resolveApiUrl(`/api/music/resolve?id=${encodeURIComponent(tid)}`));
-          if (!res.ok) return null;
-          const data = await res.json();
-          const dur = String(data?.track?.duration || '').trim();
+          const track = await resolveTrackAudioCached({ id: tid });
+          const dur = String(track?.duration || '').trim();
           return dur && dur !== '0:00' ? { tid, dur } : null;
         } catch {
           return null;
@@ -2601,6 +2585,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
   useEffect(() => {
     loadInitialMusic(selectedVibe);
+    warmPopularClientCaches((userPreferences.preferredLanguages || [])[0] || 'hindi');
   }, [selectedVibe, loadInitialMusic]);
 
   useEffect(() => {
@@ -12040,10 +12025,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             setUserPreferences(preferences);
             setLikedArtists(followedArtists);
             setShowOnboardingModal(false);
+            window.dispatchEvent(new CustomEvent('travel-moods-onboarding-updated'));
             void loadInitialMusic(selectedVibe, preferences.preferredLanguages);
             void refreshPersonalizedShelves(preferences, followedArtists, true, true);
             const primaryLang = preferences.preferredLanguages[0] || 'hindi';
-            fetchCatalogAlbums(`${primaryLang} top`, 8).then((albs) => {
+            fetchCatalogAlbums(`${primaryLang} top`, 8, { forceFresh: true }).then((albs) => {
               if (albs.length > 0) setTopAlbums(albs);
             });
             setPlaylistToast('Your music taste has been personalized!');

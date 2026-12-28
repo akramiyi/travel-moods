@@ -1,12 +1,12 @@
 import { resolveApiUrl } from './capacitorAudio';
+import { cacheFetch } from './clientCache';
 
 export interface CachedLyricsPayload {
   syncedLyrics?: string | null;
   plainLyrics?: string | null;
 }
 
-const lyricsMemoryCache = new Map<string, CachedLyricsPayload | null>();
-const inFlightRequests = new Map<string, Promise<CachedLyricsPayload | null>>();
+const CLIENT_LYRICS_TTL_MS = 60 * 60 * 1000; // 1 hour
 
 export function fetchLyricsCached(
   title: string,
@@ -16,31 +16,26 @@ export function fetchLyricsCached(
   const cleanArtist = (artist || '').trim();
   if (!cleanTitle) return Promise.resolve(null);
 
-  const key = `${cleanTitle.toLowerCase()}|${cleanArtist.toLowerCase()}`;
-  if (lyricsMemoryCache.has(key)) {
-    return Promise.resolve(lyricsMemoryCache.get(key) ?? null);
-  }
-  const existing = inFlightRequests.get(key);
-  if (existing) return existing;
-
-  const url = resolveApiUrl(
-    `/api/music/lyrics?title=${encodeURIComponent(cleanTitle)}&artist=${encodeURIComponent(
-      cleanArtist
-    )}`
-  );
-
-  const promise = fetch(url)
-    .then((r) => (r.ok ? r.json() : null))
-    .then((data) => {
-      const payload = data as CachedLyricsPayload | null;
-      lyricsMemoryCache.set(key, payload);
-      return payload;
-    })
-    .catch(() => null)
-    .finally(() => {
-      inFlightRequests.delete(key);
-    });
-
-  inFlightRequests.set(key, promise);
-  return promise;
+  return cacheFetch<CachedLyricsPayload | null>({
+    endpoint: 'lyrics',
+    params: { title: cleanTitle, artist: cleanArtist || undefined },
+    ttlMs: CLIENT_LYRICS_TTL_MS,
+    staleTtlMs: CLIENT_LYRICS_TTL_MS * 2,
+    tags: ['lyrics', `lyrics:${cleanTitle.toLowerCase()}`],
+    shouldCache: (p) => Boolean(p && (p.syncedLyrics || p.plainLyrics)),
+    fetcher: async () => {
+      const url = resolveApiUrl(
+        `/api/music/lyrics?title=${encodeURIComponent(cleanTitle)}&artist=${encodeURIComponent(
+          cleanArtist
+        )}`
+      );
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        return (await res.json()) as CachedLyricsPayload | null;
+      } catch {
+        return null;
+      }
+    },
+  });
 }
