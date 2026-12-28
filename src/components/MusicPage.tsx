@@ -12412,17 +12412,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         ) => (
           <span className="relative inline-flex items-center justify-center w-9 h-7 [@media(max-height:500px)]:w-7 [@media(max-height:500px)]:h-6 shrink-0">
             <span
-              aria-hidden="true"
-              className="pointer-events-none absolute -inset-1 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.18)_0%,rgba(255,255,255,0.06)_55%,transparent_75%)] ring-1 ring-white/25 opacity-0 scale-90 group-active/navtab:opacity-100 group-active/navtab:scale-100 transition-all duration-150"
-            />
-            {pressedNavTab?.tab === tabId && (
-              <span
-                key={`tap-${tabId}-${pressedNavTab.seq}`}
-                aria-hidden="true"
-                className="pointer-events-none absolute -inset-1.5 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.22)_0%,rgba(255,255,255,0.08)_55%,transparent_75%)] ring-1 ring-white/30 tm-nav-tap-ring"
-              />
-            )}
-            <span className="relative z-10 inline-flex items-center justify-center transition-transform duration-150 group-active/navtab:scale-95">
+              key={pressedNavTab?.tab === tabId ? `tap-${tabId}-${pressedNavTab.seq}` : `idle-${tabId}`}
+              className={`relative z-10 inline-flex items-center justify-center transition-[transform,opacity] duration-150 group-active/navtab:scale-95 group-active/navtab:opacity-60 ${
+                pressedNavTab?.tab === tabId ? 'tm-nav-icon-tap' : ''
+              }`}
+            >
               {iconEl}
             </span>
           </span>
