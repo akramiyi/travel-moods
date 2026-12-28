@@ -1588,31 +1588,14 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     return () => onMobileHeaderHiddenChange?.(false);
   }, [bottomNav, hasMobileSubView, onMobileHeaderHiddenChange]);
 
-  const isCenterOfflineCardVisible =
-    !networkStatus.connected &&
-    bottomNav === 'home' &&
-    !hasMobileSubView &&
-    !activeQuery &&
-    !showCreateSheet;
-
-  const bottomBannerStatus: 'none' | 'offline' | 'slow' =
-    networkStatus.bannerStatus === 'slow'
-      ? 'slow'
-      : networkStatus.bannerStatus === 'offline' && !isCenterOfflineCardVisible
-        ? 'offline'
-        : 'none';
+  const bottomBannerStatus = networkStatus.bannerStatus;
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    document.documentElement.dataset.tmCustomBannerManaged = '1';
     document.documentElement.style.setProperty(
       '--tm-net-banner-h',
       bottomBannerStatus === 'none' ? '0px' : '22px'
     );
-    return () => {
-      delete document.documentElement.dataset.tmCustomBannerManaged;
-      document.documentElement.style.setProperty('--tm-net-banner-h', '0px');
-    };
   }, [bottomBannerStatus]);
 
   const requireAuth = useCallback(
@@ -6169,17 +6152,17 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         {/* Row 2: 2x4 Dynamic Quick-Picks Grid */}
         {quickPicksSection}
 
-        {/* Centered Offline Empty State Card (Spotify Style when connected === false) */}
+        {/* Centered Offline Empty State (Spotify Style when connected === false) */}
         {!networkStatus.connected && (
           <section
             role="status"
             data-tm-offline-card="true"
-            className="min-h-[220px] rounded-2xl bg-[#181818] border border-white/[0.06] px-6 py-8 flex flex-col items-center justify-center text-center space-y-3"
+            className="px-4 py-6 sm:py-8 flex flex-col items-center justify-center text-center space-y-2.5"
           >
-            <h3 className="text-[24px] leading-tight font-bold text-[#FFFFFF] tracking-tight">
+            <h3 className="text-[22px] sm:text-[24px] leading-tight font-bold text-[#FFFFFF] tracking-tight">
               While you&apos;re offline
             </h3>
-            <p className="text-sm text-[#B3B3B3] max-w-sm leading-relaxed">
+            <p className="text-[13px] sm:text-sm text-[#B3B3B3] max-w-xs leading-relaxed">
               Your downloaded songs will appear here. Download music to listen offline.
               {offlineTracks.length > 0
                 ? ` (${offlineTracks.length} ${offlineTracks.length === 1 ? 'song' : 'songs'} ready)`
@@ -7174,7 +7157,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
       {/* Spotify-Style Dedicated Search Tab Overlay */}
       {bottomNav === 'search' && !activeCustomPlaylist && (
-        <div className="lg:hidden fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)]">
+        <div className="lg:hidden fixed inset-0 z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-content-pb)]">
           <div className="max-w-4xl mx-auto space-y-4">
             <div className="sticky top-0 z-30 bg-[#121212] -mx-4 sm:-mx-8 px-4 sm:px-8 pt-[calc(max(8px,var(--tm-safe-top))+4px)] pb-3 space-y-3.5 border-b border-white/[0.04]">
               <div className="flex items-center justify-between gap-3">
@@ -7567,7 +7550,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
       {/* Spotify-Style Your Library View Overlay */}
       {bottomNav === 'library' && !activeCustomPlaylist && (
-        <div className="lg:hidden fixed inset-x-0 top-0 bottom-[var(--tm-overlay-bottom)] z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-overlay-pb)]">
+        <div className="lg:hidden fixed inset-0 z-30 bg-[#121212] overflow-y-auto px-4 sm:px-8 pb-[var(--tm-content-pb)]">
           <div className="max-w-4xl mx-auto space-y-3.5">
             <div className="sticky top-0 z-30 bg-[#121212] -mx-4 sm:-mx-8 px-4 sm:px-8 pt-[calc(max(8px,var(--tm-safe-top))+4px)] pb-2.5 space-y-3 border-b border-white/[0.04]">
               {/* Top Header Row: Avatar + Title + Recents / Search / Create(+) */}
@@ -12392,19 +12375,15 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 role="status"
                 aria-live="polite"
                 data-tm-network-banner={bottomBannerStatus}
-                className={`fixed inset-x-0 z-[65] h-[22px] bottom-[calc(var(--tm-nav-h)+var(--tm-safe-bottom))] ${
+                className={`hidden lg:flex fixed inset-x-0 z-[65] h-[22px] ${
                   hasActiveTrack
                     ? 'lg:bottom-[72px]'
                     : hasBottomBanner
                       ? 'lg:bottom-[76px]'
                       : 'lg:bottom-0'
-                } bg-[#181818] border-t border-white/10 opacity-100 flex items-center justify-center px-3`}
+                } bg-[#181818]/90 backdrop-blur-md border-t border-white/[0.08] items-center justify-center px-3`}
               >
-                <span
-                  className={`text-[11px] font-semibold leading-none tracking-tight ${
-                    bottomBannerStatus === 'slow' ? 'text-[#FFFFFF]' : 'text-[#B3B3B3]'
-                  }`}
-                >
+                <span className="text-[11px] font-medium text-[#FFFFFF] leading-none tracking-tight">
                   {bottomBannerStatus === 'offline' ? "You're offline" : 'Slow connection'}
                 </span>
               </div>
@@ -12412,7 +12391,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             <nav
               aria-label="Music navigation"
               data-tm-bottom-nav="true"
-              className="lg:hidden fixed bottom-0 inset-x-0 z-50 h-auto pb-[var(--tm-safe-bottom)] pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] bg-[#000000] opacity-100 border-t border-[#1f1f1f] flex flex-col select-none"
+              className="lg:hidden fixed bottom-0 inset-x-0 z-50 h-auto pb-[var(--tm-safe-bottom)] pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] bg-gradient-to-t from-black via-black/85 to-[#0a0a0a]/72 backdrop-blur-md border-t border-white/[0.06] flex flex-col select-none"
             >
               <div className="h-[var(--tm-nav-h)] [@media(max-height:500px)]:h-[48px] w-full grid grid-cols-5 items-stretch">
                 <button
@@ -12505,6 +12484,19 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   )}
                 </button>
               </div>
+
+              {bottomBannerStatus !== 'none' && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  data-tm-network-banner={bottomBannerStatus}
+                  className="h-[22px] w-full flex items-center justify-center px-3"
+                >
+                  <span className="text-[11px] font-medium text-[#FFFFFF] leading-none tracking-tight">
+                    {bottomBannerStatus === 'offline' ? "You're offline" : 'Slow connection'}
+                  </span>
+                </div>
+              )}
             </nav>
           </>
         );

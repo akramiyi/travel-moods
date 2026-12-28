@@ -63,7 +63,6 @@ function computeBannerStatus(connected: boolean, isSlow: boolean): NetworkBanner
 
 function syncCssNetworkBannerHeight(bannerStatus: NetworkBannerStatus): void {
   if (typeof document === 'undefined') return;
-  if (document.documentElement.dataset.tmCustomBannerManaged === '1') return;
   const nextHeight = bannerStatus === 'none' ? '0px' : '22px';
   document.documentElement.style.setProperty('--tm-net-banner-h', nextHeight);
 }

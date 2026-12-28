@@ -5154,12 +5154,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         </div>
       )}
 
-      {/* Spotify-Style Mobile Mini-Player Bar + 100% Solid Opaque Black Dock (no bleed-through!) */}
+      {/* Spotify-Style Mobile Mini-Player Bar + Frosted Top Gradient Fade Dock */}
       {isMusicPage && currentTrack.id !== 'placeholder' && (
         <>
           <div
             aria-hidden="true"
-            className="lg:hidden fixed bottom-0 inset-x-0 z-[38] h-[calc(var(--tm-mini-bottom)+14px)] bg-[#000000] opacity-100 pointer-events-none"
+            className="lg:hidden fixed inset-x-0 bottom-[var(--tm-overlay-bottom)] z-[38] h-[calc(var(--tm-mini-h)+18px)] bg-gradient-to-t from-black/80 via-[#0a0a0a]/45 to-transparent backdrop-blur-sm pointer-events-none"
           />
           <div
             onClick={(e) => e.stopPropagation()}
