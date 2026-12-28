@@ -33,6 +33,8 @@ import java.util.Locale;
 public class MainActivity extends BridgeActivity {
     private String lastNativeSafeTop = "";
     private String lastNativeSafeBottom = "";
+    private boolean wasStoppedInBackground = false;
+    private long visualStateSeq = 1L;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -95,10 +97,14 @@ public class MainActivity extends BridgeActivity {
                         Log.w("TravelMoodsWebView", "WebView renderer gone (didCrash=" + didCrash + "); recreating Activity");
                     }
                     if (!isFinishing() && !isDestroyed()) {
-                        runOnUiThread(() -> recreate());
-                        return true;
+                        runOnUiThread(() -> {
+                            if (!isFinishing() && !isDestroyed()) {
+                                recreate();
+                            }
+                        });
                     }
-                    return super.onRenderProcessGone(view, detail);
+                    // Always consume renderer termination so Android does not kill the host/audio process
+                    return true;
                 }
             });
         }
@@ -119,26 +125,47 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onStop() {
+        super.onStop();
+        wasStoppedInBackground = true;
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
         NativeQueueService.refreshCallObservers();
-        if (getBridge() != null && getBridge().getWebView() != null) {
-            final WebView webView = getBridge().getWebView();
-            webView.onResume();
-            webView.resumeTimers();
-            webView.post(() -> {
-                webView.invalidate();
-                webView.requestLayout();
+        final boolean isWarmResume = wasStoppedInBackground;
+        wasStoppedInBackground = false;
+        if (isWarmResume && getBridge() != null && getBridge().getWebView() != null) {
+            triggerWarmResumeRepaint(getBridge().getWebView());
+        }
+        pushNativeSafeAreaInsets(!isWarmResume);
+    }
+
+    private void triggerWarmResumeRepaint(final WebView webView) {
+        if (webView == null) {
+            return;
+        }
+        // Do NOT call webView.onResume() (since onPause() was never called) so the GPU surface stays intact.
+        webView.postInvalidateOnAnimation();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            final long reqId = visualStateSeq++;
+            webView.postVisualStateCallback(reqId, new WebView.VisualStateCallback() {
+                @Override
+                public void onComplete(long callbackRequestId) {
+                    if (!isFinishing() && !isDestroyed()) {
+                        webView.postInvalidateOnAnimation();
+                    }
+                }
             });
         }
-        pushNativeSafeAreaInsets(true);
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
-            pushNativeSafeAreaInsets(true);
+            pushNativeSafeAreaInsets(false);
         }
     }
 
