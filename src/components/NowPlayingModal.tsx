@@ -56,6 +56,9 @@ import { ScrubSeekSlider } from './ScrubSeekSlider';
 import { ArtistLinks } from './ArtistLinks';
 import { MiniMarqueeText } from './MiniMarqueeText';
 import { useCoverPalette } from '../utils/coverColor';
+import { AudioOutputIcon } from './AudioOutputSheet';
+import type { AudioOutputDeviceInfo } from '../utils/audioOutput';
+import { triggerHaptic } from '../utils/haptics';
 
 interface SyncedLine {
   time: number;
@@ -143,6 +146,8 @@ interface NowPlayingModalProps {
   onSetSleepTimer: (minutes: number) => void;
   onToggleLike: (track: Track) => void;
   onOpenQueue: () => void;
+  audioOutput?: AudioOutputDeviceInfo;
+  onOpenAudioOutput?: () => void;
 }
 
 export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
@@ -181,7 +186,10 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   onSetSleepTimer,
   onToggleLike,
   onOpenQueue,
+  audioOutput = { name: 'This phone', type: 'speaker', isExternal: false },
+  onOpenAudioOutput,
 }) => {
+  const [sheetHasEntered, setSheetHasEntered] = useState(false);
   const coverPalette = useCoverPalette(
     track.id && track.id !== 'placeholder' ? track.coverUrl : undefined,
     `${track.title || ''}-${track.artist || ''}`
@@ -334,17 +342,20 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
       setSheetDragY(0);
       setIsDraggingSheet(false);
       setSheetAnimState('idle');
+      setSheetHasEntered(false);
       setPosterDragX(0);
       setPosterAnimating(false);
       setIsScrolledPastHero(false);
       return;
     }
-    setSheetAnimState('entering');
-    const raf = window.requestAnimationFrame(() => {
-      setSheetAnimState('idle');
-    });
+    setSheetDragY(0);
+    setSheetAnimState('idle');
+    setSheetHasEntered(false);
     if (sheetRef.current) sheetRef.current.scrollTop = 0;
-    return () => window.cancelAnimationFrame(raf);
+    const enterTimer = window.setTimeout(() => {
+      setSheetHasEntered(true);
+    }, 340);
+    return () => window.clearTimeout(enterTimer);
   }, [isOpen]);
 
   useEffect(() => {
@@ -845,17 +856,25 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
 
   const isSheetTransformed = sheetAnimState !== 'idle' || sheetDragY > 0;
   const sheetTranslate =
-    sheetAnimState === 'entering'
-      ? 'translateY(100%)'
-      : sheetDragY > 0
+    sheetDragY > 0
       ? `translateY(${sheetDragY}px)`
       : undefined;
 
   return (
     <div
       ref={sheetRef}
+      data-tm-now-playing="true"
       onScroll={(e) => setIsScrolledPastHero(e.currentTarget.scrollTop > 260)}
-      className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden overscroll-none text-white no-scrollbar"
+      onAnimationEnd={(e) => {
+        if (e.target === e.currentTarget && !sheetHasEntered) {
+          setSheetHasEntered(true);
+        }
+      }}
+      className={`fixed inset-0 z-50 overflow-y-auto overflow-x-hidden overscroll-none text-white no-scrollbar ${
+        !sheetHasEntered && sheetDragY === 0 && sheetAnimState !== 'closing'
+          ? 'animate-tm-nowplaying-up'
+          : ''
+      }`}
       style={{
         background: `linear-gradient(180deg, ${coverPalette.primaryHex} 0%, ${coverPalette.ambientHex} 38%, #121212 64%, #0b0b0b 100%)`,
         transform: sheetTranslate,
@@ -864,7 +883,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         transition: isDraggingSheet
           ? 'none'
           : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), background 600ms ease',
-        willChange: isSheetTransformed ? 'transform' : 'auto',
+        willChange: isSheetTransformed || !sheetHasEntered ? 'transform' : 'auto',
       }}
     >
       {/* Top Android Status Bar Scrim when scrolled */}
@@ -960,11 +979,11 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               className="w-full h-full object-cover object-center"
             />
             <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/55 to-transparent" />
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[44%] bg-gradient-to-t from-[#0d0d0d]/95 via-[#0d0d0d]/55 to-transparent" />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[48%] bg-gradient-to-t from-[#121212] via-[#121212]/60 to-transparent" />
           </div>
         )}
 
-        <div className="relative z-10 max-w-lg mx-auto px-5 pt-[calc(max(10px,var(--tm-safe-top))+10px)] pb-3 flex flex-col min-h-[calc(100dvh-56px-var(--tm-safe-bottom))] justify-between gap-2">
+        <div className="relative z-10 max-w-lg mx-auto px-5 pt-[calc(max(10px,var(--tm-safe-top))+8px)] pb-2 flex flex-col min-h-[calc(100dvh-76px-var(--tm-safe-bottom))] justify-between gap-1.5">
           {/* Top Bar (Pull down anywhere here or at scrollTop=0 to dismiss) */}
           <div
             ref={headerDragZoneRef}
@@ -1002,8 +1021,8 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             ref={posterStageRef}
             className={
               showFullScreenCanvas
-                ? 'relative w-full flex-1 min-h-[28dvh] select-none touch-pan-y flex items-center justify-center'
-                : 'relative w-full max-w-[min(100%,40dvh)] mx-auto my-auto overflow-hidden rounded-xl select-none touch-pan-y'
+                ? 'relative w-full flex-1 min-h-[26dvh] select-none touch-pan-y flex items-center justify-center animate-tm-np-poster-rise'
+                : 'relative w-full max-w-[min(100%,35dvh)] sm:max-w-[min(100%,38dvh)] mx-auto my-auto overflow-hidden rounded-xl select-none touch-pan-y animate-tm-np-poster-rise'
             }
           >
             {showFullScreenCanvas ? (
@@ -1286,9 +1305,27 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               </button>
             </div>
 
-            {/* Minimal Bottom Accessory Row (Exact Spotify Pic 3: Left Download/Offline | Right Share + Queue) */}
-            <div className="flex items-center justify-between px-1 pt-0.5">
-              <div className="flex items-center gap-3">
+            {/* Minimal Bottom Accessory Row (Spotify Pic 1 & Pic 2: Left Connected Device / Speaker | Right Download + Share + Queue) */}
+            <div className="flex items-center justify-between px-1 pt-0.5 gap-3">
+              <button
+                type="button"
+                data-tm-np-audio-output="true"
+                onClick={() => {
+                  triggerHaptic('light');
+                  onOpenAudioOutput?.();
+                }}
+                aria-label={audioOutput.isExternal ? `Playing on ${audioOutput.name}` : 'Connect to a device'}
+                className="inline-flex items-center gap-2 py-1 pr-2 rounded-full cursor-pointer transition-colors text-white/85 hover:text-white min-w-0 max-w-[65%]"
+              >
+                <AudioOutputIcon device={audioOutput} className="w-5 h-5 shrink-0" />
+                {audioOutput.isExternal && (
+                  <span className="text-[12px] font-medium text-[#1ed760] truncate">
+                    {audioOutput.name}
+                  </span>
+                )}
+              </button>
+
+              <div className="flex items-center gap-3.5 shrink-0">
                 <button
                   type="button"
                   disabled={isDownloadingTrack || (!downloadableUrl && !isTrackDownloadedOffline)}
@@ -1316,9 +1353,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                     <span className="text-[11px] font-mono">{downloadProgressPct}%</span>
                   )}
                 </button>
-              </div>
-
-              <div className="flex items-center gap-4">
                 <button
                   type="button"
                   onClick={() => setShowShareOptions((p) => !p)}
@@ -1418,13 +1452,14 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         </div>
       </div>
 
-      <div className="max-w-lg mx-auto px-5 pb-[max(2.25rem,var(--tm-safe-bottom))] space-y-5">
+      <div className="max-w-lg mx-auto px-5 -mt-1 pb-[max(2.25rem,var(--tm-safe-bottom))] space-y-5">
 
-        {/* Scrollable Spotify Card 1: Adaptive Cover-Colored Lyrics Preview (Pic 4) */}
+        {/* Scrollable Spotify Card 1: Adaptive Cover-Colored Lyrics Preview (Peeks cleanly at bottom of 100dvh, Pics 1 & 2) */}
         {(syncedLines.length > 0 || Boolean(plainLyrics) || lyricsLoading) && (
           <section
+            data-tm-np-lyrics-peek="true"
             style={{ backgroundColor: coverPalette.lyricsBg }}
-            className="rounded-2xl px-4 pt-3.5 pb-5 sm:p-5 space-y-5 shadow-xl transition-colors duration-500"
+            className="rounded-2xl px-4 pt-3.5 pb-5 sm:p-5 space-y-4 shadow-xl transition-colors duration-500 animate-tm-np-lyrics-peek-rise"
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-[15px] font-bold text-white">Lyrics preview</h3>

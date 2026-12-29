@@ -20,6 +20,7 @@ import {
   upsertLikedSongInDb,
   removeLikedSongFromDb,
 } from '../utils/supabaseClient';
+import { triggerHaptic } from '../utils/haptics';
 
 interface SaveToPlaylistModalProps {
   track: Track | null;
@@ -29,7 +30,7 @@ interface SaveToPlaylistModalProps {
   likedSongs: Track[];
   onLikedChange: (nextLiked: Track[]) => void;
   onRequireAuth?: (msg?: string) => void;
-  onShowToast?: (message: string, track?: Track, added?: boolean) => void;
+  onShowToast?: (message: string, track?: Track, added?: boolean, onUndo?: () => void) => void;
 }
 
 const isSameTrack = (a: Track, b: Track) =>
@@ -208,6 +209,7 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
       return;
     }
     const currentlyLiked = likedSongs.some((t) => isSameTrack(t, track));
+    triggerHaptic(currentlyLiked ? 'light' : 'confirm');
     const nextLiked = currentlyLiked
       ? likedSongs.filter((t) => !isSameTrack(t, track))
       : [track, ...likedSongs];
@@ -224,13 +226,16 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
     }
     onLikedChange(nextLiked);
     window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
-    if (typeof window !== 'undefined' && window.innerWidth >= 768) {
-      onShowToast?.(
-        !currentlyLiked ? 'Added to Liked Songs.' : 'Removed from Liked Songs.',
-        track,
-        !currentlyLiked
-      );
-    }
+    onShowToast?.(
+      !currentlyLiked ? 'Added to Liked Songs.' : 'Removed from Liked Songs.',
+      track,
+      !currentlyLiked,
+      () => {
+        window.dispatchEvent(
+          new CustomEvent('travel-moods-undo-like', { detail: { track, restoreLiked: currentlyLiked } })
+        );
+      }
+    );
   };
 
   const handleInstantTogglePlaylist = async (pl: CustomPlaylist) => {
@@ -239,38 +244,50 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
       return;
     }
     const wasIn = pl.tracks.some((t) => isSameTrack(t, track));
-    setDraftPlaylistIds((prev) => {
-      const next = new Set(prev);
-      if (wasIn) next.delete(pl.id);
-      else next.add(pl.id);
-      return next;
-    });
-    if (wasIn) {
-      await removeTrackFromPlaylistInDb(user.id, pl.id, track.id);
-    } else {
-      await addTrackToPlaylistInDb(user.id, pl.id, track);
-    }
-    const nextPlaylists = playlists.map((item) =>
-      item.id === pl.id
-        ? {
-            ...item,
-            tracks: wasIn
-              ? item.tracks.filter((t) => !isSameTrack(t, track))
-              : [...item.tracks, track],
-          }
-        : item
-    );
-    setPlaylists(nextPlaylists);
-    try {
-      localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(nextPlaylists));
-      window.dispatchEvent(new CustomEvent('travel-moods-playlists-updated'));
-    } catch {
-      // Ignore
-    }
+    triggerHaptic(wasIn ? 'light' : 'confirm');
+    const applyPlaylistState = async (remove: boolean) => {
+      setDraftPlaylistIds((prev) => {
+        const next = new Set(prev);
+        if (remove) next.delete(pl.id);
+        else next.add(pl.id);
+        return next;
+      });
+      if (remove) {
+        await removeTrackFromPlaylistInDb(user.id, pl.id, track.id);
+      } else {
+        await addTrackToPlaylistInDb(user.id, pl.id, track);
+      }
+      setPlaylists((curr) => {
+        const updated = curr.map((item) =>
+          item.id === pl.id
+            ? {
+                ...item,
+                tracks: remove
+                  ? item.tracks.filter((t) => !isSameTrack(t, track))
+                  : item.tracks.some((t) => isSameTrack(t, track))
+                  ? item.tracks
+                  : [...item.tracks, track],
+              }
+            : item
+        );
+        try {
+          localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(updated));
+          window.dispatchEvent(new CustomEvent('travel-moods-playlists-updated'));
+        } catch {
+          // Ignore
+        }
+        return updated;
+      });
+    };
+    await applyPlaylistState(wasIn);
     onShowToast?.(
       wasIn ? `Removed from ${pl.name}.` : `Added to ${pl.name}.`,
       track,
-      !wasIn
+      !wasIn,
+      () => {
+        triggerHaptic('light');
+        void applyPlaylistState(!wasIn);
+      }
     );
   };
 
@@ -484,8 +501,9 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
         </div>
       </div>
 
-      {/* Mobile Draggable Bottom Sheet -> Full-Screen (Pics 5 & 6) */}
+      {/* Mobile Draggable Bottom Sheet -> Full-Screen (Spotify Pic 4 compact 34-45dvh height) */}
       <div
+        data-tm-saved-sheet="true"
         onClick={(e) => e.stopPropagation()}
         style={{
           transform: dragDeltaY !== 0 ? `translateY(${dragDeltaY}px)` : undefined,
@@ -493,7 +511,7 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
         className={`md:hidden w-full bg-[#1f1f1f] text-white flex flex-col overflow-hidden shadow-2xl transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           isExpanded
             ? 'h-[100dvh] rounded-none pt-[max(0.75rem,env(safe-area-inset-top))]'
-            : 'h-[58dvh] rounded-t-2xl'
+            : 'h-auto min-h-[34dvh] max-h-[45dvh] rounded-t-2xl pb-[max(0.5rem,env(safe-area-inset-bottom))] animate-tm-saved-sheet-up'
         }`}
       >
         {/* Top Drag Handle Pill (Hold & Drag UP -> Full-Screen, Drag DOWN -> Collapse/Close) */}

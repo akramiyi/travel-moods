@@ -6,14 +6,20 @@ import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.net.ConnectivityManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.util.Log;
+import android.view.HapticFeedbackConstants;
+import android.webkit.WebView;
 import androidx.activity.result.ActivityResult;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -50,6 +56,109 @@ public class NativeQueuePlugin extends Plugin {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private volatile String lastPauseReason = "none";
     private volatile boolean listenerRegisteredOnService = false;
+    private AudioManager audioManager;
+    private AudioDeviceCallback audioOutputCallback;
+    private volatile String lastEmittedOutputKey = "";
+
+    @Override
+    public void load() {
+        super.load();
+        try {
+            audioManager = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+            if (audioManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && audioOutputCallback == null) {
+                audioOutputCallback = new AudioDeviceCallback() {
+                    @Override
+                    public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
+                        emitAudioOutputChanged(false);
+                    }
+
+                    @Override
+                    public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+                        emitAudioOutputChanged(false);
+                    }
+                };
+                audioManager.registerAudioDeviceCallback(audioOutputCallback, mainHandler);
+                emitAudioOutputChanged(true);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private JSObject buildAudioOutputInfo() {
+        String name = "This phone";
+        String type = "speaker";
+        boolean isExternal = false;
+        if (audioManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                AudioDeviceInfo[] outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+                String btName = null;
+                String btScoName = null;
+                String wiredName = null;
+                String modelLower = Build.MODEL != null ? Build.MODEL.trim().toLowerCase() : "";
+                String deviceLower = Build.DEVICE != null ? Build.DEVICE.trim().toLowerCase() : "";
+                for (AudioDeviceInfo dev : outputs) {
+                    if (dev == null || !dev.isSink()) continue;
+                    int devType = dev.getType();
+                    CharSequence rawName = dev.getProductName();
+                    String candidate = rawName != null ? rawName.toString().trim() : "";
+                    String candidateLower = candidate.toLowerCase();
+                    boolean validLabel = !candidate.isEmpty()
+                            && !candidateLower.equals(modelLower)
+                            && !candidateLower.equals(deviceLower)
+                            && !"speaker".equals(candidateLower)
+                            && !"earpiece".equals(candidateLower)
+                            && !"telephony".equals(candidateLower);
+                    if (devType == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                            || devType == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                            || devType == AudioDeviceInfo.TYPE_USB_HEADSET
+                            || devType == AudioDeviceInfo.TYPE_LINE_ANALOG
+                            || devType == AudioDeviceInfo.TYPE_AUX_LINE) {
+                        wiredName = validLabel ? candidate : "Wired Headphones";
+                    } else if (devType == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                            || devType == AudioDeviceInfo.TYPE_BLE_HEADSET
+                            || devType == AudioDeviceInfo.TYPE_BLE_SPEAKER
+                            || devType == AudioDeviceInfo.TYPE_HEARING_AID) {
+                        if (btName == null || validLabel) {
+                            btName = validLabel ? candidate : "Bluetooth Audio";
+                        }
+                    } else if (devType == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+                        if (btScoName == null || validLabel) {
+                            btScoName = validLabel ? candidate : "Bluetooth Audio";
+                        }
+                    }
+                }
+                @SuppressWarnings("deprecation")
+                boolean a2dpOn = audioManager.isBluetoothA2dpOn();
+                if (wiredName != null && (!a2dpOn || btName == null)) {
+                    name = wiredName;
+                    type = "wired";
+                    isExternal = true;
+                } else if (btName != null) {
+                    name = btName;
+                    type = "bluetooth";
+                    isExternal = true;
+                } else if (btScoName != null) {
+                    name = btScoName;
+                    type = "bluetooth";
+                    isExternal = true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        JSObject res = new JSObject();
+        res.put("name", name);
+        res.put("type", type);
+        res.put("isExternal", isExternal);
+        return res;
+    }
+
+    private void emitAudioOutputChanged(boolean force) {
+        JSObject info = buildAudioOutputInfo();
+        String key = info.optString("type") + "|" + info.optString("name");
+        if (!force && key.equals(lastEmittedOutputKey)) return;
+        lastEmittedOutputKey = key;
+        mainHandler.post(() -> notifyListeners("audioOutputChanged", info));
+    }
 
     private synchronized void withController(Consumer<MediaController> action) {
         mainHandler.post(() -> {
@@ -89,7 +198,14 @@ public class NativeQueuePlugin extends Plugin {
             @Override
             public void onNativeQueueToppedUp(List<String> addedTrackIds) {
                 JSObject data = new JSObject();
-                data.put("count", addedTrackIds.size());
+                JSArray ids = new JSArray();
+                if (addedTrackIds != null) {
+                    for (String tid : addedTrackIds) {
+                        if (tid != null && !tid.isEmpty()) ids.put(tid);
+                    }
+                }
+                data.put("count", addedTrackIds != null ? addedTrackIds.size() : 0);
+                data.put("trackIds", ids);
                 notifyListeners("queueToppedUp", data);
             }
 
@@ -902,8 +1018,67 @@ public class NativeQueuePlugin extends Plugin {
         }
     }
 
+    @PluginMethod
+    public void getAudioOutputDevice(PluginCall call) {
+        call.resolve(buildAudioOutputInfo());
+    }
+
+    @PluginMethod
+    public void openAudioOutputSettings(PluginCall call) {
+        Activity act = getActivity();
+        if (act == null) {
+            call.resolve(new JSObject().put("opened", false));
+            return;
+        }
+        mainHandler.post(() -> {
+            try {
+                Intent intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                act.startActivity(intent);
+                call.resolve(new JSObject().put("opened", true));
+            } catch (Throwable err) {
+                try {
+                    Intent fallback = new Intent(Settings.ACTION_SOUND_SETTINGS);
+                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    act.startActivity(fallback);
+                    call.resolve(new JSObject().put("opened", true));
+                } catch (Throwable err2) {
+                    call.resolve(new JSObject().put("opened", false));
+                }
+            }
+        });
+    }
+
+    @PluginMethod
+    public void triggerHaptic(PluginCall call) {
+        String style = call.getString("style", "light");
+        mainHandler.post(() -> {
+            try {
+                WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                if (wv != null) {
+                    int code = HapticFeedbackConstants.KEYBOARD_TAP;
+                    if ("confirm".equals(style) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        code = HapticFeedbackConstants.CONFIRM;
+                    } else if ("medium".equals(style) || "confirm".equals(style)) {
+                        code = HapticFeedbackConstants.CONTEXT_CLICK;
+                    }
+                    wv.performHapticFeedback(code, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
+                }
+            } catch (Throwable ignored) {
+            }
+            call.resolve(new JSObject().put("ok", true));
+        });
+    }
+
     @Override
     protected void handleOnDestroy() {
+        if (audioManager != null && audioOutputCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                audioManager.unregisterAudioDeviceCallback(audioOutputCallback);
+            } catch (Throwable ignored) {
+            }
+            audioOutputCallback = null;
+        }
         NativeQueueService.setEventListener(null);
         listenerRegisteredOnService = false;
         if (controllerFuture != null) {

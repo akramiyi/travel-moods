@@ -148,6 +148,9 @@ interface NativeQueuePluginInterface {
   requestIgnoreBatteryOptimizations(): Promise<{ opened: boolean; alreadyIgnored?: boolean }>;
   getDataSaverStatus(): Promise<{ enabled: boolean; status: number }>;
   openDataSaverSettings(): Promise<{ opened: boolean }>;
+  getAudioOutputDevice(): Promise<{ name: string; type: 'bluetooth' | 'wired' | 'speaker'; isExternal: boolean }>;
+  openAudioOutputSettings(): Promise<{ opened: boolean }>;
+  triggerHaptic(opts?: { style?: 'light' | 'medium' | 'confirm' }): Promise<{ ok: boolean }>;
   addListener(
     eventName: 'trackChange',
     cb: (ev: {
@@ -186,6 +189,14 @@ interface NativeQueuePluginInterface {
   addListener(
     eventName: 'downloadProgress',
     cb: (ev: DownloadProgressEvent) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'queueToppedUp',
+    cb: (ev: { count: number; trackIds?: string[] }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'audioOutputChanged',
+    cb: (ev: { name: string; type: 'bluetooth' | 'wired' | 'speaker'; isExternal: boolean }) => void
   ): Promise<PluginListenerHandle>;
 }
 
@@ -355,6 +366,7 @@ let nqTrackHandle: PluginListenerHandle | null = null;
 let nqStateHandle: PluginListenerHandle | null = null;
 let nqEndedHandle: PluginListenerHandle | null = null;
 let nqErrorHandle: PluginListenerHandle | null = null;
+let nqToppedUpHandle: PluginListenerHandle | null = null;
 
 type NativeQueueCallbacks = {
   onTrackChange?: (ev: {
@@ -380,6 +392,7 @@ type NativeQueueCallbacks = {
     errorCodeName?: string;
     handledNatively?: boolean;
   }) => void;
+  onQueueToppedUp?: (ev: { count: number; trackIds?: string[] }) => void;
 };
 
 const nqCallbacks: NativeQueueCallbacks = {};
@@ -389,6 +402,7 @@ export async function ensureNativeQueueListeners(callbacks: NativeQueueCallbacks
   nqCallbacks.onStateChange = callbacks.onStateChange;
   nqCallbacks.onQueueEnded = callbacks.onQueueEnded;
   nqCallbacks.onTrackError = callbacks.onTrackError;
+  nqCallbacks.onQueueToppedUp = callbacks.onQueueToppedUp;
 
   if (!isNativeQueueAvailable() || nqListenersAttached) return;
   nqListenersAttached = true;
@@ -404,6 +418,9 @@ export async function ensureNativeQueueListeners(callbacks: NativeQueueCallbacks
   });
   nqErrorHandle = await NativeQueue.addListener('trackError', (ev) => {
     nqCallbacks.onTrackError?.(ev);
+  });
+  nqToppedUpHandle = await NativeQueue.addListener('queueToppedUp', (ev) => {
+    nqCallbacks.onQueueToppedUp?.(ev);
   });
 }
 
@@ -1140,9 +1157,48 @@ export async function cleanupNativeCapListeners(): Promise<void> {
   await nqStateHandle?.remove();
   await nqEndedHandle?.remove();
   await nqErrorHandle?.remove();
+  await nqToppedUpHandle?.remove();
   nqTrackHandle = null;
   nqStateHandle = null;
   nqEndedHandle = null;
   nqErrorHandle = null;
+  nqToppedUpHandle = null;
   nqListenersAttached = false;
+}
+
+export interface NativeAudioOutputInfo {
+  name: string;
+  type: 'bluetooth' | 'wired' | 'speaker';
+  isExternal: boolean;
+}
+
+export async function getNativeAudioOutputDevice(): Promise<NativeAudioOutputInfo | null> {
+  if (!isNativeQueueAvailable()) return null;
+  try {
+    return await NativeQueue.getAudioOutputDevice();
+  } catch {
+    return null;
+  }
+}
+
+export async function openNativeAudioOutputSettings(): Promise<boolean> {
+  if (!isNativeQueueAvailable()) return false;
+  try {
+    const res = await NativeQueue.openAudioOutputSettings();
+    return Boolean(res?.opened);
+  } catch {
+    return false;
+  }
+}
+
+export function addNativeAudioOutputListener(
+  cb: (info: NativeAudioOutputInfo) => void
+): Promise<PluginListenerHandle> | null {
+  if (!isNativeQueueAvailable()) return null;
+  return NativeQueue.addListener('audioOutputChanged', cb);
+}
+
+export function triggerNativeHaptic(style: 'light' | 'medium' | 'confirm' = 'light'): void {
+  if (!isNativeQueueAvailable()) return;
+  NativeQueue.triggerHaptic({ style }).catch(() => {});
 }

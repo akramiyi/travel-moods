@@ -20,6 +20,9 @@ import {
   reRankPendingTracks,
   getUserTasteFromStorage,
 } from '../utils/recommendationFeedback';
+import { AudioOutputSheet, AudioOutputIcon } from './AudioOutputSheet';
+import { useAudioOutputDevice } from '../utils/audioOutput';
+import { triggerHaptic } from '../utils/haptics';
 import {
   Play,
   Pause,
@@ -51,6 +54,8 @@ import {
   Volume2,
   VolumeX,
   PictureInPicture2,
+  Bluetooth,
+  Headphones,
 } from 'lucide-react';
 import { retroAudio } from '../utils/audio';
 import {
@@ -353,8 +358,20 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [bgStatusBanner, setBgStatusBanner] = useState<string | null>(null);
   const [showBatteryPrompt, setShowBatteryPrompt] = useState<boolean>(false);
   const [showDataSaverBanner, setShowDataSaverBanner] = useState<boolean>(false);
-  const [likeToast, setLikeToast] = useState<{ track: Track; added: boolean; message?: string; nonce: number } | null>(null);
+  const [likeToast, setLikeToast] = useState<{
+    track: Track;
+    added: boolean;
+    message?: string;
+    onUndo?: () => void;
+    nonce: number;
+  } | null>(null);
   const [savePickerTrack, setSavePickerTrack] = useState<Track | null>(null);
+  const [showAudioOutputSheet, setShowAudioOutputSheet] = useState(false);
+  const audioOutput = useAudioOutputDevice();
+  const [showRecoBanner, setShowRecoBanner] = useState(false);
+  const recoBannerTimerRef = useRef<number | null>(null);
+  const recommendedTrackIdsRef = useRef<Set<string>>(new Set());
+  const lastRecoBannerKeyRef = useRef<string>('');
   const [offlineSavedIds, setOfflineSavedIds] = useState<Set<string>>(
     () => new Set(readCachedOfflineTracks().map((t) => t.trackId || t.id))
   );
@@ -381,13 +398,25 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       }
     };
     const handleToast = (e: Event) => {
-      const detail = (e as CustomEvent<{ track: Track; added: boolean }>).detail;
+      const detail = (e as CustomEvent<{ track: Track; added: boolean; message?: string; onUndo?: () => void }>).detail;
       if (!detail?.track) return;
       if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
-      setLikeToast({ track: detail.track, added: detail.added, nonce: Date.now() });
+      setLikeToast({
+        track: detail.track,
+        added: detail.added,
+        message: detail.message,
+        onUndo: detail.onUndo,
+        nonce: Date.now(),
+      });
       likeToastTimerRef.current = window.setTimeout(() => {
         setLikeToast(null);
       }, 4200);
+    };
+    const handleUndoLike = (e: Event) => {
+      const detail = (e as CustomEvent<{ track: Track; restoreLiked: boolean }>).detail;
+      if (!detail?.track) return;
+      triggerHaptic('light');
+      toggleLikeTrackRef.current?.(detail.track, detail.restoreLiked);
     };
     const handleOpenPicker = (e: Event) => {
       const detail = (e as CustomEvent<{ track: Track }>).detail;
@@ -401,15 +430,18 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     syncOffline();
     window.addEventListener('travel-moods-likes-updated', syncLikes);
     window.addEventListener('travel-moods-like-toast', handleToast);
+    window.addEventListener('travel-moods-undo-like', handleUndoLike);
     window.addEventListener('travel-moods-open-save-picker', handleOpenPicker);
     window.addEventListener('travel-moods-offline-updated', syncOffline);
     return () => {
       window.removeEventListener('travel-moods-likes-updated', syncLikes);
       window.removeEventListener('travel-moods-like-toast', handleToast);
+      window.removeEventListener('travel-moods-undo-like', handleUndoLike);
       window.removeEventListener('travel-moods-open-save-picker', handleOpenPicker);
       window.removeEventListener('travel-moods-offline-updated', syncOffline);
       if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
       if (bgBannerTimerRef.current) window.clearTimeout(bgBannerTimerRef.current);
+      if (recoBannerTimerRef.current) window.clearTimeout(recoBannerTimerRef.current);
     };
   }, []);
 
@@ -462,8 +494,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   }, [activeAudioOverride, currentPlaylist, currentTrackIndex, currentPlaylistName, onActiveTrackChange]);
 
+  const toggleLikeTrackRef = useRef<((track: Track, forceTargetLiked?: boolean) => void) | null>(null);
+
   const toggleLikeTrack = useCallback(
-    (track: Track, forceToggle = false) => {
+    (track: Track, forceToggleOrTarget: boolean = false) => {
       if (!track || track.id === 'placeholder') return;
       if (!user) {
         onRequireAuth?.('Please sign up or sign in to like songs.');
@@ -472,14 +506,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       const isMatch = (a: Track, b: Track) =>
         a.id === b.id || Boolean(a.track_id && b.track_id && a.track_id === b.track_id);
 
-      // Spotify behavior: 2nd tap on an already-liked song opens "Add to playlist / Saved in" panel
-      if (!forceToggle && likedSongs.some((t) => isMatch(t, track))) {
+      const currentlyLiked = likedSongs.some((t) => isMatch(t, track));
+      // Spotify behavior: tapping already-liked green check opens "Saved in" bottom sheet, vibrates crisply
+      if (!forceToggleOrTarget && currentlyLiked) {
+        triggerHaptic('light');
         setSavePickerTrack(track);
         return;
       }
 
-      // On mobile (< 768px) or inside Android APK, always open the "Saved in" bottom sheet on Like too
-      const isMobileViewport = (typeof window !== 'undefined' && window.innerWidth < 768) || isNativeCapacitor();
+      triggerHaptic(currentlyLiked ? 'light' : 'confirm');
 
       setLikedSongs((prev) => {
         const exists = prev.some((t) => isMatch(t, track));
@@ -496,13 +531,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             if (!exists) {
               reRankUpcomingQueueRef.current();
             }
-            if (!forceToggle && isMobileViewport && !exists) {
-              setSavePickerTrack(track);
-            } else if (!forceToggle && !isMobileViewport) {
-              window.dispatchEvent(
-                new CustomEvent('travel-moods-like-toast', { detail: { track, added: !exists } })
-              );
-            }
+            window.dispatchEvent(
+              new CustomEvent('travel-moods-like-toast', { detail: { track, added: !exists } })
+            );
           });
         } catch {
           // Ignore storage quota errors
@@ -512,6 +543,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     },
     [user, onRequireAuth, likedSongs]
   );
+
+  toggleLikeTrackRef.current = (trk: Track, restoreLiked?: boolean) => {
+    const isMatch = (a: Track, b: Track) =>
+      a.id === b.id || Boolean(a.track_id && b.track_id && a.track_id === b.track_id);
+    if (typeof restoreLiked === 'boolean') {
+      const currentlyLiked = likedSongs.some((t) => isMatch(t, trk));
+      if (currentlyLiked !== restoreLiked) {
+        toggleLikeTrack(trk, true);
+      }
+      return;
+    }
+    toggleLikeTrack(trk, true);
+  };
 
   // Background & Screen Wake Lock States
   const [keepScreenAwake, setKeepScreenAwake] = useState<boolean>(true);
@@ -731,6 +775,32 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     return `rgb(${r}, ${g}, ${b})`;
   })();
   const isNativeAudioTrack = Boolean(currentTrack?.audioUrl || currentTrack?.stream_url);
+
+  useEffect(() => {
+    const tid = currentTrack?.track_id || currentTrack?.id;
+    if (!tid || tid === 'placeholder') {
+      setShowRecoBanner(false);
+      return;
+    }
+    const bannerKey = `${tid}:${currentTrackIndex}`;
+    const isReco =
+      recommendedTrackIdsRef.current.has(tid) ||
+      /\b(recommended|radio|autoplay|similar)\b/i.test(currentPlaylistName || '');
+    if (isReco && lastRecoBannerKeyRef.current !== bannerKey) {
+      lastRecoBannerKeyRef.current = bannerKey;
+      if (recoBannerTimerRef.current) window.clearTimeout(recoBannerTimerRef.current);
+      const raf = window.requestAnimationFrame(() => {
+        setShowRecoBanner(true);
+      });
+      recoBannerTimerRef.current = window.setTimeout(() => {
+        setShowRecoBanner(false);
+      }, 4500);
+      return () => window.cancelAnimationFrame(raf);
+    }
+    if (!isReco) {
+      setShowRecoBanner(false);
+    }
+  }, [currentTrack?.track_id, currentTrack?.id, currentTrackIndex, currentPlaylistName]);
 
   useEffect(() => {
     currentTrackIndexRef.current = currentTrackIndex;
@@ -1403,6 +1473,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           const latestIds = new Set(latestCur.map((t) => t.track_id || t.id));
           const fresh = candidates.filter((s) => s.track_id && !latestIds.has(s.track_id || s.id));
           if (fresh.length > 0) {
+            for (const f of fresh) {
+              const fid = f.track_id || f.id;
+              if (fid) recommendedTrackIdsRef.current.add(fid);
+            }
             const updated = [...latestCur, ...fresh];
             setCurrentPlaylist(updated);
             currentPlaylistRef.current = updated;
@@ -1690,6 +1764,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       onQueueEnded: () => {
         if (!nativeQueueActiveRef.current) return;
         handleTrackCompletedRef.current();
+      },
+      onQueueToppedUp: (ev: { count: number; trackIds?: string[] }) => {
+        if (!Array.isArray(ev?.trackIds)) return;
+        for (const tid of ev.trackIds) {
+          if (tid) recommendedTrackIdsRef.current.add(tid);
+        }
       },
       onTrackError: async (ev: {
         index?: number;
@@ -2994,6 +3074,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     currentTrackIndexRef.current = startIdx;
 
     const first = targetList[startIdx];
+    const isRecommendedPlaylist = /\b(recommended|radio|autoplay|similar)\b/i.test(playlistName || '');
+    for (const item of targetList) {
+      const tid = item?.track_id || item?.id;
+      if (!tid) continue;
+      if (isRecommendedPlaylist) recommendedTrackIdsRef.current.add(tid);
+      else recommendedTrackIdsRef.current.delete(tid);
+    }
     if (first) {
       playTrackItem(first, playlistName, true, () => goToTrack('next', true));
       if (
@@ -5284,8 +5371,23 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         </div>
       )}
 
-      {/* Spotify-Style Mobile Mini-Player Bar (Single Dock Gradient Owned by MusicPage) */}
+      {/* Spotify-Style Mobile Mini-Player Bar + Slide-Up "Recommended for you" Auto Banner (Pic 3) */}
       {isMusicPage && currentTrack.id !== 'placeholder' && (
+          <>
+          <div
+            aria-hidden={!showRecoBanner}
+            className="lg:hidden fixed left-[max(0.5rem,var(--tm-safe-left))] right-[max(0.5rem,var(--tm-safe-right))] bottom-[calc(var(--tm-mini-bottom)+var(--tm-mini-h)-4px)] z-[39] pointer-events-none overflow-hidden"
+          >
+            <div
+              style={{
+                backgroundColor: darkMiniPlayerBg,
+                transform: showRecoBanner ? 'translate3d(0, 0, 0)' : 'translate3d(0, 105%, 0)',
+              }}
+              className="w-full px-3 pt-1.5 pb-2 rounded-t-md border-t border-x border-white/10 text-[11px] font-medium text-white/95 shadow-[0_-6px_16px_rgba(0,0,0,0.45)] transition-transform duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform flex items-center justify-between"
+            >
+              <span className="truncate">Recommended for you</span>
+            </div>
+          </div>
           <div
             data-tm-mini-player="true"
             onClick={(e) => e.stopPropagation()}
@@ -5331,7 +5433,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             miniSwipeRef.current = null;
           }}
           style={{ backgroundColor: darkMiniPlayerBg }}
-          className="lg:hidden fixed left-[max(0.5rem,var(--tm-safe-left))] right-[max(0.5rem,var(--tm-safe-right))] bottom-[var(--tm-mini-bottom)] z-40 h-[var(--tm-mini-h)] rounded-md bg-[#181818] opacity-100 px-2.5 flex items-center gap-2.5 shadow-[0_6px_18px_rgba(0,0,0,0.78)] overflow-hidden text-white touch-pan-y transition-colors duration-500"
+          className="lg:hidden fixed left-[max(0.5rem,var(--tm-safe-left))] right-[max(0.5rem,var(--tm-safe-right))] bottom-[var(--tm-mini-bottom)] z-40 h-[var(--tm-mini-h)] rounded-md bg-[#181818] opacity-100 px-2.5 flex items-center gap-2 shadow-[0_6px_18px_rgba(0,0,0,0.78)] overflow-hidden text-white touch-pan-y transition-colors duration-500"
         >
           <div
             role="button"
@@ -5364,35 +5466,65 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 }}
               >
                 <MiniMarqueeText
-                  text={currentTrack.title}
+                  text={audioOutput.isExternal ? `${currentTrack.title} \u2022 ${currentTrack.artist}` : currentTrack.title}
                   trackKey={`${currentTrack.id}-title`}
                   isPlaying={isPlaying}
                   alwaysScroll
                   className="text-[13px] font-bold text-white leading-tight"
                 />
-                <MiniMarqueeText
-                  text={currentTrack.artist}
-                  trackKey={`${currentTrack.id}-artist`}
-                  isPlaying={isPlaying}
-                  alwaysScroll
-                  className="text-[11px] text-[#B3B3B3] leading-tight mt-0.5"
-                >
-                  <ArtistLinks
-                    artist={currentTrack.artist}
-                    artistRefs={currentTrack.artistRefs}
-                  />
-                </MiniMarqueeText>
+                {audioOutput.isExternal ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      triggerHaptic('light');
+                      setShowAudioOutputSheet(true);
+                    }}
+                    className="flex items-center gap-1 text-[11px] font-medium text-[#1ed760] leading-tight mt-0.5 truncate max-w-full cursor-pointer"
+                  >
+                    {audioOutput.type === 'bluetooth' ? (
+                      <Bluetooth className="w-3 h-3 shrink-0" />
+                    ) : (
+                      <Headphones className="w-3 h-3 shrink-0" />
+                    )}
+                    <span className="truncate">{audioOutput.name}</span>
+                  </button>
+                ) : (
+                  <MiniMarqueeText
+                    text={currentTrack.artist}
+                    trackKey={`${currentTrack.id}-artist`}
+                    isPlaying={isPlaying}
+                    alwaysScroll
+                    className="text-[11px] text-[#B3B3B3] leading-tight mt-0.5"
+                  >
+                    <ArtistLinks
+                      artist={currentTrack.artist}
+                      artistRefs={currentTrack.artistRefs}
+                    />
+                  </MiniMarqueeText>
+                )}
               </div>
             </div>
           </div>
 
-          {renderBarDownloadButton('mini')}
+          <button
+            type="button"
+            aria-label={audioOutput.isExternal ? `Playing on ${audioOutput.name}` : 'Connect to a device'}
+            onClick={(e) => {
+              e.stopPropagation();
+              triggerHaptic('light');
+              setShowAudioOutputSheet(true);
+            }}
+            className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer touch-manipulation text-white/85 hover:bg-white/10"
+          >
+            <AudioOutputIcon device={audioOutput} className="w-5 h-5" />
+          </button>
 
           <button
             type="button"
             aria-label={likedSongs.some((t) => t.id === currentTrack.id) ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
             onClick={() => toggleLikeTrack(currentTrack)}
-            className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer touch-manipulation ${
+            className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer touch-manipulation active:scale-95 transition-transform ${
               likedSongs.some((t) => t.id === currentTrack.id)
                 ? 'bg-[#1ed760] text-black'
                 : 'border border-white/75 text-white'
@@ -5425,6 +5557,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             <div className="h-full bg-white rounded-full transition-all duration-150" style={{ width: `${progress}%` }} />
           </div>
           </div>
+          </>
       )}
 
       {/* Synced Lyrics Modal */}
@@ -5556,13 +5689,20 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         </div>
       )}
 
-      {/* Spotify-Style Floating Liked Songs Toast (Desktop Only — Mobile uses "Saved in" bottom sheet) */}
+      {/* Spotify-Style Floating Liked Songs Toast (Mobile & Desktop, with Undo / Change / Dismiss x) */}
       {likeToast && (
         <div
           key={likeToast.nonce}
           role="status"
           aria-live="polite"
-          className="hidden md:flex fixed bottom-[86px] left-1/2 -translate-x-1/2 z-[110] items-center gap-3 px-3.5 py-2.5 rounded-lg bg-white text-black shadow-[0_12px_36px_rgba(0,0,0,0.55)] max-w-[92vw] animate-fade-in"
+          data-tm-like-toast="true"
+          className={`flex fixed left-1/2 -translate-x-1/2 z-[260] items-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-white text-black shadow-[0_12px_36px_rgba(0,0,0,0.6)] max-w-[94vw] animate-fade-in ${
+            savePickerTrack
+              ? 'top-[calc(max(12px,var(--tm-safe-top))+52px)] md:top-auto md:bottom-[86px]'
+              : showNowPlaying
+              ? 'bottom-[max(5.5rem,calc(var(--tm-safe-bottom)+5rem))] md:bottom-[86px]'
+              : 'bottom-[calc(var(--tm-mini-bottom)+var(--tm-mini-h)+10px)] md:bottom-[86px]'
+          }`}
         >
           <span
             className={`w-6 h-6 rounded flex items-center justify-center shrink-0 ${
@@ -5573,27 +5713,53 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           >
             <Heart className={`w-3.5 h-3.5 ${likeToast.added ? 'fill-current' : ''}`} />
           </span>
-          <span className="text-[13px] font-semibold text-black whitespace-nowrap truncate">
+          <span className="text-[13px] font-semibold text-black whitespace-nowrap truncate max-w-[42vw] sm:max-w-xs">
             {likeToast.message || (likeToast.added ? 'Added to Liked Songs.' : 'Removed from Liked Songs.')}
           </span>
-          {!likeToast.message && (
+          {!likeToast.message && likeToast.added && (
             <button
               type="button"
               onClick={() => {
                 const target = likeToast.track;
+                triggerHaptic('light');
                 if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
                 setLikeToast(null);
-                if (likeToast.added) {
-                  setSavePickerTrack(target);
-                } else {
-                  toggleLikeTrack(target, true);
-                }
+                setSavePickerTrack(target);
               }}
-              className="text-[13px] font-bold text-[#15803d] hover:text-[#166534] hover:underline cursor-pointer shrink-0 pl-1"
+              className="text-[13px] font-bold text-[#15803d] hover:text-[#166534] hover:underline cursor-pointer shrink-0 pl-0.5"
             >
-              {likeToast.added ? 'Change' : 'Undo'}
+              Change
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              const target = likeToast.track;
+              const customUndo = likeToast.onUndo;
+              triggerHaptic('light');
+              if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
+              setLikeToast(null);
+              if (customUndo) {
+                customUndo();
+              } else {
+                toggleLikeTrack(target, true);
+              }
+            }}
+            className="text-[13px] font-bold text-black/80 hover:text-black hover:underline cursor-pointer shrink-0 pl-0.5"
+          >
+            Undo
+          </button>
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={() => {
+              if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
+              setLikeToast(null);
+            }}
+            className="w-6 h-6 -mr-1 rounded-full flex items-center justify-center text-black/60 hover:text-black hover:bg-black/10 cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5 stroke-[2.5]" />
+          </button>
         </div>
       )}
 
@@ -5605,12 +5771,28 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         likedSongs={likedSongs}
         onLikedChange={setLikedSongs}
         onRequireAuth={onRequireAuth}
-        onShowToast={(msg, trk, added) => {
+        onShowToast={(msg, trk, added, onUndo) => {
           if (!trk) return;
           if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
-          setLikeToast({ track: trk, added: Boolean(added), message: msg || undefined, nonce: Date.now() });
+          setLikeToast({
+            track: trk,
+            added: Boolean(added),
+            message: msg || undefined,
+            onUndo,
+            nonce: Date.now(),
+          });
           likeToastTimerRef.current = window.setTimeout(() => setLikeToast(null), 4200);
         }}
+      />
+
+      <AudioOutputSheet
+        isOpen={showAudioOutputSheet}
+        onClose={() => setShowAudioOutputSheet(false)}
+        device={audioOutput}
+        volume={volume}
+        isMuted={isMuted}
+        onChangeVolume={(val) => applyVolume(val, val <= 0)}
+        onToggleMute={() => applyVolume(volume > 0 ? volume : 1, !isMuted)}
       />
 
       <NowPlayingModal
@@ -5693,6 +5875,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           setShowTracklist(true);
           setShowMyQueue(true);
         }}
+        audioOutput={audioOutput}
+        onOpenAudioOutput={() => setShowAudioOutputSheet(true)}
       />
       {pipContainer &&
         currentTrack.id !== 'placeholder' &&
