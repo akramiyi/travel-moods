@@ -958,7 +958,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           </div>
         )}
 
-        <div className="relative z-10 max-w-lg mx-auto px-5 pt-[calc(max(10px,var(--tm-safe-top))+14px)] pb-4 flex flex-col min-h-[calc(100dvh-74px-var(--tm-safe-bottom))] justify-between gap-2.5">
+        <div className="relative z-10 max-w-lg mx-auto px-5 pt-[calc(max(10px,var(--tm-safe-top))+10px)] pb-3 flex flex-col min-h-[calc(100dvh-56px-var(--tm-safe-bottom))] justify-between gap-2">
           {/* Top Bar (Pull down anywhere here or at scrollTop=0 to dismiss) */}
           <div
             ref={headerDragZoneRef}
@@ -997,7 +997,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             className={
               showFullScreenCanvas
                 ? 'relative w-full flex-1 min-h-[28dvh] select-none touch-pan-y flex items-center justify-center'
-                : 'relative w-full my-auto overflow-hidden rounded-xl select-none touch-pan-y'
+                : 'relative w-full max-w-[min(100%,40dvh)] mx-auto my-auto overflow-hidden rounded-xl select-none touch-pan-y'
             }
           >
             {showFullScreenCanvas ? (
@@ -1418,7 +1418,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         {(syncedLines.length > 0 || Boolean(plainLyrics) || lyricsLoading) && (
           <section
             style={{ backgroundColor: coverPalette.lyricsBg }}
-            className="rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl transition-colors duration-500"
+            className="rounded-2xl px-4 pt-3.5 pb-5 sm:p-5 space-y-5 shadow-xl transition-colors duration-500"
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-[15px] font-bold text-white">Lyrics preview</h3>
