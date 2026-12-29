@@ -4,7 +4,6 @@ import { fetchWithResilience } from './networkManager';
 import { estimateUtf8Bytes, idbGet, idbSet, idbTouch } from './idbStorage';
 import {
   extractMobile720UrlFromHtml,
-  isLightweightCanvasUrl,
   lookupItunesMusicVideoDetailed,
 } from '../../api/_lib/canvasMatcher.js';
 
@@ -18,12 +17,56 @@ const HIT_TTL_MS = 10 * 60 * 1000;
 const MISS_TTL_MS = 2 * 60 * 1000;
 const MAX_BLOB_ENTRIES = 5;
 const MAX_BLOB_BYTES = 28 * 1024 * 1024;
+const CANVAS_MEDIA_CACHE_NAME = 'tm-canvas-media-v1';
+const MAX_PERSISTENT_MEDIA_ENTRIES = 14;
 
 const canvasMemoryCache = new Map<string, CachedCanvasEntry>();
 const inFlightRequests = new Map<string, Promise<string | null>>();
 const canvasBlobCache = new Map<string, string>();
 const inFlightBlobRequests = new Map<string, Promise<{ src: string; isBlob: boolean }>>();
 const activeBlobPins = new Map<string, number>();
+
+async function readPersistentCanvasBlob(videoUrl: string): Promise<Blob | null> {
+  if (typeof caches === 'undefined') return null;
+  try {
+    const cache = await caches.open(CANVAS_MEDIA_CACHE_NAME);
+    const match = await cache.match(videoUrl);
+    if (!match) return null;
+    const rawBlob = await match.blob();
+    if (rawBlob.size < 8192 || rawBlob.size > MAX_BLOB_BYTES) {
+      await cache.delete(videoUrl).catch(() => {});
+      return null;
+    }
+    return rawBlob.type === 'video/mp4' ? rawBlob : new Blob([rawBlob], { type: 'video/mp4' });
+  } catch {
+    return null;
+  }
+}
+
+async function writePersistentCanvasBlob(videoUrl: string, mp4Blob: Blob): Promise<void> {
+  if (typeof caches === 'undefined') return;
+  try {
+    const cache = await caches.open(CANVAS_MEDIA_CACHE_NAME);
+    await cache.put(
+      videoUrl,
+      new Response(mp4Blob, {
+        headers: {
+          'Content-Type': 'video/mp4',
+          'Cache-Control': 'public, max-age=2592000',
+        },
+      })
+    );
+    const keys = await cache.keys();
+    if (keys.length > MAX_PERSISTENT_MEDIA_ENTRIES) {
+      const overflow = keys.length - MAX_PERSISTENT_MEDIA_ENTRIES;
+      for (let i = 0; i < overflow; i++) {
+        await cache.delete(keys[i]).catch(() => {});
+      }
+    }
+  } catch {
+    // Ignore storage quota or Cache API restrictions
+  }
+}
 
 export function pinCanvasBlobUrl(src: string | null | undefined): () => void {
   if (!src || !src.startsWith('blob:')) return () => {};
@@ -71,7 +114,8 @@ function isDataSaverActive(): boolean {
 }
 
 export function fetchCanvasBlobUrl(
-  videoUrl: string
+  videoUrl: string,
+  options?: { delayUncachedMs?: number }
 ): Promise<{ src: string; isBlob: boolean }> {
   const clean = (videoUrl || '').trim();
   if (!clean) return Promise.resolve({ src: '', isBlob: false });
@@ -79,7 +123,7 @@ export function fetchCanvasBlobUrl(
   const cachedBlob = getCachedCanvasBlobUrl(clean);
   if (cachedBlob) return Promise.resolve({ src: cachedBlob, isBlob: true });
 
-  if (isDataSaverActive() || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
     return Promise.resolve({ src: clean, isBlob: false });
   }
 
@@ -87,6 +131,33 @@ export function fetchCanvasBlobUrl(
   if (existing) return existing;
 
   const task = (async (): Promise<{ src: string; isBlob: boolean }> => {
+    // 1. Check persistent Cache API first (<15ms local flash hit across cold restarts, works even with Data Saver)
+    const persistedBlob = await readPersistentCanvasBlob(clean);
+    if (persistedBlob) {
+      const blobUrl = URL.createObjectURL(persistedBlob);
+      storeBlobUrl(clean, blobUrl);
+      return { src: blobUrl, isBlob: true };
+    }
+
+    if (isDataSaverActive()) {
+      return { src: clean, isBlob: false };
+    }
+
+    // 2. Yield briefly on uncached tracks so audio stream finishes its fast-start buffer first
+    const delayMs = options?.delayUncachedMs ?? 0;
+    if (delayMs > 0) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, delayMs));
+      const raceHit = getCachedCanvasBlobUrl(clean) || (await readPersistentCanvasBlob(clean));
+      if (raceHit instanceof Blob) {
+        const blobUrl = URL.createObjectURL(raceHit);
+        storeBlobUrl(clean, blobUrl);
+        return { src: blobUrl, isBlob: true };
+      }
+      if (typeof raceHit === 'string') {
+        return { src: raceHit, isBlob: true };
+      }
+    }
+
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? window.setTimeout(() => controller.abort(), 90000) : null;
     try {
@@ -107,6 +178,7 @@ export function fetchCanvasBlobUrl(
       // Normalize video/x-m4v -> video/mp4 so Chromium hardware MediaCodec decodes natively in memory
       const mp4Blob =
         rawBlob.type === 'video/mp4' ? rawBlob : new Blob([rawBlob], { type: 'video/mp4' });
+      void writePersistentCanvasBlob(clean, mp4Blob);
       const blobUrl = URL.createObjectURL(mp4Blob);
       storeBlobUrl(clean, blobUrl);
       return { src: blobUrl, isBlob: true };
@@ -129,9 +201,7 @@ export async function warmCanvasMedia(
 ): Promise<void> {
   const url = await fetchCanvasCached(trackId, title, artist);
   if (!url) return;
-  if (!isLightweightCanvasUrl(url)) {
-    await fetchCanvasBlobUrl(url);
-  }
+  await fetchCanvasBlobUrl(url);
 }
 
 function getCachedUrl(key: string): string | null | undefined {

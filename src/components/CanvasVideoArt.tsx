@@ -6,7 +6,6 @@ import {
   getCachedCanvasBlobUrl,
   pinCanvasBlobUrl,
 } from '../utils/canvasCache';
-import { isLightweightCanvasUrl } from '../../api/_lib/canvasMatcher.js';
 import { buildProxyStreamUrl } from '../utils/musicApi';
 
 const TRANSPARENT_POSTER_GIF =
@@ -87,16 +86,9 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
         return;
       }
 
-      // Lightweight 720w (~6MB, ~1.6Mbps) / third-party Canvas clips stream smoothly in ~2-4s without
-      // waiting for full download; heavy 1920w (~18MB, ~4.9Mbps) pre-buffer to RAM Blob to avoid CDN stalls.
-      if (isLightweightCanvasUrl(resolved)) {
-        setResolvedSrc(resolved);
-        setIsBlobBacked(false);
-        return;
-      }
-
-      // Single-stream download into RAM Blob prevents throttled CDN stutter ("atak-atak")
-      const media = await fetchCanvasBlobUrl(resolved);
+      // Always resolve into local Cache API / RAM MP4 Blob (yielding ~650ms on uncached misses
+      // so audio starts first without competing bandwidth, and looping locally with 0 stalls).
+      const media = await fetchCanvasBlobUrl(resolved, { delayUncachedMs: 650 });
       if (!active || !media.src) return;
       setResolvedSrc(media.src);
       setIsBlobBacked(media.isBlob);
@@ -230,30 +222,11 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
           disablePictureInPicture
           disableRemotePlayback
           onClick={onClick}
-          style={{
-            transform: showFallbackImg
-              ? 'translate3d(0, 0, 0)'
-              : 'translate3d(0, 0, 0) scale(1.16)',
-            WebkitTransform: showFallbackImg
-              ? 'translate3d(0, 0, 0)'
-              : 'translate3d(0, 0, 0) scale(1.16)',
-            willChange: 'transform',
-          }}
           onCanPlayThrough={() => {
             const el = videoRef.current;
             if (!el) return;
             syncPlayback();
-            if (el.paused && !framePaintedRef.current) {
-              // Decode frame 1 silently even if track starts paused so user never sees a blank canvas box
-              if (el.currentTime < 0.05) {
-                try {
-                  el.currentTime = 0.08;
-                } catch {
-                  // Ignore
-                }
-              }
-            }
-            if (!el.paused || framePaintedRef.current) {
+            if (!el.paused || framePaintedRef.current || isBlobBacked) {
               markReadyAfterFrame(el);
             }
           }}

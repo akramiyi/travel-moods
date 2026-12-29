@@ -220,16 +220,22 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     setIsCanvasVideoReady(ready);
   }, []);
 
-  // Pre-warm active & next track Canvas clips into RAM Blob cache so WebView plays smoothly at 60fps
+  // Pre-warm current & next track Canvas MP4 blobs into Cache API/RAM after yielding to audio startup
   useEffect(() => {
-    if (!canvasEnabled || !track?.id || track.id === 'placeholder') return;
-    void warmCanvasMedia(track.track_id || track.id, track.title, track.artist);
-    if (isOpen && nextTrack?.id && nextTrack.id !== 'placeholder') {
-      const t = window.setTimeout(() => {
+    if (!canvasEnabled || !isOpen || !track?.id || track.id === 'placeholder') return;
+    const activeTimer = window.setTimeout(() => {
+      void warmCanvasMedia(track.track_id || track.id, track.title, track.artist);
+    }, 850);
+    let nextTimer: number | null = null;
+    if (nextTrack?.id && nextTrack.id !== 'placeholder') {
+      nextTimer = window.setTimeout(() => {
         void warmCanvasMedia(nextTrack.track_id || nextTrack.id, nextTrack.title, nextTrack.artist);
-      }, 900);
-      return () => window.clearTimeout(t);
+      }, 4200);
     }
+    return () => {
+      window.clearTimeout(activeTimer);
+      if (nextTimer !== null) window.clearTimeout(nextTimer);
+    };
   }, [
     canvasEnabled,
     isOpen,
@@ -871,7 +877,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
       <div
         data-no-sheet-drag
         style={{ backgroundColor: coverPalette.ambientHex }}
-        className={`fixed top-0 inset-x-0 z-30 backdrop-blur-xl transition-all duration-200 ${
+        className={`fixed top-0 inset-x-0 z-30 transition-all duration-200 ${
           isScrolledPastHero
             ? 'opacity-100 translate-y-0 pointer-events-auto shadow-[0_8px_24px_rgba(0,0,0,0.45)]'
             : 'opacity-0 -translate-y-3 pointer-events-none'

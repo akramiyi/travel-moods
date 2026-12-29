@@ -860,21 +860,25 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   }, [showTracklist, currentTrackIndex, drawerTab]);
 
-  // Initialize silent audio keep-alive anchor
+  // Clean up lazily created silent audio keep-alive anchor (only used on web/iOS fallback, never on NativeQueue APK)
   useEffect(() => {
-    const url = createSilentAudioUrl();
-    silentAudioUrlRef.current = url;
-    const audio = new Audio(url);
-    audio.loop = true;
-    audio.volume = 0.01;
-    audio.setAttribute('playsinline', 'true');
-    silentAudioRef.current = audio;
-
     return () => {
-      audio.pause();
-      audio.src = '';
+      if (silentAudioRef.current) {
+        try {
+          silentAudioRef.current.pause();
+          silentAudioRef.current.src = '';
+        } catch {
+          // Ignore
+        }
+        silentAudioRef.current = null;
+      }
       if (silentAudioUrlRef.current) {
-        URL.revokeObjectURL(silentAudioUrlRef.current);
+        try {
+          URL.revokeObjectURL(silentAudioUrlRef.current);
+        } catch {
+          // Ignore
+        }
+        silentAudioUrlRef.current = null;
       }
     };
   }, []);
@@ -884,15 +888,26 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       silentAudioRef.current?.pause();
       return;
     }
+    if (!shouldPlay) {
+      silentAudioRef.current?.pause();
+      return;
+    }
+    if (!silentAudioRef.current) {
+      const url = createSilentAudioUrl();
+      silentAudioUrlRef.current = url;
+      const audio = new Audio();
+      audio.preload = 'none';
+      audio.loop = true;
+      audio.volume = 0.01;
+      audio.setAttribute('playsinline', 'true');
+      audio.src = url;
+      silentAudioRef.current = audio;
+    }
     const sa = silentAudioRef.current;
     if (!sa) return;
-    if (shouldPlay) {
-      sa.play().catch(() => {
-        // Autoplay restriction until user gesture
-      });
-    } else {
-      sa.pause();
-    }
+    sa.play().catch(() => {
+      // Autoplay restriction until user gesture
+    });
   }, []);
 
   // Screen Wake Lock Management
@@ -4142,7 +4157,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       {/* Native HTML5 Audio Engine (same-origin /api/music/stream -> 100% lock-screen & minimize background play!) */}
       <audio
         ref={nativeAudioRef}
-        preload="auto"
+        preload={isNativeQueueAvailable() ? 'none' : 'auto'}
         playsInline
         onLoadedMetadata={() => {
           const d = nativeAudioRef.current?.duration || 0;
