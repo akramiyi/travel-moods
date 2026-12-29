@@ -1,6 +1,7 @@
 // src/utils/clientCache.ts
-// Client L3/L4/L5/L6/L8 cache wrapper:
-// - L3: Memory + sessionStorage + localStorage hybrid (<= 100 KB/entry, 50-entry LRU limit)
+// Client L3/L3+/L4/L5/L6/L8 cache wrapper:
+// - L3: In-memory fast RAM map (`memStore`)
+// - L3+: Async IndexedDB (`travel-moods-cache-v1`, 500MB+ budget, no 100KB/50-entry cap) with localStorage fallback
 // - L4: Stale-While-Revalidate with silent background refresh callback (`onRevalidate`)
 // - L5: Client Singleflight request coalescing
 // - L6: Audio URL `Expires` timestamp guard (60s margin)
@@ -14,11 +15,28 @@ import {
   parseAudioUrlExpiryMs,
 } from '../../lib/cache';
 import { Singleflight } from '../../lib/singleflight';
+import {
+  estimateUtf8Bytes,
+  idbDelete,
+  idbDeleteWhere,
+  idbGet,
+  idbGetAllRecent,
+  idbGetStats,
+  idbSet,
+  idbTouch,
+  isIndexedDbAvailable,
+} from './idbStorage';
 
 const KEY_PREFIX = 'tm_cache_v1:';
 const INDEX_KEY = 'tm_cache_v1:__index__';
-const MAX_CLIENT_ENTRIES = 50;
-const MAX_ENTRY_BYTES = 100 * 1024; // 100 KB
+const MAX_LEGACY_ENTRIES = 50;
+const MAX_LEGACY_ENTRY_BYTES = 100 * 1024; // Fallback cap only when IndexedDB is unavailable
+
+let lastKnownIdbStats = {
+  available: isIndexedDbAvailable(),
+  count: 0,
+  totalBytes: 0,
+};
 
 export interface ClientCacheEntry<T> {
   key: string;
@@ -178,9 +196,9 @@ function deleteFromWebStorage(key: string, index?: Record<string, ClientIndexRec
 
 function evictLruIfNeeded(incomingKey: string, index: Record<string, ClientIndexRecord>, reserveSlots = 1): void {
   const keys = Object.keys(index).filter((k) => k !== incomingKey);
-  if (keys.length + reserveSlots <= MAX_CLIENT_ENTRIES) return;
+  if (keys.length + reserveSlots <= MAX_LEGACY_ENTRIES) return;
   keys.sort((a, b) => (index[a]?.lastAccessedAt || 0) - (index[b]?.lastAccessedAt || 0));
-  const toRemoveCount = keys.length + reserveSlots - MAX_CLIENT_ENTRIES;
+  const toRemoveCount = keys.length + reserveSlots - MAX_LEGACY_ENTRIES;
   for (let i = 0; i < toRemoveCount; i++) {
     const k = keys[i];
     deleteFromWebStorage(k, index);
@@ -189,16 +207,35 @@ function evictLruIfNeeded(incomingKey: string, index: Record<string, ClientIndex
 }
 
 function byteSizeUtf8(text: string): number {
-  try {
-    return new TextEncoder().encode(text).length;
-  } catch {
-    return text.length * 2;
-  }
+  return estimateUtf8Bytes(text);
 }
 
-function readStoredEntry<T>(key: string): ClientCacheEntry<T> | null {
+async function readStoredEntryAsync<T>(key: string): Promise<ClientCacheEntry<T> | null> {
   const mem = memStore.get(key) as ClientCacheEntry<T> | undefined;
   if (mem) return mem;
+
+  // Primary L3+: IndexedDB (500MB+ async persistent storage, holds >100KB artist/album payloads)
+  if (isIndexedDbAvailable()) {
+    try {
+      const idbRec = await idbGet<T>(key);
+      if (idbRec) {
+        const entry: ClientCacheEntry<T> = {
+          key: idbRec.key,
+          value: idbRec.value,
+          createdAt: idbRec.createdAt,
+          expiresAt: idbRec.expiresAt,
+          staleUntil: idbRec.staleUntil,
+          tags: idbRec.tags || [],
+          endpoint: idbRec.endpoint || 'generic',
+          audioExpiresAt: idbRec.audioExpiresAt,
+        };
+        memStore.set(key, entry);
+        return entry;
+      }
+    } catch {
+      // Fall through cleanly to web storage fallback
+    }
+  }
 
   for (const kind of ['session', 'local'] as const) {
     const store = getStorage(kind);
@@ -209,12 +246,14 @@ function readStoredEntry<T>(key: string): ClientCacheEntry<T> | null {
       const parsed = JSON.parse(raw) as ClientCacheEntry<T>;
       if (parsed && parsed.key === key && 'value' in parsed) {
         memStore.set(key, parsed);
-        if (kind === 'local') {
-          try {
-            getStorage('session')?.setItem(key, raw);
-          } catch {
-            // Ignore session quota errors
-          }
+        // Upgrade legacy localStorage entry into IndexedDB asynchronously
+        if (isIndexedDbAvailable()) {
+          const now = Date.now();
+          void idbSet({
+            ...parsed,
+            size: byteSizeUtf8(raw),
+            lastAccessedAt: now,
+          });
         }
         return parsed;
       }
@@ -225,14 +264,40 @@ function readStoredEntry<T>(key: string): ClientCacheEntry<T> | null {
   return null;
 }
 
-function writeStoredEntry<T>(entry: ClientCacheEntry<T>): void {
+async function writeStoredEntryAsync<T>(entry: ClientCacheEntry<T>): Promise<void> {
   memStore.set(entry.key, entry);
+  const now = Date.now();
   const serialized = JSON.stringify(entry);
   const sizeBytes = byteSizeUtf8(serialized);
 
-  if (sizeBytes > MAX_ENTRY_BYTES) {
+  // Store every valid payload in IndexedDB (even >100KB artist profiles & 50-track albums)
+  if (isIndexedDbAvailable()) {
+    const ok = await idbSet({
+      key: entry.key,
+      value: entry.value,
+      createdAt: entry.createdAt,
+      expiresAt: entry.expiresAt,
+      staleUntil: entry.staleUntil,
+      tags: entry.tags,
+      endpoint: entry.endpoint,
+      audioExpiresAt: entry.audioExpiresAt,
+      size: sizeBytes,
+      lastAccessedAt: now,
+    });
+    if (ok) {
+      lastKnownIdbStats = {
+        available: true,
+        count: Math.max(lastKnownIdbStats.count, memStore.size),
+        totalBytes: lastKnownIdbStats.totalBytes + sizeBytes,
+      };
+      return;
+    }
+  }
+
+  // Fallback when IndexedDB is unavailable/blocked
+  if (sizeBytes > MAX_LEGACY_ENTRY_BYTES) {
     clientStats.skippedOversize++;
-    devLog(`Skipped persistent cache (>100KB: ${(sizeBytes / 1024).toFixed(1)}KB)`, {
+    devLog(`Skipped fallback localStorage (>100KB: ${(sizeBytes / 1024).toFixed(1)}KB)`, {
       key: entry.key,
     });
     return;
@@ -241,7 +306,7 @@ function writeStoredEntry<T>(entry: ClientCacheEntry<T>): void {
   try {
     getStorage('session')?.setItem(entry.key, serialized);
   } catch {
-    // SessionStorage full; localStorage still persists
+    // SessionStorage full; localStorage fallback continues
   }
 
   const ls = getStorage('local');
@@ -253,7 +318,6 @@ function writeStoredEntry<T>(entry: ClientCacheEntry<T>): void {
   try {
     ls.setItem(entry.key, serialized);
   } catch {
-    // QuotaExceededError recovery: evict oldest 10 entries and retry once
     evictLruIfNeeded(entry.key, index, 11);
     writeIndex(index);
     try {
@@ -265,7 +329,7 @@ function writeStoredEntry<T>(entry: ClientCacheEntry<T>): void {
 
   index[entry.key] = {
     key: entry.key,
-    lastAccessedAt: Date.now(),
+    lastAccessedAt: now,
     expiresAt: entry.expiresAt,
     staleUntil: entry.staleUntil,
     sizeBytes,
@@ -276,6 +340,10 @@ function writeStoredEntry<T>(entry: ClientCacheEntry<T>): void {
 }
 
 function touchAccess(key: string): void {
+  if (isIndexedDbAvailable()) {
+    void idbTouch(key);
+    return;
+  }
   const ls = getStorage('local');
   if (!ls) return;
   const index = readIndex();
@@ -313,7 +381,7 @@ export async function cacheFetch<T>(options: CacheFetchOptions<T>): Promise<T> {
     if (ok) {
       const now = Date.now();
       const audioExpiresAt = options.checkAudioExpiry ? extractClientAudioExpiry(fresh) : undefined;
-      writeStoredEntry({
+      await writeStoredEntryAsync({
         key,
         value: fresh,
         createdAt: now,
@@ -328,7 +396,7 @@ export async function cacheFetch<T>(options: CacheFetchOptions<T>): Promise<T> {
   };
 
   if (!options.forceFresh || offline) {
-    const cached = readStoredEntry<T>(key);
+    const cached = await readStoredEntryAsync<T>(key);
     if (cached) {
       const now = Date.now();
       const audioExp = options.checkAudioExpiry
@@ -346,6 +414,8 @@ export async function cacheFetch<T>(options: CacheFetchOptions<T>): Promise<T> {
 
       if (!expiryOk) {
         devLog('Expiry guard miss on client', { key });
+        memStore.delete(key);
+        void idbDelete(key);
         const idx = readIndex();
         deleteFromWebStorage(key, idx);
         writeIndex(idx);
@@ -430,6 +500,16 @@ export function invalidateClientCacheByTags(tags: string[]): number {
     }
   }
 
+  if (isIndexedDbAvailable()) {
+    void idbDeleteWhere((rec) =>
+      selectors.some(
+        (sel) =>
+          matchesTagPattern(rec.tags || [], sel) ||
+          rec.key.toLowerCase().includes(sel.replace(/:\*$/, ''))
+      )
+    );
+  }
+
   clientStats.invalidations += removed;
   devLog(`Invalidated ${removed} entries`, { tags: selectors });
   return removed;
@@ -440,6 +520,9 @@ export function clearClientCacheEntry(
   params: Record<string, string | number | boolean | undefined | null> = {}
 ): void {
   const key = buildClientCacheKey(endpoint, params);
+  if (isIndexedDbAvailable()) {
+    void idbDelete(key);
+  }
   const index = readIndex();
   deleteFromWebStorage(key, index);
   writeIndex(index);
@@ -447,15 +530,55 @@ export function clearClientCacheEntry(
 
 export function getClientCacheStats() {
   const index = readIndex();
+  if (isIndexedDbAvailable()) {
+    void idbGetStats().then((st) => {
+      lastKnownIdbStats = st;
+    });
+  }
   return {
     ...clientStats,
     memoryEntries: memStore.size,
-    persistedEntries: Object.keys(index).length,
-    maxEntries: MAX_CLIENT_ENTRIES,
+    persistedEntries: isIndexedDbAvailable()
+      ? Math.max(lastKnownIdbStats.count, Object.keys(index).length)
+      : Object.keys(index).length,
+    maxEntries: isIndexedDbAvailable() ? 5000 : MAX_LEGACY_ENTRIES,
+    indexedDbAvailable: lastKnownIdbStats.available,
+    indexedDbBytes: lastKnownIdbStats.totalBytes,
     singleflight: clientSingleflight.getStats(),
     lastServerSample: recentServerHeaders[0] || null,
     recentServerSamples: recentServerHeaders.slice(0, 6),
   };
+}
+
+let idbHydrated = false;
+export async function hydrateClientCacheFromIdb(): Promise<number> {
+  if (idbHydrated || !isIndexedDbAvailable()) return 0;
+  idbHydrated = true;
+  try {
+    const records = await idbGetAllRecent<unknown>(60);
+    let loaded = 0;
+    for (const rec of records) {
+      if (!rec?.key || !rec.key.startsWith(KEY_PREFIX)) continue;
+      if (!memStore.has(rec.key)) {
+        memStore.set(rec.key, {
+          key: rec.key,
+          value: rec.value,
+          createdAt: rec.createdAt,
+          expiresAt: rec.expiresAt,
+          staleUntil: rec.staleUntil,
+          tags: rec.tags || [],
+          endpoint: rec.endpoint || 'generic',
+          audioExpiresAt: rec.audioExpiresAt,
+        });
+        loaded++;
+      }
+    }
+    const stats = await idbGetStats();
+    lastKnownIdbStats = stats;
+    return loaded;
+  } catch {
+    return 0;
+  }
 }
 
 export interface CacheVerifyStepResult {
@@ -506,7 +629,7 @@ export async function runApkCacheSelfTest(
     });
   }
 
-  // 2. Client L3 Cache Hit + Oversize skip (>100KB)
+  // 2. Client L3+ IndexedDB Cache Hit + Large Payload Support (>100KB)
   try {
     const diagId = `apk-${Date.now()}`;
     let fetchCalls = 0;
@@ -533,26 +656,32 @@ export async function runApkCacheSelfTest(
       },
     });
     const hitMs = Math.max(0, performance.now() - tHit0).toFixed(2);
-    const beforeSkip = clientStats.skippedOversize;
+    // Test storing >100KB payload (large artist/album catalog) in IndexedDB without memory cache
     await cacheFetch({
       endpoint: 'catalog',
       params: { q: `big-${diagId}` },
       ttlMs: 60000,
-      fetcher: async () => ({ big: 'x'.repeat(110 * 1024) }),
+      tags: [`search:${tag}`],
+      fetcher: async () => ({ big: 'x'.repeat(120 * 1024), marker: diagId }),
     });
+    const bigKey = buildClientCacheKey('catalog', { q: `big-${diagId}` });
+    const bigInIdb = isIndexedDbAvailable() ? await idbGet<{ marker?: string }>(bigKey) : null;
+    const idbStatsNow = await idbGetStats();
     const l3Ok =
-      fetchCalls === 1 && second.id === diagId && clientStats.skippedOversize > beforeSkip;
+      fetchCalls === 1 &&
+      second.id === diagId &&
+      (!isIndexedDbAvailable() || bigInIdb?.value?.marker === diagId);
     results.push({
-      layer: 'L3 Client LRU & 100KB Guard',
+      layer: 'L3+ IndexedDB (>100KB Support)',
       passed: l3Ok,
-      detail: `fetches=${fetchCalls} (hit=${hitMs}ms, init=${Math.round(performance.now() - t0)}ms, entries=${Object.keys(readIndex()).length}/${MAX_CLIENT_ENTRIES})`,
+      detail: `fetches=${fetchCalls} (hit=${hitMs}ms, init=${Math.round(performance.now() - t0)}ms, idbEntries=${idbStatsNow.count}, idbKB=${Math.round(idbStatsNow.totalBytes / 1024)})`,
     });
-    invalidateClientCacheByTags([`search:${tag}`, 'catalog']);
+    invalidateClientCacheByTags([`search:${tag}`]);
   } catch (err: any) {
     results.push({
-      layer: 'L3 Client LRU & 100KB Guard',
+      layer: 'L3+ IndexedDB (>100KB Support)',
       passed: false,
-      detail: err?.message || 'L3 test failed',
+      detail: err?.message || 'L3+ test failed',
     });
   }
 
@@ -560,7 +689,7 @@ export async function runApkCacheSelfTest(
   try {
     const swrKey = buildClientCacheKey('catalog', { q: 'apk-swr-check' });
     const now = Date.now();
-    writeStoredEntry({
+    await writeStoredEntryAsync({
       key: swrKey,
       value: { ver: 'stale' },
       createdAt: now - 5000,
@@ -631,7 +760,7 @@ export async function runApkCacheSelfTest(
   try {
     const expSoon = Math.floor(Date.now() / 1000) + 15;
     const expKey = buildClientCacheKey('resolve', { id: 'ApkExpCheck' });
-    writeStoredEntry({
+    await writeStoredEntryAsync({
       key: expKey,
       value: { id: 'ApkExpCheck', rawAudioUrl: `https://cdn.example/s.mp4?Expires=${expSoon}` },
       createdAt: Date.now(),
@@ -737,3 +866,6 @@ function ensureInvalidationListeners(): void {
 }
 
 ensureInvalidationListeners();
+if (typeof window !== 'undefined') {
+  void hydrateClientCacheFromIdb();
+}

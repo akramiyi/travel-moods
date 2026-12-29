@@ -4,6 +4,7 @@
 import { Track } from '../types';
 import { SEARCH_TRACKS } from '../data/searchTracks';
 import { resolveApiUrl, STREAM_PROXY_URL } from './capacitorAudio';
+import { getCachedAuthUserSync } from './supabaseClient';
 import { fetchWithResilience } from './networkManager';
 import {
   cacheFetch,
@@ -689,6 +690,7 @@ export async function fetchSongSuggestions(
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            userId: getCachedAuthUserSync()?.id || undefined,
             trackId: cleanId,
             title: currentTitle,
             artist: currentArtist,
@@ -753,17 +755,20 @@ export async function fetchSongSuggestions(
 }
 
 export async function fetchPersonalizedRecommendations(params: {
+  userId?: string;
   followedArtists?: string[];
   preferredLanguages?: string[];
   preferredMoods?: string[];
   limit?: number;
   forceFresh?: boolean;
+  onRevalidate?: (tracks: Track[]) => void;
 }): Promise<Track[]> {
   const { recentIds, recentTitles } = getRecentHistory();
   const { likeCountsByArtist, skipCountsByArtist } = getArtistFeedbackMaps();
   const likedGenres = getLikedGenresFromLibrary();
   const likedArtists = getLikedArtistsFromLibrary();
   const fallbackTaste = getUserTasteFromStorage();
+  const effectiveUserId = (params.userId || getCachedAuthUserSync()?.id || '').trim() || undefined;
 
   const followedArtists =
     params.followedArtists && params.followedArtists.length > 0
@@ -782,15 +787,17 @@ export async function fetchPersonalizedRecommendations(params: {
   return cacheFetch<Track[]>({
     endpoint: 'recommendations',
     params: {
+      uid: effectiveUserId,
       langs: preferredLanguages.join(','),
       moods: preferredMoods.join(','),
       artists: followedArtists.slice(0, 6).join(','),
       limit,
     },
     ttlMs: CLIENT_RECO_TTL_MS,
-    staleTtlMs: CLIENT_RECO_TTL_MS * 2,
+    staleTtlMs: 12 * 60 * 60 * 1000, // 12h IndexedDB offline/SWR retention aligned with D1 TTL
     tags: ['recommendations:personalized', 'taste:personalized'],
     forceFresh: params.forceFresh,
+    onRevalidate: params.onRevalidate,
     shouldCache: (tracks) => Array.isArray(tracks) && tracks.length > 0,
     fetcher: async () => {
       try {
@@ -800,6 +807,7 @@ export async function fetchPersonalizedRecommendations(params: {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
+              userId: effectiveUserId,
               language: preferredLanguages[0] || 'hindi',
               mood: preferredMoods[0] || '',
               localHour: new Date().getHours(),
@@ -812,11 +820,13 @@ export async function fetchPersonalizedRecommendations(params: {
               followedArtists,
               preferredLanguages,
               preferredMoods,
+              ...(params.forceFresh ? { forceFresh: true } : {}),
               limit,
             }),
           },
           { timeoutMs: 14000, retries: 2 }
         );
+        recordServerCacheHeaders('recommendations', res);
         if (!res.ok) return [];
         const data = await res.json();
         return Array.isArray(data?.tracks) ? data.tracks : [];
@@ -824,6 +834,30 @@ export async function fetchPersonalizedRecommendations(params: {
         return [];
       }
     },
+  });
+}
+
+let recoRefreshDebounceTimer: number | null = null;
+function scheduleBackgroundD1RecoRefresh(delayMs: number): void {
+  if (typeof window === 'undefined') return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (recoRefreshDebounceTimer !== null) {
+    window.clearTimeout(recoRefreshDebounceTimer);
+  }
+  recoRefreshDebounceTimer = window.setTimeout(() => {
+    recoRefreshDebounceTimer = null;
+    void fetchPersonalizedRecommendations({ forceFresh: true, limit: 12 }).catch(() => {});
+  }, delayMs);
+}
+
+let recoEventsWired = false;
+if (typeof window !== 'undefined' && !recoEventsWired) {
+  recoEventsWired = true;
+  window.addEventListener('travel-moods-feedback-updated', () => {
+    scheduleBackgroundD1RecoRefresh(3200);
+  });
+  window.addEventListener('travel-moods-onboarding-updated', () => {
+    scheduleBackgroundD1RecoRefresh(600);
   });
 }
 

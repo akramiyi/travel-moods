@@ -1,0 +1,15 @@
+# Example Wrangler configuration if managing Pages bindings from git instead of Cloudflare Dashboard.
+# IMPORTANT: Do NOT commit a placeholder database_id as `wrangler.toml` because Cloudflare Pages
+# treats `wrangler.toml` as the single source of truth and will reject invalid IDs on deploy.
+# Recommended: Create D1 database `travel-moods-reco` in Cloudflare Dashboard -> Storage & Databases -> D1,
+# run `migrations/d1/0001_reco_snapshots.sql` (also auto-created on first request), and bind as `RECO_DB`
+# in Pages -> Settings -> Functions -> D1 database bindings (Production & Preview).
+
+name = "travel-moods"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-12-29"
+
+[[d1_databases]]
+binding = "RECO_DB"
+database_name = "travel-moods-reco"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"

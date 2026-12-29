@@ -57,6 +57,7 @@ import {
   CollectionDetailsData,
   SearchArtistItem,
 } from '../utils/musicApi';
+import { estimateUtf8Bytes, idbGet, idbSet } from '../utils/idbStorage';
 import {
   Search,
   X,
@@ -295,17 +296,34 @@ function readCachedHomeFeed(tag: string = 'all'): CachedHomeFeed | null {
 
 function writeCachedHomeFeed(tag: string, patch: Partial<CachedHomeFeed>): void {
   if (typeof window === 'undefined') return;
+  const now = Date.now();
+  const prev = readCachedHomeFeed(tag) || { updatedAt: now };
+  const next: CachedHomeFeed = {
+    ...prev,
+    ...patch,
+    updatedAt: now,
+  };
+  const serialized = JSON.stringify(next);
   try {
-    const prev = readCachedHomeFeed(tag) || { updatedAt: Date.now() };
-    const next: CachedHomeFeed = {
-      ...prev,
-      ...patch,
-      updatedAt: Date.now(),
-    };
-    localStorage.setItem(`${HOME_FEED_CACHE_PREFIX}${tag}`, JSON.stringify(next));
+    // Keep lightweight 'all' summary in localStorage for synchronous 0ms first paint;
+    // store full multi-vibe feeds in async IndexedDB (no 5MB origin cap).
+    if (tag === 'all' || serialized.length <= 60 * 1024) {
+      localStorage.setItem(`${HOME_FEED_CACHE_PREFIX}${tag}`, serialized);
+    }
   } catch {
     // Ignore storage quota errors
   }
+  void idbSet({
+    key: `tm_home_feed_idb_v1:${tag}`,
+    value: next,
+    createdAt: now,
+    expiresAt: now + 12 * 60 * 60 * 1000,
+    staleUntil: now + 7 * 24 * 60 * 60 * 1000,
+    tags: ['home-feed', `home-feed:${tag}`],
+    endpoint: 'home-feed',
+    size: estimateUtf8Bytes(serialized),
+    lastAccessedAt: now,
+  });
 }
 
 interface MusicPageProps {
@@ -2667,10 +2685,23 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         const madeForYouPromise =
           signedIn || artistNames.length > 0 || prefMoods.length > 0 || prefs.onboardingCompleted
             ? fetchPersonalizedRecommendations({
+                userId: user?.id,
                 followedArtists: artistNames,
                 preferredLanguages: prefLangs,
                 preferredMoods: prefMoods,
                 limit: 12,
+                onRevalidate: (freshMade) => {
+                  const cleanFresh = (freshMade || []).filter(
+                    (t) =>
+                      t?.title &&
+                      !HOME_VARIANT_BLOCK_RE.test(t.title) &&
+                      isTrackAllowedByLanguages(t, prefLangs)
+                  );
+                  if (cleanFresh.length > 0) {
+                    setMadeForYouTracks(cleanFresh);
+                    writeCachedHomeFeed('all', { madeForYouTracks: cleanFresh });
+                  }
+                },
               })
             : Promise.resolve([]);
 
@@ -2755,7 +2786,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         bootBackoffTimerRef.current = null;
       }
 
-      const cachedFeed = readCachedHomeFeed(tag);
+      let cachedFeed = readCachedHomeFeed(tag);
+      if (!cachedFeed?.apiTracks?.length) {
+        const idbFeed = await idbGet<CachedHomeFeed>(`tm_home_feed_idb_v1:${tag}`).catch(() => null);
+        if (idbFeed?.value) {
+          cachedFeed = idbFeed.value;
+          if (tag === 'all') {
+            if (cachedFeed.topAlbums?.length) setTopAlbums(cachedFeed.topAlbums);
+            if (cachedFeed.followedArtistsTracks?.length) setFollowedArtistsTracks(cachedFeed.followedArtistsTracks);
+            if (cachedFeed.madeForYouTracks?.length) setMadeForYouTracks(cachedFeed.madeForYouTracks);
+          }
+        }
+      }
       const hasCachedTracks = Boolean(cachedFeed?.apiTracks && cachedFeed.apiTracks.length > 0);
       if (hasCachedTracks && !opts?.silent) {
         setApiTracks(cachedFeed!.apiTracks!);

@@ -25,6 +25,15 @@ import { generateMoodPlaylist } from './moodPlaylist.js';
 import { resolveCanvasVideo } from './canvasService.js';
 import { generateRecommendations } from '../music/recommendationEngine.js';
 import {
+  buildRecoSnapshotTarget,
+  computeTasteSignature,
+  filterSnapshotTracks,
+  lookupRecoSnapshot,
+  upsertRecoSnapshot,
+  type D1DatabaseLike,
+  type RecoSnapshotPayload,
+} from './d1RecoStore.js';
+import {
   buildEdgeCacheRequest,
   buildServerCacheKey,
   getCacheConfig,
@@ -39,7 +48,9 @@ import {
 } from '../../lib/cache.js';
 import { sharedSingleflight } from '../../lib/singleflight.js';
 
-export type EdgeEnv = Record<string, string | undefined>;
+export type EdgeEnv = Record<string, any> & {
+  RECO_DB?: D1DatabaseLike;
+};
 export type WaitUntilFn = (promise: Promise<unknown>) => void;
 
 const ADMIN_EMAIL = 'meakramiyi@gmail.com';
@@ -50,7 +61,7 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Range, Authorization, x-admin-token',
   'Access-Control-Expose-Headers':
-    'Content-Length, Content-Range, Accept-Ranges, Content-Type, X-Cache, X-Cache-Status, X-Cache-Singleflight',
+    'Content-Length, Content-Range, Accept-Ranges, Content-Type, X-Cache, X-Cache-Status, X-Cache-Singleflight, X-Reco-Source',
 };
 
 function jsonResponse(
@@ -335,11 +346,8 @@ function warmIsolatePopularCaches(origin: string, env: EdgeEnv, waitUntil?: Wait
 }
 
 function getEnv(env: EdgeEnv, key: string): string {
-  return (
-    env?.[key] ||
-    (typeof process !== 'undefined' ? process.env?.[key] : undefined) ||
-    ''
-  ).trim();
+  const raw = env?.[key] ?? (typeof process !== 'undefined' ? process.env?.[key] : undefined);
+  return typeof raw === 'string' ? raw.trim() : '';
 }
 
 function normalizeBaseTitle(title: string): string {
@@ -987,7 +995,11 @@ export async function handleCanvasRequest(
   }
 }
 
-export async function handleRecommendationsRequest(req: Request): Promise<Response> {
+export async function handleRecommendationsRequest(
+  req: Request,
+  env: EdgeEnv = {},
+  waitUntil?: WaitUntilFn
+): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
   if (req.method !== 'GET' && req.method !== 'POST') {
     return jsonResponse({ error: 'Method Not Allowed' }, 405);
@@ -1012,7 +1024,24 @@ export async function handleRecommendationsRequest(req: Request): Promise<Respon
             .filter(Boolean)
         : [];
 
-    const payload = await generateRecommendations({
+    const limit = Math.min(Math.max(Number(body?.limit || url.searchParams.get('limit') || 12) || 12, 1), 25);
+    const snapshotComputeLimit = Math.max(limit, 18);
+    const forceFresh =
+      body?.forceFresh === true ||
+      url.searchParams.get('force') === '1' ||
+      url.searchParams.get('refresh') === '1';
+
+    const userId = String(
+      body?.userId || body?.user_id || url.searchParams.get('userId') || ''
+    ).trim();
+    const recentIds = Array.isArray(body?.recentIds)
+      ? body.recentIds
+      : parseCsv(url.searchParams.get('recentIds'));
+    const recentTitles = Array.isArray(body?.recentTitles)
+      ? body.recentTitles
+      : parseCsv(url.searchParams.get('recentTitles'));
+
+    const recoInput = {
       trackId: String(body?.trackId || body?.id || url.searchParams.get('trackId') || url.searchParams.get('id') || ''),
       title: String(body?.title || url.searchParams.get('title') || ''),
       artist: String(body?.artist || url.searchParams.get('artist') || ''),
@@ -1027,8 +1056,8 @@ export async function handleRecommendationsRequest(req: Request): Promise<Respon
           : url.searchParams.get('localHour') !== null
           ? Number(url.searchParams.get('localHour'))
           : undefined,
-      recentIds: Array.isArray(body?.recentIds) ? body.recentIds : parseCsv(url.searchParams.get('recentIds')),
-      recentTitles: Array.isArray(body?.recentTitles) ? body.recentTitles : parseCsv(url.searchParams.get('recentTitles')),
+      recentIds,
+      recentTitles,
       likeCountsByArtist:
         body?.likeCountsByArtist && typeof body.likeCountsByArtist === 'object'
           ? body.likeCountsByArtist
@@ -1049,10 +1078,102 @@ export async function handleRecommendationsRequest(req: Request): Promise<Respon
         ? body.preferredMoods
         : parseCsv(url.searchParams.get('preferredMoods')),
       strictArtist: String(body?.strictArtist || url.searchParams.get('strictArtist') || ''),
-      limit: Number(body?.limit || url.searchParams.get('limit') || 12) || 12,
+      limit: snapshotComputeLimit,
+    };
+
+    const db = env?.RECO_DB;
+    const tasteSignature = computeTasteSignature(recoInput);
+    const target = buildRecoSnapshotTarget({
+      userId,
+      trackId: recoInput.trackId,
+      strictArtist: recoInput.strictArtist,
+      language: recoInput.language,
+      preferredLanguages: recoInput.preferredLanguages,
+      tasteSignature,
     });
 
-    return jsonResponse(payload, 200);
+    const computeAndPersistSnapshot = async (): Promise<RecoSnapshotPayload> => {
+      // Compute rich 18-track pool with user's taste without stripping every current session song too aggressively
+      const computed = (await generateRecommendations({
+        ...recoInput,
+        recentIds: target.mode === 'home' ? [] : recentIds,
+        recentTitles: target.mode === 'home' ? [] : recentTitles,
+        limit: snapshotComputeLimit,
+      })) as unknown as RecoSnapshotPayload;
+
+      if (Array.isArray(computed?.tracks) && computed.tracks.length > 0) {
+        await upsertRecoSnapshot(db, {
+          cacheKey: target.cacheKey,
+          sharedSigKey: target.sharedSigKey,
+          userId: target.userId,
+          mode: target.mode,
+          tasteSignature,
+          payload: computed,
+        });
+      }
+      return computed;
+    };
+
+    if (!forceFresh) {
+      const hit = await lookupRecoSnapshot(db, {
+        cacheKey: target.cacheKey,
+        sharedSigKey: target.sharedSigKey,
+        mode: target.mode,
+        tasteSignature,
+      });
+
+      if (hit) {
+        if (hit.shouldBackgroundRefresh) {
+          scheduleBackground(
+            waitUntil,
+            sharedSingleflight.run(`d1-swr:${target.cacheKey}`, computeAndPersistSnapshot)
+          );
+        }
+        const filteredTracks = filterSnapshotTracks(
+          hit.payload.tracks,
+          recentIds,
+          recentTitles,
+          limit
+        );
+        return jsonResponse(
+          {
+            tracks: filteredTracks,
+            meta: hit.payload.meta || null,
+          },
+          200,
+          {
+            'X-Cache': hit.shouldBackgroundRefresh ? 'STALE' : 'HIT',
+            'X-Cache-Status': hit.shouldBackgroundRefresh
+              ? 'REVALIDATING'
+              : hit.source === 'd1-snapshot'
+              ? 'L2-HIT'
+              : 'L1-HIT',
+            'X-Reco-Source': hit.source,
+            'Cache-Control': 'no-store',
+          }
+        );
+      }
+    }
+
+    const sf = await sharedSingleflight.do(
+      `${forceFresh ? 'fresh:' : ''}d1:${target.cacheKey}`,
+      computeAndPersistSnapshot
+    );
+    const tracks = filterSnapshotTracks(sf.value?.tracks || [], recentIds, recentTitles, limit);
+    return jsonResponse(
+      {
+        tracks,
+        meta: sf.value?.meta || null,
+      },
+      200,
+      {
+        'X-Cache': 'MISS',
+        'X-Cache-Status': forceFresh ? 'BYPASS' : 'MISS',
+        'X-Reco-Source': db ? 'live-to-d1' : 'live-engine',
+        'X-Cache-Singleflight': sf.coalesced ? 'COALESCED' : 'LEADER',
+        'Cache-Control': 'no-store',
+      }
+    );
   } catch {
     return jsonResponse({ tracks: [], meta: null }, 200);
   }
@@ -1281,7 +1402,7 @@ export async function routeApiRequest(
   if (pathname === '/api/music/lyrics') return handleLyricsRequest(req, env, waitUntil);
   if (pathname === '/api/music/canvas') return handleCanvasRequest(req, env, waitUntil);
   if (pathname === '/api/music/recommendations' || pathname === '/api/music/recommendationEngine') {
-    return handleRecommendationsRequest(req);
+    return handleRecommendationsRequest(req, env, waitUntil);
   }
   if (pathname === '/api/music/stream') return handleStreamRequest(req, env);
   if (pathname === '/api/pinterest-board') return handlePinterestRequest(req, env);

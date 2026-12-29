@@ -1,6 +1,7 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { resolveApiUrl } from './capacitorAudio';
 import { fetchWithResilience } from './networkManager';
+import { estimateUtf8Bytes, idbGet, idbSet, idbTouch } from './idbStorage';
 import {
   extractMobile720UrlFromHtml,
   isLightweightCanvasUrl,
@@ -167,6 +168,7 @@ export function fetchCanvasCached(
   if (!cleanId && !cleanTitle) return Promise.resolve(null);
 
   const key = `${cleanId}|${cleanTitle.toLowerCase()}|${cleanArtist.toLowerCase()}`;
+  const idbKey = `tm_canvas_v1:${key}`;
   const cached = getCachedUrl(key);
   if (cached !== undefined) return Promise.resolve(cached);
 
@@ -181,6 +183,18 @@ export function fetchCanvasCached(
   const url = resolveApiUrl(`/api/music/canvas?${params.toString()}`);
 
   const promise = (async (): Promise<string | null> => {
+    // Persistent L3+ IndexedDB lookup so Canvas URLs survive cold restarts & work offline
+    try {
+      const persisted = await idbGet<string | null>(idbKey);
+      if (persisted && persisted.expiresAt > Date.now()) {
+        setCachedUrl(key, persisted.value);
+        void idbTouch(idbKey);
+        return persisted.value;
+      }
+    } catch {
+      // Ignore IDB lookup errors
+    }
+
     let canvasUrl: string | null = null;
 
     // 1. Primary: backend /api/music/canvas (JioSaavn more_info + optional CANVAS_API_BASE + server iTunes)
@@ -253,6 +267,19 @@ export function fetchCanvasCached(
     }
 
     setCachedUrl(key, canvasUrl);
+    const now = Date.now();
+    const ttlMs = canvasUrl ? 24 * 60 * 60 * 1000 : MISS_TTL_MS;
+    void idbSet({
+      key: idbKey,
+      value: canvasUrl,
+      createdAt: now,
+      expiresAt: now + ttlMs,
+      staleUntil: now + ttlMs * 2,
+      tags: ['canvas', ...(cleanId ? [`canvas:${cleanId}`] : [])],
+      endpoint: 'canvas',
+      size: estimateUtf8Bytes(canvasUrl),
+      lastAccessedAt: now,
+    });
     return canvasUrl;
   })()
     .catch(() => null)
