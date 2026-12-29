@@ -3728,6 +3728,33 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       });
     }
 
+    for (const alb of topAlbums) {
+      if (items.length >= 8) break;
+      const cachedPal = getCachedCoverPalette(alb.coverUrl);
+      pushItem({
+        id: `qp-topalb-${alb.id}`,
+        kind: 'album',
+        title: alb.name,
+        coverUrl: alb.coverUrl,
+        album: { id: alb.id, name: alb.name, tracks: [] },
+        ambientColor: (cachedPal || buildSeedPalette(alb.name)).primaryHex,
+      });
+    }
+
+    for (const tr of apiTracks) {
+      if (items.length >= 8) break;
+      if (!tr?.title || HOME_VARIANT_BLOCK_RE.test(tr.title)) continue;
+      const cachedPal = getCachedCoverPalette(tr.coverUrl);
+      pushItem({
+        id: `qp-api-${tr.track_id || tr.id}`,
+        kind: 'track',
+        title: tr.title,
+        coverUrl: tr.coverUrl || '/pwa-512x512.png',
+        track: tr,
+        ambientColor: (cachedPal || buildSeedPalette(tr.title)).primaryHex,
+      });
+    }
+
     for (const mix of featuredPlaylists) {
       if (items.length >= 8) break;
       pushItem({
@@ -3737,6 +3764,28 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         gradient: mix.gradient,
         query: mix.title,
         ambientColor: buildSeedPalette(mix.title).primaryHex,
+      });
+    }
+
+    const fallbackTrendingMixes = [
+      { id: 'qp-fb-top', title: 'Trending India Top Hits', gradient: 'from-emerald-800 via-teal-900 to-zinc-900', query: 'Hindi top hits' },
+      { id: 'qp-fb-arijit', title: 'Arijit Singh Classics', gradient: 'from-sky-900 via-blue-950 to-zinc-900', query: 'Arijit Singh' },
+      { id: 'qp-fb-lofi', title: 'Midnight Lo-Fi Mix', gradient: 'from-indigo-900 via-purple-950 to-zinc-900', query: 'Hindi lofi chill' },
+      { id: 'qp-fb-party', title: 'Bollywood Party Mix', gradient: 'from-fuchsia-900 via-rose-950 to-zinc-900', query: 'Bollywood party hits' },
+      { id: 'qp-fb-romance', title: 'Romantic Duets', gradient: 'from-rose-800 via-red-950 to-zinc-900', query: 'Hindi romantic hits' },
+      { id: 'qp-fb-punjabi', title: 'Punjabi Pop & Bass', gradient: 'from-amber-800 via-orange-950 to-zinc-900', query: 'Diljit Dosanjh Punjabi hits' },
+      { id: 'qp-fb-rahman', title: 'A.R. Rahman Essentials', gradient: 'from-teal-800 via-emerald-950 to-zinc-900', query: 'A.R. Rahman hits' },
+      { id: 'qp-fb-workout', title: 'High Energy Workout', gradient: 'from-orange-800 via-red-950 to-zinc-900', query: 'Bollywood workout gym hits' },
+    ];
+    for (const fb of fallbackTrendingMixes) {
+      if (items.length >= 8) break;
+      pushItem({
+        id: fb.id,
+        kind: 'mix',
+        title: fb.title,
+        gradient: fb.gradient,
+        query: fb.query,
+        ambientColor: buildSeedPalette(fb.title).primaryHex,
       });
     }
 
@@ -3751,6 +3800,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     albumsFeaturingLikedSongs,
     recommendedForTodayTracks,
     popularSongs,
+    apiTracks,
+    topAlbums,
     topArtists,
     featuredPlaylists,
     feedbackMaps,
@@ -5804,7 +5855,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           handleQuickPickOpen(item);
                         }
                       }}
-                      className="h-12 rounded-[4px] overflow-hidden bg-white/[0.07] hover:bg-white/[0.12] flex items-center gap-2.5 sm:gap-3 text-left transition-[background-color] duration-300 ease-out group cursor-pointer relative pr-2"
+                      className="h-12 rounded-[4px] overflow-hidden bg-white/[0.07] hover:bg-white/[0.12] hover:scale-[1.02] active:scale-[0.99] flex items-center gap-2.5 sm:gap-3 text-left transition-all duration-200 group cursor-pointer relative pr-2"
                     >
                       <div
                         className={`w-12 h-12 shrink-0 overflow-hidden flex items-center justify-center ${
@@ -5861,7 +5912,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             <section key="sec-recommended-today" className="space-y-3">
               <div className="flex items-end justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="text-[11px] font-medium text-[#b3b3b3] truncate">
+                  <p className="lg:hidden text-[11px] font-medium text-[#b3b3b3] truncate">
                     Inspired by your recent activity
                   </p>
                   <h2 className="text-lg sm:text-2xl font-bold text-white tracking-tight">
@@ -6528,28 +6579,26 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           </section>
         )}
 
-        {/* Row 3: Recommended for Today (Inspired by your recent activity) */}
-        {recommendedForTodaySection}
-
-        {/* Row 4: Albums featuring songs you like */}
-        {albumsFeaturingLikedSection}
-
-        {/* Row 5: From artists you follow */}
-        {fromArtistsYouFollowSection}
-
-        {/* Dynamic Activity Shelves Below */}
-        {hasFrequentRecents ? (
+        {/* Dynamic First & Subsequent Activity Shelves */}
+        {(hasFrequentRecents || likedSongs.length > 0 || playedHistory.length >= 2) ? (
           <>
+            {recommendedForTodaySection}
+            {albumsFeaturingLikedSection}
+            {fromArtistsYouFollowSection}
             {madeForYouSection}
-            {recentSongsSection}
+            {hasFrequentRecents && recentSongsSection}
             {trendingSongsSection}
             {popularArtistsSection}
             {albumsAndCollectionsSection}
             {radioAndChartsSection}
+            {!hasFrequentRecents && recentSongsSection}
           </>
         ) : (
           <>
             {madeForYouSection}
+            {recommendedForTodaySection}
+            {albumsFeaturingLikedSection}
+            {fromArtistsYouFollowSection}
             {trendingSongsSection}
             {popularArtistsSection}
             {albumsAndCollectionsSection}
