@@ -28,6 +28,7 @@ import {
   buildRecoSnapshotTarget,
   computeTasteSignature,
   filterSnapshotTracks,
+  isValidD1Binding,
   lookupRecoSnapshot,
   upsertRecoSnapshot,
   type D1DatabaseLike,
@@ -61,7 +62,7 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Range, Authorization, x-admin-token',
   'Access-Control-Expose-Headers':
-    'Content-Length, Content-Range, Accept-Ranges, Content-Type, X-Cache, X-Cache-Status, X-Cache-Singleflight, X-Reco-Source',
+    'Content-Length, Content-Range, Accept-Ranges, Content-Type, X-Cache, X-Cache-Status, X-Cache-Singleflight, X-Reco-Source, X-Reco-D1',
 };
 
 function jsonResponse(
@@ -1092,7 +1093,10 @@ export async function handleRecommendationsRequest(
       tasteSignature,
     });
 
-    const computeAndPersistSnapshot = async (): Promise<RecoSnapshotPayload> => {
+    const computeAndPersistSnapshot = async (): Promise<{
+      payload: RecoSnapshotPayload;
+      d1State: string;
+    }> => {
       // Compute rich 18-track pool with user's taste without stripping every current session song too aggressively
       const computed = (await generateRecommendations({
         ...recoInput,
@@ -1101,8 +1105,9 @@ export async function handleRecommendationsRequest(
         limit: snapshotComputeLimit,
       })) as unknown as RecoSnapshotPayload;
 
+      let d1State = isValidD1Binding(db) ? 'skipped-empty' : db ? 'invalid-binding' : 'no-binding';
       if (Array.isArray(computed?.tracks) && computed.tracks.length > 0) {
-        await upsertRecoSnapshot(db, {
+        const res = await upsertRecoSnapshot(db, {
           cacheKey: target.cacheKey,
           sharedSigKey: target.sharedSigKey,
           userId: target.userId,
@@ -1110,8 +1115,9 @@ export async function handleRecommendationsRequest(
           tasteSignature,
           payload: computed,
         });
+        d1State = res.d1State;
       }
-      return computed;
+      return { payload: computed, d1State };
     };
 
     if (!forceFresh) {
@@ -1149,6 +1155,7 @@ export async function handleRecommendationsRequest(
               ? 'L2-HIT'
               : 'L1-HIT',
             'X-Reco-Source': hit.source,
+            'X-Reco-D1': hit.source === 'd1-snapshot' ? 'hit' : isValidD1Binding(db) ? 'l1-warm' : 'no-binding',
             'Cache-Control': 'no-store',
           }
         );
@@ -1159,17 +1166,18 @@ export async function handleRecommendationsRequest(
       `${forceFresh ? 'fresh:' : ''}d1:${target.cacheKey}`,
       computeAndPersistSnapshot
     );
-    const tracks = filterSnapshotTracks(sf.value?.tracks || [], recentIds, recentTitles, limit);
+    const tracks = filterSnapshotTracks(sf.value?.payload?.tracks || [], recentIds, recentTitles, limit);
     return jsonResponse(
       {
         tracks,
-        meta: sf.value?.meta || null,
+        meta: sf.value?.payload?.meta || null,
       },
       200,
       {
         'X-Cache': 'MISS',
         'X-Cache-Status': forceFresh ? 'BYPASS' : 'MISS',
-        'X-Reco-Source': db ? 'live-to-d1' : 'live-engine',
+        'X-Reco-Source': sf.value?.d1State === 'written' ? 'live-to-d1' : 'live-engine',
+        'X-Reco-D1': sf.value?.d1State || 'unknown',
         'X-Cache-Singleflight': sf.coalesced ? 'COALESCED' : 'LEADER',
         'Cache-Control': 'no-store',
       }

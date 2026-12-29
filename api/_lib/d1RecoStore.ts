@@ -15,6 +15,10 @@ export interface D1DatabaseLike {
   batch?<T = unknown>(statements: D1PreparedStatementLike[]): Promise<T[]>;
 }
 
+export function isValidD1Binding(db: unknown): db is D1DatabaseLike {
+  return Boolean(db && typeof (db as D1DatabaseLike).prepare === 'function');
+}
+
 export const RECO_SNAPSHOT_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 export const RECO_SWR_RATIO = 0.8; // Trigger background refresh at 80% of TTL (~9.6h)
 
@@ -53,15 +57,33 @@ export interface RecoSnapshotLookupResult {
   matchedKey: string;
 }
 
-let schemaReadyPromise: Promise<void> | null = null;
+let schemaReadyPromise: Promise<string | null> | null = null;
 let schemaInitialized = false;
 
-async function ensureD1Schema(db: D1DatabaseLike): Promise<void> {
-  if (schemaInitialized) return;
+async function ensureD1Schema(db: D1DatabaseLike): Promise<string | null> {
+  if (schemaInitialized) return null;
   if (schemaReadyPromise) return schemaReadyPromise;
 
-  schemaReadyPromise = (async () => {
+  schemaReadyPromise = (async (): Promise<string | null> => {
     try {
+      // Check if an incompatible legacy table exists without `cache_key`
+      const colCheck = await db
+        .prepare("SELECT name FROM pragma_table_info('user_recommendation_snapshots') WHERE name = 'cache_key'")
+        .first<{ name?: string }>()
+        .catch(() => null);
+      if (!colCheck?.name) {
+        const existsCheck = await db
+          .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='user_recommendation_snapshots'")
+          .first<{ name?: string }>()
+          .catch(() => null);
+        if (existsCheck?.name) {
+          await db
+            .prepare(`ALTER TABLE user_recommendation_snapshots RENAME TO user_recommendation_snapshots_legacy_${Date.now()}`)
+            .run()
+            .catch(() => undefined);
+        }
+      }
+
       const stmts = [
         db.prepare(
           `CREATE TABLE IF NOT EXISTS user_recommendation_snapshots (
@@ -90,9 +112,10 @@ async function ensureD1Schema(db: D1DatabaseLike): Promise<void> {
         for (const s of stmts) await s.run();
       }
       schemaInitialized = true;
-    } catch {
-      // Allow retry if transient startup failure occurs
+      return null;
+    } catch (err: any) {
       schemaReadyPromise = null;
+      return String(err?.message || 'schema-err').slice(0, 120);
     }
   })();
 
@@ -304,9 +327,10 @@ export async function lookupRecoSnapshot(
   }
 
   // 2. Check Cloudflare D1 binding
-  if (!db) return null;
+  if (!isValidD1Binding(db)) return null;
   try {
-    await ensureD1Schema(db);
+    const schemaErr = await ensureD1Schema(db);
+    if (schemaErr) return null;
     for (const key of candidates) {
       const row = await db
         .prepare(
@@ -371,8 +395,8 @@ export async function upsertRecoSnapshot(
     payload: RecoSnapshotPayload;
   },
   now = Date.now()
-): Promise<void> {
-  if (!params.payload?.tracks?.length) return;
+): Promise<{ d1State: string }> {
+  if (!params.payload?.tracks?.length) return { d1State: 'empty-payload' };
   const generatedAt = now;
   const expiresAt = now + RECO_SNAPSHOT_TTL_MS;
   const trimmedPayload: RecoSnapshotPayload = {
@@ -405,9 +429,11 @@ export async function upsertRecoSnapshot(
     });
   }
 
-  if (!db) return;
+  if (!db) return { d1State: 'no-binding' };
+  if (!isValidD1Binding(db)) return { d1State: 'invalid-binding' };
   try {
-    await ensureD1Schema(db);
+    const schemaErr = await ensureD1Schema(db);
+    if (schemaErr) return { d1State: `schema-err:${schemaErr}` };
     const jsonText = JSON.stringify(trimmedPayload);
     const upsertSql = `
       INSERT INTO user_recommendation_snapshots (
@@ -457,7 +483,8 @@ export async function upsertRecoSnapshot(
     } else {
       for (const w of writes) await w.run();
     }
-  } catch {
-    // Keep L1 populated even if D1 write fails transiently
+    return { d1State: 'written' };
+  } catch (err: any) {
+    return { d1State: `write-err:${String(err?.message || 'unknown').slice(0, 100)}` };
   }
 }
