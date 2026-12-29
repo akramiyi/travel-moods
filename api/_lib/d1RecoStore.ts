@@ -64,52 +64,43 @@ async function ensureD1Schema(db: D1DatabaseLike): Promise<string | null> {
   if (schemaInitialized) return null;
   if (schemaReadyPromise) return schemaReadyPromise;
 
+  const createTableSql = `CREATE TABLE IF NOT EXISTS user_recommendation_snapshots (
+    cache_key TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL DEFAULT '',
+    mode TEXT NOT NULL DEFAULT 'home',
+    snapshot_json TEXT NOT NULL,
+    generated_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    taste_signature TEXT NOT NULL DEFAULT ''
+  )`;
+
   schemaReadyPromise = (async (): Promise<string | null> => {
     try {
-      // Check if an incompatible legacy table exists without `cache_key`
-      const colCheck = await db
-        .prepare("SELECT name FROM pragma_table_info('user_recommendation_snapshots') WHERE name = 'cache_key'")
-        .first<{ name?: string }>()
-        .catch(() => null);
-      if (!colCheck?.name) {
-        const existsCheck = await db
-          .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='user_recommendation_snapshots'")
-          .first<{ name?: string }>()
-          .catch(() => null);
-        if (existsCheck?.name) {
-          await db
-            .prepare(`ALTER TABLE user_recommendation_snapshots RENAME TO user_recommendation_snapshots_legacy_${Date.now()}`)
-            .run()
-            .catch(() => undefined);
-        }
+      await db.prepare(createTableSql).run();
+
+      // Verify all required columns exist; avoid PRAGMA/sqlite_master restrictions in D1
+      try {
+        await db
+          .prepare(
+            'SELECT cache_key, user_id, mode, snapshot_json, generated_at, expires_at, taste_signature FROM user_recommendation_snapshots LIMIT 1'
+          )
+          .first();
+      } catch {
+        // Legacy incompatible table exists under `user_recommendation_snapshots`; archive & recreate
+        await db.prepare('DROP TABLE IF EXISTS user_recommendation_snapshots_legacy').run().catch(() => undefined);
+        await db
+          .prepare('ALTER TABLE user_recommendation_snapshots RENAME TO user_recommendation_snapshots_legacy')
+          .run();
+        await db.prepare(createTableSql).run();
       }
 
-      const stmts = [
-        db.prepare(
-          `CREATE TABLE IF NOT EXISTS user_recommendation_snapshots (
-            cache_key TEXT PRIMARY KEY,
-            user_id TEXT NOT NULL DEFAULT '',
-            mode TEXT NOT NULL DEFAULT 'home',
-            snapshot_json TEXT NOT NULL,
-            generated_at INTEGER NOT NULL,
-            expires_at INTEGER NOT NULL,
-            taste_signature TEXT NOT NULL DEFAULT ''
-          )`
-        ),
-        db.prepare(
-          'CREATE INDEX IF NOT EXISTS idx_reco_expires ON user_recommendation_snapshots(expires_at)'
-        ),
-        db.prepare(
-          'CREATE INDEX IF NOT EXISTS idx_reco_user ON user_recommendation_snapshots(user_id)'
-        ),
-        db.prepare(
-          'CREATE INDEX IF NOT EXISTS idx_reco_sig ON user_recommendation_snapshots(taste_signature)'
-        ),
+      const indexSqls = [
+        'CREATE INDEX IF NOT EXISTS idx_reco_expires ON user_recommendation_snapshots(expires_at)',
+        'CREATE INDEX IF NOT EXISTS idx_reco_user ON user_recommendation_snapshots(user_id)',
+        'CREATE INDEX IF NOT EXISTS idx_reco_sig ON user_recommendation_snapshots(taste_signature)',
       ];
-      if (typeof db.batch === 'function') {
-        await db.batch(stmts);
-      } else {
-        for (const s of stmts) await s.run();
+      for (const sql of indexSqls) {
+        await db.prepare(sql).run();
       }
       schemaInitialized = true;
       return null;
