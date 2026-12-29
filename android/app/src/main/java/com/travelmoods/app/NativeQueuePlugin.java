@@ -13,6 +13,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
+import android.util.Log;
 import androidx.activity.result.ActivityResult;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -114,6 +115,10 @@ public class NativeQueuePlugin extends Plugin {
     private void ensureControllerConnecting() {
         if (controllerFuture != null) return;
         Context ctx = getContext().getApplicationContext();
+        try {
+            ctx.startService(new Intent(ctx, NativeQueueService.class));
+        } catch (Exception ignored) {
+        }
         SessionToken sessionToken = new SessionToken(ctx, new ComponentName(ctx, NativeQueueService.class));
         controllerFuture = new MediaController.Builder(ctx, sessionToken).buildAsync();
         controllerFuture.addListener(() -> {
@@ -264,15 +269,13 @@ public class NativeQueuePlugin extends Plugin {
 
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
-                JSObject data = new JSObject();
-                int idx = mc.getCurrentMediaItemIndex();
-                MediaItem cur = mc.getCurrentMediaItem();
-                data.put("index", idx);
-                data.put("trackId", cur != null ? cur.mediaId : "");
-                data.put("errorCode", error.errorCode);
-                data.put("errorCodeName", error.getErrorCodeName());
-                data.put("message", error.getMessage() != null ? error.getMessage() : "Playback error");
-                notifyListeners("trackError", data);
+                // NativeQueueService owns playback error recovery (out-of-range seek, network retry,
+                // expired URL re-resolve, and skipping broken tracks) and notifies JS via
+                // onNativeTrackSkippedOnError once recovery completes or fails. Avoid emitting a
+                // duplicate premature trackError here that would race with native recovery.
+                Log.w("TravelMoodsNQPlugin", "MediaController observed player error: "
+                        + error.getErrorCodeName()
+                        + " (" + error.errorCode + ")");
             }
         });
     }

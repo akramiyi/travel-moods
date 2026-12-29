@@ -597,10 +597,14 @@ export async function generateRecommendations(
         `${currentBaseTitle || seed.title} ${primarySinger}`.trim() ||
         `${language} ${preferredMoods[0] || 'top'} playlist`.trim();
       const playlists = await searchPlaylistsDirect(playlistQuery, 2).catch(() => []);
+      const plDetails = await Promise.all(
+        playlists
+          .slice(0, 2)
+          .filter((pl) => Boolean(pl?.id))
+          .map((pl) => getPlaylistByIdDirect(pl.id).catch(() => null))
+      );
       const coTracks: RecommendationTrack[] = [];
-      for (const pl of playlists.slice(0, 2)) {
-        if (!pl?.id) continue;
-        const details = await getPlaylistByIdDirect(pl.id).catch(() => null);
+      for (const details of plDetails) {
         if (details && Array.isArray(details.tracks)) {
           for (const t of details.tracks.slice(0, 12)) {
             coTracks.push(mapRawPlaylistTrack(t));

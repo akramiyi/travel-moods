@@ -50,6 +50,7 @@ import {
   fetchPersonalizedRecommendations,
   resolveTrackAudioCached,
   warmPopularClientCaches,
+  preWarmTracksAudio,
   CatalogAlbum,
   CatalogArtist,
   ArtistProfileData,
@@ -2807,6 +2808,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           lastFeedFetchAtRef.current = Date.now();
           bootBackoffAttemptRef.current = 0;
           writeCachedHomeFeed(tag, { apiTracks: unique, provider: res.provider });
+          preWarmTracksAudio(unique, 3);
         }
       } catch {
         const netNow = getNetworkState();
@@ -3829,6 +3831,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   ]);
 
   useEffect(() => {
+    const idleTracks = quickPickItems
+      .map((item) => item.track)
+      .filter((t): t is Track => Boolean(t && t.id && t.id !== 'placeholder'));
+    if (idleTracks.length > 0) {
+      preWarmTracksAudio(idleTracks, 3);
+    }
+
     let cancelled = false;
     for (const item of quickPickItems) {
       if (item.kind === 'liked' || !item.coverUrl || quickPickPalettes[item.id]) continue;

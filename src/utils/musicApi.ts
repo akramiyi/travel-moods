@@ -848,3 +848,48 @@ export function warmPopularClientCaches(language: string = 'hindi'): void {
     window.setTimeout(runWarm, 1200);
   }
 }
+
+const preWarmedTrackIds = new Set<string>();
+
+export function preWarmTracksAudio(tracks: Track[], maxCount = 3): void {
+  if (typeof window === 'undefined' || !Array.isArray(tracks) || tracks.length === 0) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+  const candidates = tracks
+    .filter((t) => {
+      if (!t || t.id === 'placeholder') return false;
+      const tid = String(t.track_id || t.id || '').trim();
+      if (!tid || preWarmedTrackIds.has(tid)) return false;
+      // Skip offline file paths
+      if ((t.audioUrl || '').startsWith('file://') || (t.rawAudioUrl || '').startsWith('file://')) {
+        return false;
+      }
+      return true;
+    })
+    .slice(0, maxCount);
+
+  if (candidates.length === 0) return;
+  for (const t of candidates) {
+    preWarmedTrackIds.add(String(t.track_id || t.id || '').trim());
+  }
+
+  const runWarm = () => {
+    void Promise.allSettled(
+      candidates.map((t) =>
+        resolveTrackAudioCached({
+          id: t.track_id || t.id,
+          title: t.title,
+          artist: t.artist,
+          timeoutMs: 6000,
+          retries: 0,
+        })
+      )
+    );
+  };
+
+  if (typeof (window as any).requestIdleCallback === 'function') {
+    (window as any).requestIdleCallback(runWarm, { timeout: 1500 });
+  } else {
+    window.setTimeout(runWarm, 350);
+  }
+}

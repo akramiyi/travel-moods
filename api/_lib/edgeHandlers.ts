@@ -474,20 +474,26 @@ export async function handleSearchRequest(
 
       if (customBase) {
         const cleanBase = customBase.replace(/\/+$/, '').replace(/\/search\/songs$/i, '');
+        const timedMirrorFetch = async (mirrorUrl: string, ms = 4200): Promise<Response> => {
+          const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const t = ac ? setTimeout(() => ac.abort(), ms) : null;
+          try {
+            return await fetch(mirrorUrl, {
+              headers: { Accept: 'application/json' },
+              ...(ac ? { signal: ac.signal } : {}),
+            });
+          } finally {
+            if (t) clearTimeout(t);
+          }
+        };
         try {
           const [sRes, aRes, alRes] = await Promise.all([
-            fetch(`${cleanBase}/search/songs?query=${encodeURIComponent(query)}&page=${page}&limit=${Math.min(40, limit * 2)}`, {
-              headers: { Accept: 'application/json' },
-            }),
+            timedMirrorFetch(`${cleanBase}/search/songs?query=${encodeURIComponent(query)}&page=${page}&limit=${Math.min(40, limit * 2)}`),
             page === 1
-              ? fetch(`${cleanBase}/search/artists?query=${encodeURIComponent(query)}&limit=3`, {
-                  headers: { Accept: 'application/json' },
-                }).catch(() => null)
+              ? timedMirrorFetch(`${cleanBase}/search/artists?query=${encodeURIComponent(query)}&limit=3`).catch(() => null)
               : Promise.resolve(null),
             page === 1
-              ? fetch(`${cleanBase}/search/albums?query=${encodeURIComponent(query)}&limit=10`, {
-                  headers: { Accept: 'application/json' },
-                }).catch(() => null)
+              ? timedMirrorFetch(`${cleanBase}/search/albums?query=${encodeURIComponent(query)}&limit=10`).catch(() => null)
               : Promise.resolve(null),
           ]);
           if (sRes.ok) {

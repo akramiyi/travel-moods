@@ -9,6 +9,7 @@ import {
   fetchSongSuggestions,
   invalidateTrackResolveCache,
   resolveTrackAudioCached,
+  preWarmTracksAudio,
   searchMusicTracks,
 } from '../utils/musicApi';
 import { fetchWithResilience } from '../utils/networkManager';
@@ -879,6 +880,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   }, []);
 
   const syncSilentKeepAlive = useCallback((shouldPlay: boolean) => {
+    if (isNativeQueueAvailable()) {
+      silentAudioRef.current?.pause();
+      return;
+    }
     const sa = silentAudioRef.current;
     if (!sa) return;
     if (shouldPlay) {
@@ -994,6 +999,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     if (lastUpcomingKeyRef.current !== upcomingKey) {
       lastUpcomingKeyRef.current = upcomingKey;
       onUpcomingQueueChange(nextTracks);
+    }
+    const warmCandidates = [currentPlaylist[currentTrackIndex], nextTracks[0]].filter(
+      (t): t is Track => Boolean(t && t.id && t.id !== 'placeholder')
+    );
+    if (warmCandidates.length > 0) {
+      preWarmTracksAudio(warmCandidates, 2);
     }
   }, [currentPlaylist, currentTrackIndex, isShuffle, repeatMode, onUpcomingQueueChange]);
 
@@ -1135,6 +1146,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   };
 
   const maybeAttachEq = useCallback((na: HTMLAudioElement) => {
+    if (isNativeQueueAvailable()) return;
     if (eqPresetRef.current !== 'flat' && typeof document !== 'undefined' && document.visibilityState === 'visible') {
       equalizerRef.current.attach(na);
     }
@@ -2881,26 +2893,33 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   }, [sleepTimer, restorePostSleepVolume, setOutputVolumeTransient]);
 
   const activateMediaSessionOnUserGesture = useCallback(() => {
-    ensurePlaybackAudioSession();
-    if (isIOSBrowser() && !isNativeQueueAvailable() && !isNativeAudioPluginAvailable() && !userPausedRef.current) {
+    const nativeQueueOwnsPlayback = isNativeQueueAvailable();
+    if (!nativeQueueOwnsPlayback) {
+      ensurePlaybackAudioSession();
+    }
+    if (isIOSBrowser() && !nativeQueueOwnsPlayback && !isNativeAudioPluginAvailable() && !userPausedRef.current) {
       syncSilentKeepAlive(true);
     }
     if (mediaSessionInitializedRef.current) return;
     mediaSessionInitializedRef.current = true;
-    if (isNativeAudioPluginAvailable()) {
-      configureNativeAudio();
+    // Never initialize legacy NativeAudio or Capacitor MediaSession plugins when NativeQueue
+    // owns ExoPlayer playback; competing plugins fight over AudioFocus & MediaSession.
+    if (!nativeQueueOwnsPlayback) {
+      if (isNativeAudioPluginAvailable()) {
+        configureNativeAudio();
+      }
+      registerCapMediaHandlers({
+        onPlay: () => handleMediaPlayRef.current(),
+        onPause: () => handleMediaPauseRef.current(),
+        onNext: () => handleNextRef.current(),
+        onPrev: () => handlePrevRef.current(),
+        onSeekTo: (sec) => handleSeekSecondsRef.current(sec),
+        onSeekBy: (delta) => {
+          const cur = currentTimeRef.current || nativeAudioRef.current?.currentTime || 0;
+          handleSeekSecondsRef.current(cur + delta);
+        },
+      });
     }
-    registerCapMediaHandlers({
-      onPlay: () => handleMediaPlayRef.current(),
-      onPause: () => handleMediaPauseRef.current(),
-      onNext: () => handleNextRef.current(),
-      onPrev: () => handlePrevRef.current(),
-      onSeekTo: (sec) => handleSeekSecondsRef.current(sec),
-      onSeekBy: (delta) => {
-        const cur = currentTimeRef.current || nativeAudioRef.current?.currentTime || 0;
-        handleSeekSecondsRef.current(cur + delta);
-      },
-    });
     mediaSessionCleanupRef.current = registerMediaSessionHandlers({
       onPlay: () => handleMediaPlayRef.current(),
       onPause: () => handleMediaPauseRef.current(),
@@ -2975,7 +2994,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handlePlayPause = useCallback(
     (e?: React.MouseEvent) => {
       if (e) e.stopPropagation();
-      retroAudio.playKeyClick();
+      if (!isNativeQueueAvailable()) retroAudio.playKeyClick();
       activateMediaSessionOnUserGesture();
 
       // If xali BG mode is toggled on and no native audio is loaded yet
@@ -3093,7 +3112,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handleNext = useCallback(
     async (e?: React.MouseEvent) => {
       if (e) e.stopPropagation();
-      retroAudio.playKeyClick();
+      if (!isNativeQueueAvailable()) retroAudio.playKeyClick();
       const list = currentPlaylistRef.current || [];
       const idx = currentTrackIndexRef.current;
       const active = activeAudioOverride || list[idx];
@@ -3136,7 +3155,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handlePrev = useCallback(
     async (e?: React.MouseEvent) => {
       if (e) e.stopPropagation();
-      retroAudio.playKeyClick();
+      if (!isNativeQueueAvailable()) retroAudio.playKeyClick();
       activateMediaSessionOnUserGesture();
       if (!isNativeAudioTrack || isIOSBrowser()) syncSilentKeepAlive(true);
       if (nativeQueueActiveRef.current) {
@@ -3151,7 +3170,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   const handleSelectTrack = (idx: number, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    retroAudio.playKeyClick();
+    if (!isNativeQueueAvailable()) retroAudio.playKeyClick();
     activateMediaSessionOnUserGesture();
     if (!isNativeAudioTrack || isIOSBrowser()) syncSilentKeepAlive(true);
     goToTrack(idx, true);

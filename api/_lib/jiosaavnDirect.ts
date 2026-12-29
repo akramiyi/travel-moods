@@ -67,7 +67,7 @@ export async function generateDirectAudioUrl(encryptedMediaUrl?: string, is320?:
       const url = `${JIOSAAVN_API}?__call=song.generateAuthToken&url=${encodeURIComponent(
         encryptedMediaUrl
       )}&bitrate=${br}&api_version=4&_format=json&ctx=web6dot0&_marker=0`;
-      const res = await fetch(url, { headers: COMMON_HEADERS });
+      const res = await fetchJioSaavnRaw(url);
       if (!res.ok) continue;
       const data: any = await res.json();
       const authUrl = String(data?.auth_url || '');
@@ -133,7 +133,7 @@ export async function searchSongsDirect(query: string, limit = 20, page = 1) {
   const url = `${JIOSAAVN_API}?__call=search.getResults&p=${safePage}&q=${encodeURIComponent(
     query
   )}&n=${perPage}&_format=json&_marker=0&ctx=web6dot0&api_version=4`;
-  const res = await fetch(url, { headers: COMMON_HEADERS });
+  const res = await fetchJioSaavnRaw(url);
   if (!res.ok) return [];
   const data: any = await res.json();
   const list = Array.isArray(data?.results) ? data.results : [];
@@ -144,7 +144,7 @@ export async function searchArtistsDirect(query: string, limit = 4) {
   const url = `${JIOSAAVN_API}?__call=search.getArtistResults&q=${encodeURIComponent(
     query
   )}&n=${Math.max(limit * 2, 8)}&_format=json&_marker=0&ctx=web6dot0&api_version=4`;
-  const res = await fetch(url, { headers: COMMON_HEADERS });
+  const res = await fetchJioSaavnRaw(url);
   if (!res.ok) return [];
   const data: any = await res.json();
   const list = Array.isArray(data?.results) ? data.results : [];
@@ -163,7 +163,7 @@ export async function searchAlbumsDirect(query: string, limit = 12) {
   const url = `${JIOSAAVN_API}?__call=search.getAlbumResults&q=${encodeURIComponent(
     query
   )}&n=${limit}&_format=json&_marker=0&ctx=web6dot0&api_version=4`;
-  const res = await fetch(url, { headers: COMMON_HEADERS });
+  const res = await fetchJioSaavnRaw(url);
   if (!res.ok) return [];
   const data: any = await res.json();
   const list = Array.isArray(data?.results) ? data.results : [];
@@ -180,7 +180,7 @@ export async function searchPlaylistsDirect(query: string, limit = 12) {
   const url = `${JIOSAAVN_API}?__call=search.getPlaylistResults&q=${encodeURIComponent(
     query
   )}&n=${limit}&_format=json&_marker=0&ctx=web6dot0&api_version=4`;
-  const res = await fetch(url, { headers: COMMON_HEADERS });
+  const res = await fetchJioSaavnRaw(url);
   if (!res.ok) return [];
   const data: any = await res.json();
   const list = Array.isArray(data?.results) ? data.results : [];
@@ -196,7 +196,7 @@ export async function resolveSongByIdDirect(id: string, fallbackTitle?: string, 
   const url = `${JIOSAAVN_API}?__call=song.getDetails&pids=${encodeURIComponent(
     id
   )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
-  const res = await fetch(url, { headers: COMMON_HEADERS });
+  const res = await fetchJioSaavnRaw(url);
   if (!res.ok) return null;
   const data: any = await res.json();
   const item = Array.isArray(data?.songs) ? data.songs[0] : data?.[id];
@@ -221,7 +221,7 @@ export async function getAlbumByIdDirect(id: string) {
   const url = `${JIOSAAVN_API}?__call=content.getAlbumDetails&albumid=${encodeURIComponent(
     id
   )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
-  const res = await fetch(url, { headers: COMMON_HEADERS });
+  const res = await fetchJioSaavnRaw(url);
   if (!res.ok) return null;
   const data: any = await res.json();
   const rawSongs = Array.isArray(data?.list) ? data.list : [];
@@ -242,7 +242,7 @@ export async function getPlaylistByIdDirect(id: string) {
   const url = `${JIOSAAVN_API}?__call=playlist.getDetails&listid=${encodeURIComponent(
     id
   )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
-  const res = await fetch(url, { headers: COMMON_HEADERS });
+  const res = await fetchJioSaavnRaw(url);
   if (!res.ok) return null;
   const data: any = await res.json();
   const rawSongs = Array.isArray(data?.list) ? data.list : [];
@@ -257,6 +257,29 @@ export async function getPlaylistByIdDirect(id: string) {
     },
     tracks: rawSongs.map((s: any) => mapDirectSong(s)),
   };
+}
+
+async function fetchJioSaavnRaw(url: string, timeoutMs = 4500, retries = 1): Promise<Response> {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch(url, {
+        headers: COMMON_HEADERS,
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      if (res.ok || (res.status < 500 && res.status !== 429) || attempt === retries) {
+        return res;
+      }
+    } catch {
+      if (attempt === retries) {
+        return new Response(null, { status: 504, statusText: 'Upstream timeout' });
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  return new Response(null, { status: 504, statusText: 'Upstream timeout' });
 }
 
 export const ALAN_WALKER_TOP_SONGS = [
@@ -1025,10 +1048,17 @@ export async function getArtistByIdDirect(id: string) {
     };
   }
 
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
   const url = `${JIOSAAVN_API}?__call=artist.getArtistPageDetails&artistId=${encodeURIComponent(
     id
   )}&n_song=50&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
-  const res = await fetch(url, { headers: COMMON_HEADERS });
+  const res = await fetch(url, {
+    headers: COMMON_HEADERS,
+    ...(controller ? { signal: controller.signal } : {}),
+  }).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
   if (!res.ok) return null;
   const data: any = await res.json();
   const resolvedArtistId = String(data?.artistId || id);
@@ -1128,12 +1158,23 @@ export async function getArtistByIdDirect(id: string) {
 }
 
 export async function getSuggestionsDirect(id: string, limit = 10) {
-  const url = `${JIOSAAVN_API}?__call=reco.getreco&pid=${encodeURIComponent(
-    id
-  )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
-  const res = await fetch(url, { headers: COMMON_HEADERS });
-  if (!res.ok) return [];
-  const data: any = await res.json();
-  const list = Array.isArray(data) ? data : [];
-  return list.slice(0, limit).map((s: any) => mapDirectSong(s));
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 4500) : null;
+  try {
+    const url = `${JIOSAAVN_API}?__call=reco.getreco&pid=${encodeURIComponent(
+      id
+    )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
+    const res = await fetch(url, {
+      headers: COMMON_HEADERS,
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    if (!res.ok) return [];
+    const data: any = await res.json();
+    const list = Array.isArray(data) ? data : [];
+    return list.slice(0, limit).map((s: any) => mapDirectSong(s));
+  } catch {
+    return [];
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }

@@ -536,8 +536,8 @@ public class NativeQueueService extends MediaSessionService {
         exoPlaybackThread.start();
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(45_000, 120_000, 2_500, 5_000)
-                .setBackBuffer(60_000, true)
+                .setBufferDurationsMs(45_000, 120_000, 800, 3_000)
+                .setBackBuffer(30_000, true)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
 
@@ -607,7 +607,7 @@ public class NativeQueueService extends MediaSessionService {
                         .build();
 
         // Strictly audio-only RenderersFactory: prevents ExoPlayer from attaching any video decoder/surface
-        // and uses enlarged AudioTrack buffer (min 3x-4x) to eliminate underrun crackle on UI/back transitions.
+        // and uses enlarged AudioTrack buffer (min 4x) to eliminate underrun crackle on UI/back transitions.
         DefaultRenderersFactory audioOnlyRenderers = new DefaultRenderersFactory(this) {
             @Override
             protected AudioSink buildAudioSink(
@@ -620,11 +620,11 @@ public class NativeQueueService extends MediaSessionService {
                         .setAudioTrackBufferSizeProvider((minBufferSizeInBytes, encoding, outputMode, pcmFrameSize, sampleRate, bitrate, maxAudioPlaybackSpeed) -> {
                             int computed = baseBufferProvider.getBufferSizeInBytes(
                                     minBufferSizeInBytes, encoding, outputMode, pcmFrameSize, sampleRate, bitrate, maxAudioPlaybackSpeed);
-                            int floor3x = minBufferSizeInBytes * 3;
+                            int floor4x = minBufferSizeInBytes * 4;
                             if (pcmFrameSize > 0) {
-                                floor3x = ((floor3x + pcmFrameSize - 1) / pcmFrameSize) * pcmFrameSize;
+                                floor4x = ((floor4x + pcmFrameSize - 1) / pcmFrameSize) * pcmFrameSize;
                             }
-                            return Math.max(computed, floor3x);
+                            return Math.max(computed, floor4x);
                         })
                         .build();
             }
@@ -1789,7 +1789,23 @@ public class NativeQueueService extends MediaSessionService {
             String uriStr = (cfg != null && cfg.uri != null) ? cfg.uri.toString() : "";
             if (!uriStr.startsWith("http")) continue;
             Long resolvedAt = itemResolvedAtMs.get(tid);
-            if (resolvedAt == null || (now - resolvedAt) < URL_REFRESH_AGE_MS) continue;
+            long uriExpiresAtMs = -1L;
+            if (mi.localConfiguration != null && mi.localConfiguration.uri != null) {
+                try {
+                    String expParam = mi.localConfiguration.uri.getQueryParameter("Expires");
+                    if (expParam != null && !expParam.isEmpty()) {
+                        uriExpiresAtMs = Long.parseLong(expParam) * 1000L;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            if (resolvedAt == null) {
+                itemResolvedAtMs.put(tid, now);
+                resolvedAt = now;
+            }
+            boolean nearParamExpiry = uriExpiresAtMs > 0L && now >= (uriExpiresAtMs - 120_000L);
+            boolean ageExpired = (now - resolvedAt) >= URL_REFRESH_AGE_MS;
+            if (!nearParamExpiry && !ageExpired) continue;
             if (refreshInFlightIds.putIfAbsent(tid, Boolean.TRUE) != null) continue;
 
             final String titleStr = mi.mediaMetadata.title != null ? mi.mediaMetadata.title.toString() : "";
