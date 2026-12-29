@@ -1,5 +1,43 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Track } from '../types';
+
+const FadePosterImg: React.FC<
+  React.ImgHTMLAttributes<HTMLImageElement> & { wrapperClassName?: string }
+> = ({ className = '', wrapperClassName = '', onLoad, onError, src, alt, ...rest }) => {
+  const [loaded, setLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  useEffect(() => {
+    const el = imgRef.current;
+    if (!src || (el && el.complete && el.naturalWidth > 0)) {
+      setLoaded(true);
+    } else {
+      setLoaded(false);
+    }
+  }, [src]);
+
+  return (
+    <span className={`block w-full h-full relative tm-shimmer-bg ${wrapperClassName}`}>
+      <img
+        ref={imgRef}
+        src={src || '/pwa-512x512.png'}
+        alt={alt}
+        onLoad={(e) => {
+          setLoaded(true);
+          onLoad?.(e);
+        }}
+        onError={(e) => {
+          setLoaded(true);
+          onError?.(e);
+        }}
+        className={`relative z-[1] transition-opacity duration-300 ease-out ${
+          loaded ? 'opacity-100' : 'opacity-0'
+        } ${className}`}
+        {...rest}
+      />
+    </span>
+  );
+};
 import { TRACK_LIST } from '../data/cyberData';
 import { xaliPlaylist } from '../data/xaliPlaylist';
 import {
@@ -1794,6 +1832,28 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     onMobileHeaderHiddenChange?.(bottomNav !== 'home' || hasMobileSubView);
     return () => onMobileHeaderHiddenChange?.(false);
   }, [bottomNav, hasMobileSubView, onMobileHeaderHiddenChange]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const canSwipeDrawer =
+      !hasMobileSubView &&
+      !showCreateSheet &&
+      !showImportModal &&
+      !showNamePrompt &&
+      !showOnboardingModal &&
+      !legalModalTab;
+    document.documentElement.dataset.tmCanSwipeDrawer = canSwipeDrawer ? 'true' : 'false';
+    return () => {
+      delete document.documentElement.dataset.tmCanSwipeDrawer;
+    };
+  }, [
+    hasMobileSubView,
+    showCreateSheet,
+    showImportModal,
+    showNamePrompt,
+    showOnboardingModal,
+    legalModalTab,
+  ]);
 
   const bottomBannerStatus = networkStatus.bannerStatus;
 
@@ -3941,22 +4001,63 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     );
   };
 
-  const renderSkeletonGrid = (count: number) => (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-      {Array.from({ length: count }).map((_, i) => (
-        <div
-          key={i}
-          className="p-3 rounded-2xl bg-white/5 border border-white/10 flex items-center gap-3 animate-pulse"
-        >
-          <div className="w-12 h-12 rounded-xl bg-white/10 shrink-0" />
-          <div className="flex-1 space-y-2">
-            <div className="h-3 bg-white/15 rounded w-3/4" />
-            <div className="h-2.5 bg-white/10 rounded w-1/2" />
-          </div>
+  const renderSkeletonGrid = (
+    count: number,
+    variant: 'cards' | 'rows' | 'grid' = 'cards'
+  ) => {
+    if (variant === 'rows') {
+      return (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {Array.from({ length: count }).map((_, i) => (
+            <div
+              key={i}
+              className="p-2.5 rounded-lg bg-[#181818] flex items-center gap-3"
+            >
+              <div className="w-12 h-12 rounded-md tm-shimmer-bg shrink-0" />
+              <div className="flex-1 space-y-2">
+                <div className="h-3.5 rounded tm-shimmer-bg w-3/4" />
+                <div className="h-2.5 rounded tm-shimmer-bg w-1/2" />
+              </div>
+            </div>
+          ))}
         </div>
-      ))}
-    </div>
-  );
+      );
+    }
+    if (variant === 'grid') {
+      return (
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-2">
+          {Array.from({ length: count }).map((_, i) => (
+            <div
+              key={i}
+              className="h-12 sm:h-14 rounded-[4px] bg-white/[0.06] flex items-center gap-2.5 overflow-hidden pr-3"
+            >
+              <div className="w-12 h-12 sm:w-14 sm:h-14 tm-shimmer-bg shrink-0" />
+              <div className="flex-1 space-y-1.5">
+                <div className="h-3 rounded tm-shimmer-bg w-4/5" />
+                <div className="h-2.5 rounded tm-shimmer-bg w-1/2" />
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+    return (
+      <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
+        {Array.from({ length: count }).map((_, i) => (
+          <div
+            key={i}
+            className="w-[144px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2.5 space-y-2.5"
+          >
+            <div className="w-full aspect-square rounded-md tm-shimmer-bg" />
+            <div className="space-y-1.5">
+              <div className="h-3.5 rounded tm-shimmer-bg w-4/5" />
+              <div className="h-3 rounded tm-shimmer-bg w-3/5" />
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  };
 
   return (
     <>
@@ -4318,11 +4419,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     {isSearching && (!searchResults || searchResults.length === 0) ? (
                       <div className="space-y-1.5 px-3 py-2">
                         {[0, 1, 2].map((i) => (
-                          <div key={i} className="flex items-center gap-3 animate-pulse">
-                            <div className="w-11 h-11 rounded-md bg-[#333333] shrink-0" />
+                          <div key={i} className="flex items-center gap-3">
+                            <div className="w-11 h-11 rounded-md tm-shimmer-bg shrink-0" />
                             <div className="flex-1 space-y-1.5">
-                              <div className="h-3.5 w-2/3 rounded bg-[#333333]" />
-                              <div className="h-3 w-1/2 rounded bg-[#333333]" />
+                              <div className="h-3.5 w-2/3 rounded tm-shimmer-bg" />
+                              <div className="h-3 w-1/2 rounded tm-shimmer-bg" />
                             </div>
                           </div>
                         ))}
@@ -5142,32 +5243,44 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           }`}
         >
           {activeQuery && renderMobileStatusBarScrim('')}
-          {/* Mobile Home Sticky Header (Opaque Safe-Area Shield + Avatar + Green Chips, Matches Spotify Mobile) */}
+          {/* Mobile Home Sticky Header (Pinned Left Avatar + Spotify Left Fade + Scrollable Green Chips) */}
           {!activeQuery && (
-            <div className="flex lg:hidden sticky top-0 z-30 bg-[#121212] pt-[calc(max(8px,var(--tm-safe-top))+4px)] [@media(max-height:500px)]:pt-[max(4px,var(--tm-safe-top))] pb-1.5 px-3.5 items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap">
-              {renderMobileAvatarButton()}
-              {[
-                { id: 'all', label: 'All' },
-                { id: 'romance', label: 'Romance' },
-                { id: 'party', label: 'Party' },
-                { id: 'lofi', label: 'Lo-Fi' },
-                { id: 'sad', label: 'Sad' },
-                { id: 'workout', label: 'Workout' },
-                { id: 'retro', label: 'Retro' },
-              ].map((chip) => (
-                <button
-                  key={`mob-chip-${chip.id}`}
-                  type="button"
-                  onClick={() => setSelectedVibe(chip.id)}
-                  className={`h-8 px-3.5 rounded-full text-[13px] shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer active:scale-95 [-webkit-tap-highlight-color:transparent] ${
-                    selectedVibe === chip.id
-                      ? 'bg-[#1ed760] text-black font-bold'
-                      : 'bg-[#232323] text-white font-medium hover:bg-[#2a2a2a]'
-                  }`}
-                >
-                  {chip.label}
-                </button>
-              ))}
+            <div className="flex lg:hidden sticky top-0 z-30 bg-[#121212] pt-[calc(max(8px,var(--tm-safe-top))+4px)] [@media(max-height:500px)]:pt-[max(4px,var(--tm-safe-top))] pb-1.5 pl-3.5 pr-1 items-center gap-1">
+              <div className="shrink-0 z-20">{renderMobileAvatarButton()}</div>
+              <div className="relative flex-1 min-w-0 flex items-center">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-0 top-0 bottom-0 w-3 z-10 bg-gradient-to-r from-[#121212] to-transparent"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-0 top-0 bottom-0 w-3.5 z-10 bg-gradient-to-l from-[#121212] to-transparent"
+                />
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap pl-1.5 pr-3.5 py-0.5">
+                  {[
+                    { id: 'all', label: 'All' },
+                    { id: 'romance', label: 'Romance' },
+                    { id: 'party', label: 'Party' },
+                    { id: 'lofi', label: 'Lo-Fi' },
+                    { id: 'sad', label: 'Sad' },
+                    { id: 'workout', label: 'Workout' },
+                    { id: 'retro', label: 'Retro' },
+                  ].map((chip) => (
+                    <button
+                      key={`mob-chip-${chip.id}`}
+                      type="button"
+                      onClick={() => setSelectedVibe(chip.id)}
+                      className={`h-8 px-3.5 rounded-full text-[13px] shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer active:scale-95 [-webkit-tap-highlight-color:transparent] ${
+                        selectedVibe === chip.id
+                          ? 'bg-[#1ed760] text-black font-bold'
+                          : 'bg-[#232323] text-white font-medium hover:bg-[#2a2a2a]'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
           {/* Spotify-Style Ambient Top Backdrop (muted charcoal at rest -> smooth 1s ease color fade on Quick-Pick hover) */}
@@ -5291,7 +5404,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             </div>
 
             {isSearching ? (
-              renderSkeletonGrid(8)
+              renderSkeletonGrid(8, 'rows')
             ) : (searchResults && searchResults.length > 0) || searchArtists.length > 0 || searchAlbums.length > 0 ? (
               <div className="space-y-7">
                 {/* Top Result + Songs Split (Spotify 'All' View) */}
@@ -5791,7 +5904,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         }`}
                       >
                         <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
-                          <img
+                          <FadePosterImg
                             src={t.coverUrl || '/pwa-512x512.png'}
                             alt={t.title}
                             loading="lazy"
@@ -5920,12 +6033,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         role="button"
                         tabIndex={0}
                         onClick={() =>
-                          onPlayQueue(popularSongs, idx, apiTracks.length > 0 ? 'bgradio' : 'default')
+                          onPlayQueue(popularSongs, idx, apiTracks.length > 0 ? 'bgradio' : 'Trending Songs')
                         }
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            onPlayQueue(popularSongs, idx, apiTracks.length > 0 ? 'bgradio' : 'default');
+                            onPlayQueue(popularSongs, idx, apiTracks.length > 0 ? 'bgradio' : 'Trending Songs');
                           }
                         }}
                         className={`w-[144px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2.5 rounded-lg transition-colors group cursor-pointer ${
@@ -5933,7 +6046,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         }`}
                       >
                         <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
-                          <img
+                          <FadePosterImg
                             src={t.coverUrl}
                             alt={t.title}
                             loading="lazy"
@@ -6139,7 +6252,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         }`}
                       >
                         <div className="relative w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-2.5 shadow-lg">
-                          <img
+                          <FadePosterImg
                             src={t.coverUrl || '/pwa-512x512.png'}
                             alt={t.title}
                             loading="lazy"
@@ -6208,7 +6321,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       className="w-[144px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2.5 rounded-lg sm:hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
                     >
                       <div className="relative w-full aspect-square rounded-md overflow-hidden mb-2.5 bg-[#282828] shadow-lg">
-                        <img
+                        <FadePosterImg
                           src={alb.coverUrl || '/pwa-512x512.png'}
                           alt={alb.name}
                           loading="lazy"
@@ -6326,12 +6439,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                         role="button"
                         tabIndex={0}
                         onClick={() =>
-                          onPlayQueue(recentSongs, idx, t.audioUrl ? 'bgradio' : 'xali')
+                          onPlayQueue(recentSongs, idx, 'Recent Songs')
                         }
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            onPlayQueue(recentSongs, idx, t.audioUrl ? 'bgradio' : 'xali');
+                            onPlayQueue(recentSongs, idx, 'Recent Songs');
                           }
                         }}
                         className={`w-[116px] sm:min-w-[160px] sm:w-[170px] shrink-0 p-0 sm:p-2.5 rounded-lg text-left transition-colors group cursor-pointer ${
@@ -7455,7 +7568,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   </button>
                 </div>
                 {isSearching ? (
-                  renderSkeletonGrid(6)
+                  renderSkeletonGrid(6, 'rows')
                 ) : (searchResults && searchResults.length > 0) || searchAlbums.length > 0 || searchArtists.length > 0 ? (
                   <div className="space-y-4">
                     {searchAlbums.length > 0 && (
@@ -10809,12 +10922,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       role="button"
                       tabIndex={0}
                       onClick={() =>
-                        onPlayQueue(popularSongs, idx, apiTracks.length > 0 ? 'bgradio' : 'default')
+                        onPlayQueue(popularSongs, idx, apiTracks.length > 0 ? 'bgradio' : 'Trending Songs')
                       }
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          onPlayQueue(popularSongs, idx, apiTracks.length > 0 ? 'bgradio' : 'default');
+                          onPlayQueue(popularSongs, idx, apiTracks.length > 0 ? 'bgradio' : 'Trending Songs');
                         }
                       }}
                       className={`p-3 rounded-lg text-left transition-colors group cursor-pointer ${
@@ -11088,7 +11201,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                               >
                                 <button
                                   type="button"
-                                  onClick={() => onPlayQueue(recentSongs, idx, t.audioUrl ? 'bgradio' : 'xali')}
+                                  onClick={() => onPlayQueue(recentSongs, idx, 'Recent Songs')}
                                   className="relative w-12 h-12 rounded overflow-hidden bg-[#282828] shrink-0 cursor-pointer"
                                   aria-label={`Play ${t.title}`}
                                 >
@@ -11106,11 +11219,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                                 <div
                                   role="button"
                                   tabIndex={0}
-                                  onClick={() => onPlayQueue(recentSongs, idx, t.audioUrl ? 'bgradio' : 'xali')}
+                                  onClick={() => onPlayQueue(recentSongs, idx, 'Recent Songs')}
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter' || e.key === ' ') {
                                       e.preventDefault();
-                                      onPlayQueue(recentSongs, idx, t.audioUrl ? 'bgradio' : 'xali');
+                                      onPlayQueue(recentSongs, idx, 'Recent Songs');
                                     }
                                   }}
                                   className="min-w-0 flex-1 text-left cursor-pointer"

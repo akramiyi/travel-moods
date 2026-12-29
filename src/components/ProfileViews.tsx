@@ -709,11 +709,11 @@ export const ProfileViewsSuite: React.FC<ProfileSuiteProps> = ({
                     {[0, 1, 2, 3].map((idx) => (
                       <div
                         key={`pl-skel-${idx}`}
-                        className="p-3 rounded-xl bg-[#181818] animate-pulse space-y-2.5"
+                        className="p-3 rounded-xl bg-[#181818] space-y-2.5"
                       >
-                        <div className="w-full aspect-square rounded-lg bg-white/10" />
-                        <div className="h-3.5 w-3/4 rounded bg-white/10" />
-                        <div className="h-3 w-1/2 rounded bg-white/10" />
+                        <div className="w-full aspect-square rounded-lg tm-shimmer-bg" />
+                        <div className="h-3.5 w-3/4 rounded tm-shimmer-bg" />
+                        <div className="h-3 w-1/2 rounded tm-shimmer-bg" />
                       </div>
                     ))}
                   </div>
@@ -808,9 +808,9 @@ export const ProfileViewsSuite: React.FC<ProfileSuiteProps> = ({
                 {loadingSnapshot && recentArtists.length === 0 ? (
                   <div className="flex gap-4 overflow-x-auto no-scrollbar pb-1">
                     {[0, 1, 2, 3, 4].map((idx) => (
-                      <div key={`art-skel-${idx}`} className="w-16 shrink-0 flex flex-col items-center gap-2 animate-pulse">
-                        <div className="w-12 h-12 rounded-full bg-white/10" />
-                        <div className="h-2.5 w-12 rounded bg-white/10" />
+                      <div key={`art-skel-${idx}`} className="w-16 shrink-0 flex flex-col items-center gap-2">
+                        <div className="w-12 h-12 rounded-full tm-shimmer-bg" />
+                        <div className="h-2.5 w-12 rounded tm-shimmer-bg" />
                       </div>
                     ))}
                   </div>
@@ -1071,7 +1071,7 @@ export const ProfileViewsSuite: React.FC<ProfileSuiteProps> = ({
               {[0, 1, 2].map((idx) => (
                 <div
                   key={`stats-skel-${idx}`}
-                  className="h-36 rounded-xl bg-[#1f1f1f] animate-pulse p-4"
+                  className="h-36 rounded-xl tm-shimmer-bg p-4"
                 />
               ))}
             </div>

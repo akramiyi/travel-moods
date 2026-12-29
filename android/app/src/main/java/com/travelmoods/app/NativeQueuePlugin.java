@@ -247,6 +247,7 @@ public class NativeQueuePlugin extends Plugin {
                     notifyListeners("stateChange", buf);
                 } else if (playbackState == Player.STATE_READY
                         && mc.getPlayWhenReady()
+                        && !NativeQueueService.isUserPaused()
                         && "none".equals(focusReason)) {
                     JSObject ready = new JSObject();
                     ready.put("isPlaying", true);

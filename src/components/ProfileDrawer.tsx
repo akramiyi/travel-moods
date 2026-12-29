@@ -107,7 +107,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
       aria-label="Account and profile navigation"
       data-tm-profile-drawer="true"
       onClick={(e) => e.stopPropagation()}
-      className={`lg:hidden fixed inset-y-0 left-0 z-[75] w-[82vw] max-w-[340px] bg-[#121212] border-r border-white/[0.08] shadow-[16px_0_48px_rgba(0,0,0,0.65)] flex flex-col justify-between overflow-y-auto no-scrollbar pt-[max(1rem,var(--tm-safe-top))] pb-[max(1.25rem,var(--tm-safe-bottom))] pl-[max(0.875rem,var(--tm-safe-left))] pr-3.5 text-white transition-transform duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+      className={`lg:hidden fixed inset-y-0 left-0 z-[75] w-[82vw] max-w-[340px] bg-[#121212] border-r border-white/[0.04] shadow-[16px_0_48px_rgba(0,0,0,0.65)] flex flex-col justify-between overflow-y-auto no-scrollbar pt-[max(1rem,var(--tm-safe-top))] pb-[max(1.25rem,var(--tm-safe-bottom))] pl-[max(0.875rem,var(--tm-safe-left))] pr-3.5 text-white transition-transform duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
         isOpen
           ? 'translate-x-0 pointer-events-auto visible'
           : '-translate-x-full pointer-events-none invisible'

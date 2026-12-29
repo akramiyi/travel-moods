@@ -204,11 +204,13 @@ export default function App() {
   const [isProfileDrawerOpen, setIsProfileDrawerOpen] = useState(false);
   const [isProfileDrawerClosing, setIsProfileDrawerClosing] = useState(false);
   const profileDrawerCloseTimerRef = useRef<number | null>(null);
+  const isProfileDrawerOpenRef = useRef(false);
   const handleProfileDrawerOpenChange = useCallback((open: boolean) => {
     if (profileDrawerCloseTimerRef.current) {
       window.clearTimeout(profileDrawerCloseTimerRef.current);
       profileDrawerCloseTimerRef.current = null;
     }
+    isProfileDrawerOpenRef.current = open;
     setIsProfileDrawerOpen((prev) => {
       if (!open && prev) {
         setIsProfileDrawerClosing(true);
@@ -223,6 +225,9 @@ export default function App() {
     });
   }, []);
   useEffect(() => {
+    isProfileDrawerOpenRef.current = isProfileDrawerOpen;
+  }, [isProfileDrawerOpen]);
+  useEffect(() => {
     return () => {
       if (profileDrawerCloseTimerRef.current) {
         window.clearTimeout(profileDrawerCloseTimerRef.current);
@@ -232,10 +237,12 @@ export default function App() {
   const [showExitToast, setShowExitToast] = useState(false);
   const isInitialMount = useRef(true);
   const lastChangeTime = useRef<number>(0);
+  const playNonceCounterRef = useRef<number>(1);
   const lastBackPressAtRef = useRef<number>(0);
   const exitToastTimerRef = useRef<number | null>(null);
   const showAuthModalRef = useRef(showAuthModal);
   const activeTabRef = useRef(activeTab);
+  const isNowPlayingOpenRef = useRef(isNowPlayingOpen);
 
   useEffect(() => {
     showAuthModalRef.current = showAuthModal;
@@ -244,6 +251,209 @@ export default function App() {
   useEffect(() => {
     activeTabRef.current = activeTab;
   }, [activeTab]);
+
+  useEffect(() => {
+    isNowPlayingOpenRef.current = isNowPlayingOpen;
+  }, [isNowPlayingOpen]);
+
+  // Spotify-style interactive thumb-swipe gesture (< lg):
+  // - Swipe right from Home/Search/Library root to drag-open drawer & push shell with finger
+  // - Swipe left anywhere while drawer is open to drag-close back smoothly
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    let mode: 'idle' | 'pending' | 'dragging' = 'idle';
+    let startX = 0;
+    let startY = 0;
+    let lastX = 0;
+    let lastTime = 0;
+    let velocityX = 0;
+    let startedOpen = false;
+    let currentOffset = 0;
+    let drawerWidth = 300;
+    let rafId: number | null = null;
+    let releaseTimer: number | null = null;
+
+    const getElements = () => ({
+      shell: document.querySelector<HTMLElement>('[data-tm-mobile-shell="true"]'),
+      drawer: document.querySelector<HTMLElement>('[data-tm-profile-drawer="true"]'),
+      overlay: document.querySelector<HTMLElement>('[data-tm-profile-drawer-overlay="true"]'),
+    });
+
+    const clearInlineDragStyles = () => {
+      if (releaseTimer !== null) {
+        window.clearTimeout(releaseTimer);
+        releaseTimer = null;
+      }
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      const { shell, drawer, overlay } = getElements();
+      for (const el of [shell, drawer, overlay]) {
+        if (!el) continue;
+        el.removeAttribute('data-drawer-dragging');
+        el.style.transform = '';
+        el.style.opacity = '';
+        el.style.visibility = '';
+        el.style.pointerEvents = '';
+      }
+    };
+
+    const applyDragFrame = (offsetPx: number) => {
+      if (releaseTimer !== null) {
+        window.clearTimeout(releaseTimer);
+        releaseTimer = null;
+      }
+      const clamped = Math.max(0, Math.min(drawerWidth, offsetPx));
+      const { shell, drawer, overlay } = getElements();
+      if (shell) {
+        shell.setAttribute('data-drawer-dragging', 'true');
+        shell.style.transform = `translate3d(${clamped.toFixed(1)}px, 0, 0)`;
+      }
+      if (drawer) {
+        drawer.setAttribute('data-drawer-dragging', 'true');
+        drawer.style.visibility = 'visible';
+        drawer.style.transform = `translate3d(${(clamped - drawerWidth).toFixed(1)}px, 0, 0)`;
+      }
+      if (overlay) {
+        overlay.setAttribute('data-drawer-dragging', 'true');
+        overlay.style.visibility = 'visible';
+        overlay.style.pointerEvents = 'auto';
+        overlay.style.opacity = `${Math.max(0, Math.min(1, clamped / Math.max(1, drawerWidth))).toFixed(3)}`;
+      }
+    };
+
+    const hasBlockingHScrollAtStart = (target: EventTarget | null, x: number): boolean => {
+      if (x <= 34) return false; // Left-edge bezel swipe always opens drawer
+      let el = target as HTMLElement | null;
+      while (el && el !== document.body) {
+        if (
+          el.dataset.tmMiniPlayer === 'true' ||
+          el.getAttribute('role') === 'slider' ||
+          el.tagName === 'INPUT' ||
+          el.tagName === 'TEXTAREA'
+        ) {
+          return true;
+        }
+        if (el.scrollWidth > el.clientWidth + 6 && el.scrollLeft > 4) {
+          return true;
+        }
+        el = el.parentElement;
+      }
+      return false;
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (window.innerWidth >= 1024 || e.touches.length !== 1) return;
+      if (activeTabRef.current !== 'music' || isNowPlayingOpenRef.current || showAuthModalRef.current) {
+        return;
+      }
+      const openNow = isProfileDrawerOpenRef.current;
+      if (!openNow && document.documentElement.dataset.tmCanSwipeDrawer === 'false') {
+        return;
+      }
+      const touch = e.touches[0];
+      if (!openNow && hasBlockingHScrollAtStart(e.target, touch.clientX)) {
+        return;
+      }
+      if (releaseTimer !== null) {
+        clearInlineDragStyles();
+      }
+      drawerWidth = Math.min(window.innerWidth * 0.82, 340);
+      mode = 'pending';
+      startX = touch.clientX;
+      startY = touch.clientY;
+      lastX = touch.clientX;
+      lastTime = e.timeStamp || Date.now();
+      velocityX = 0;
+      startedOpen = openNow;
+      currentOffset = openNow ? drawerWidth : 0;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (mode === 'idle' || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      const dx = touch.clientX - startX;
+      const dy = touch.clientY - startY;
+
+      if (mode === 'pending') {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+        const validDir = startedOpen ? dx < -4 : dx > 4;
+        if (!validDir || Math.abs(dx) <= Math.abs(dy) * 1.15) {
+          mode = 'idle';
+          return;
+        }
+        mode = 'dragging';
+      }
+
+      if (mode === 'dragging') {
+        const now = e.timeStamp || Date.now();
+        const dt = Math.max(1, now - lastTime);
+        velocityX = (touch.clientX - lastX) / dt;
+        lastX = touch.clientX;
+        lastTime = now;
+        currentOffset = Math.max(0, Math.min(drawerWidth, (startedOpen ? drawerWidth : 0) + dx));
+        if (e.cancelable) e.preventDefault();
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(() => {
+            rafId = null;
+            applyDragFrame(currentOffset);
+          });
+        }
+      }
+    };
+
+    const onTouchEnd = () => {
+      if (mode !== 'dragging') {
+        mode = 'idle';
+        return;
+      }
+      mode = 'idle';
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      const fraction = currentOffset / Math.max(1, drawerWidth);
+      const shouldOpen = startedOpen
+        ? !(velocityX < -0.35 || fraction < 0.72)
+        : velocityX > 0.35 || fraction > 0.32;
+
+      const { shell, drawer, overlay } = getElements();
+      for (const el of [shell, drawer, overlay]) {
+        el?.removeAttribute('data-drawer-dragging');
+      }
+      if (shell) {
+        void shell.offsetWidth;
+        shell.style.transform = shouldOpen ? `translate3d(${drawerWidth.toFixed(1)}px, 0, 0)` : 'translate3d(0px, 0, 0)';
+      }
+      if (drawer) {
+        drawer.style.visibility = 'visible';
+        drawer.style.transform = shouldOpen ? 'translate3d(0px, 0, 0)' : 'translate3d(-100%, 0, 0)';
+      }
+      if (overlay) {
+        overlay.style.visibility = 'visible';
+        overlay.style.pointerEvents = shouldOpen ? 'auto' : 'none';
+        overlay.style.opacity = shouldOpen ? '1' : '0';
+      }
+      handleProfileDrawerOpenChange(shouldOpen);
+      releaseTimer = window.setTimeout(() => {
+        releaseTimer = null;
+        clearInlineDragStyles();
+      }, 300);
+    };
+
+    document.addEventListener('touchstart', onTouchStart, { passive: true });
+    document.addEventListener('touchmove', onTouchMove, { passive: false });
+    document.addEventListener('touchend', onTouchEnd, { passive: true });
+    document.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      clearInlineDragStyles();
+      document.removeEventListener('touchstart', onTouchStart);
+      document.removeEventListener('touchmove', onTouchMove);
+      document.removeEventListener('touchend', onTouchEnd);
+      document.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [handleProfileDrawerOpenChange]);
 
   useEffect(() => {
     if (isNativeCapacitor()) return;
@@ -601,12 +811,13 @@ export default function App() {
           onRequireAuth={(msg, mode) => openAuthWithNotice(msg, mode || 'signin', false)}
           isAuthModalOpen={showAuthModal}
           onPlayQueue={(tracks, index, label, options) => {
+            playNonceCounterRef.current += 1;
             setExternalPlayRequest({
               tracks,
               index,
               label,
               artistScope: options?.artistScope,
-              nonce: Date.now(),
+              nonce: Date.now() * 1000 + (playNonceCounterRef.current % 1000),
             });
           }}
         />
