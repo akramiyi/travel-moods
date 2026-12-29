@@ -1315,7 +1315,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                   onOpenAudioOutput?.();
                 }}
                 aria-label={audioOutput.isExternal ? `Playing on ${audioOutput.name}` : 'Connect to a device'}
-                className="inline-flex items-center gap-2 py-1 pr-2 rounded-full cursor-pointer transition-colors text-white/85 hover:text-white min-w-0 max-w-[65%]"
+                className="inline-flex items-center gap-2 py-1 pr-2 rounded-full cursor-pointer transition-colors text-white/85 hover:text-white flex-1 min-w-0"
               >
                 <AudioOutputIcon device={audioOutput} className="w-5 h-5 shrink-0" />
                 {audioOutput.isExternal && (

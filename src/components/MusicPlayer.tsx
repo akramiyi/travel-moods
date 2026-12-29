@@ -785,7 +785,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const bannerKey = `${tid}:${currentTrackIndex}`;
     const isReco =
       recommendedTrackIdsRef.current.has(tid) ||
-      /\b(recommended|radio|autoplay|similar)\b/i.test(currentPlaylistName || '');
+      /\b(recommended|made for you|discover|radio|autoplay|similar)\b/i.test(currentPlaylistName || '');
     if (isReco && lastRecoBannerKeyRef.current !== bannerKey) {
       lastRecoBannerKeyRef.current = bannerKey;
       if (recoBannerTimerRef.current) window.clearTimeout(recoBannerTimerRef.current);
@@ -3074,7 +3074,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     currentTrackIndexRef.current = startIdx;
 
     const first = targetList[startIdx];
-    const isRecommendedPlaylist = /\b(recommended|radio|autoplay|similar)\b/i.test(playlistName || '');
+    const isRecommendedPlaylist = /\b(recommended|made for you|discover|radio|autoplay|similar)\b/i.test(playlistName || '');
     for (const item of targetList) {
       const tid = item?.track_id || item?.id;
       if (!tid) continue;
@@ -5375,6 +5375,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       {isMusicPage && currentTrack.id !== 'placeholder' && (
           <>
           <div
+            data-tm-reco-banner="true"
             aria-hidden={!showRecoBanner}
             className="lg:hidden fixed left-[max(0.5rem,var(--tm-safe-left))] right-[max(0.5rem,var(--tm-safe-right))] bottom-[calc(var(--tm-mini-bottom)+var(--tm-mini-h)-4px)] z-[39] pointer-events-none overflow-hidden"
           >
@@ -5700,7 +5701,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             savePickerTrack
               ? 'top-[calc(max(12px,var(--tm-safe-top))+52px)] md:top-auto md:bottom-[86px]'
               : showNowPlaying
-              ? 'bottom-[max(5.5rem,calc(var(--tm-safe-bottom)+5rem))] md:bottom-[86px]'
+              ? 'bottom-[max(0.75rem,var(--tm-safe-bottom))] md:bottom-[86px]'
               : 'bottom-[calc(var(--tm-mini-bottom)+var(--tm-mini-h)+10px)] md:bottom-[86px]'
           }`}
         >
