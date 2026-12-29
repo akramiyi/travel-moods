@@ -98,7 +98,7 @@ export default defineConfig(() => {
           clientsClaim: true,
           cleanupOutdatedCaches: true,
           globIgnores: ['updates/**', 'ota-bundle.json'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/updates\//, /\.html$/],
+          navigateFallbackDenylist: [/^\/api\//, /^\/updates\//, /^\/assets\//, /\.html$/],
         },
         manifest: {
           id: '/music',
