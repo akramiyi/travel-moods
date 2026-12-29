@@ -851,7 +851,8 @@ public class NativeQueuePlugin extends Plugin {
     public void getOfflineTracks(PluginCall call) {
         try {
             org.json.JSONArray arr = OfflineAudioStore.listOfflineTracks(getContext());
-            JSArray jsArr = JSArray.from(arr.toString());
+            // Use JSArray(String) constructor directly; JSArray.from(Object) invokes JSONArray(Object) which rejects String
+            JSArray jsArr = new JSArray(arr.toString());
             JSObject res = new JSObject();
             res.put("tracks", jsArr);
             call.resolve(res);
