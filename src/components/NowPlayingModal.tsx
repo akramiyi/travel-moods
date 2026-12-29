@@ -50,6 +50,7 @@ import {
 } from '../utils/supabaseClient';
 import { clearRecommendationCache } from '../utils/recommendationFeedback';
 import { CanvasVideoArt } from './CanvasVideoArt';
+import { warmCanvasMedia } from '../utils/canvasCache';
 import { romanizeLyricsText } from '../utils/romanizeLyrics';
 import { ScrubSeekSlider } from './ScrubSeekSlider';
 import { ArtistLinks } from './ArtistLinks';
@@ -215,6 +216,32 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     return () => window.removeEventListener('travel-moods-canvas-updated', syncCanvas);
   }, []);
   const [isCanvasVideoReady, setIsCanvasVideoReady] = useState(false);
+  const handleCanvasReadyChange = useCallback((ready: boolean) => {
+    setIsCanvasVideoReady(ready);
+  }, []);
+
+  // Pre-warm active & next track Canvas clips into RAM Blob cache so WebView plays smoothly at 60fps
+  useEffect(() => {
+    if (!canvasEnabled || !track?.id || track.id === 'placeholder') return;
+    void warmCanvasMedia(track.track_id || track.id, track.title, track.artist);
+    if (isOpen && nextTrack?.id && nextTrack.id !== 'placeholder') {
+      const t = window.setTimeout(() => {
+        void warmCanvasMedia(nextTrack.track_id || nextTrack.id, nextTrack.title, nextTrack.artist);
+      }, 900);
+      return () => window.clearTimeout(t);
+    }
+  }, [
+    canvasEnabled,
+    isOpen,
+    track?.id,
+    track?.track_id,
+    track?.title,
+    track?.artist,
+    nextTrack?.id,
+    nextTrack?.track_id,
+    nextTrack?.title,
+    nextTrack?.artist,
+  ]);
   const [romanizeLyrics, setRomanizeLyrics] = useState<boolean>(() => {
     try {
       return localStorage.getItem('travel_moods_romanize_lyrics') === 'true';
@@ -923,20 +950,15 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               isVisible={isOpen && canvasEnabled}
               isPlaying={isPlaying}
               showFallbackImg={false}
-              onVideoReadyChange={setIsCanvasVideoReady}
-              className="w-full h-full object-cover brightness-[0.86]"
+              onVideoReadyChange={handleCanvasReadyChange}
+              className="w-full h-full object-cover object-center"
             />
-            <div className="absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-black/80 via-black/35 to-transparent" />
-            <div className="absolute inset-x-0 bottom-0 h-[62%] bg-gradient-to-t from-[#121212] via-[#121212]/78 to-transparent" />
-            <div className="absolute inset-0 bg-black/15" />
+            <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/55 to-transparent" />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[44%] bg-gradient-to-t from-[#0d0d0d]/95 via-[#0d0d0d]/55 to-transparent" />
           </div>
         )}
 
-        <div
-          className={`relative z-10 max-w-lg mx-auto px-5 pt-[calc(max(10px,var(--tm-safe-top))+14px)] pb-5 flex flex-col ${
-            showFullScreenCanvas ? 'min-h-[min(89dvh,810px)] justify-between gap-3.5' : 'space-y-4'
-          }`}
-        >
+        <div className="relative z-10 max-w-lg mx-auto px-5 pt-[calc(max(10px,var(--tm-safe-top))+14px)] pb-4 flex flex-col min-h-[calc(100dvh-74px-var(--tm-safe-bottom))] justify-between gap-2.5">
           {/* Top Bar (Pull down anywhere here or at scrollTop=0 to dismiss) */}
           <div
             ref={headerDragZoneRef}
@@ -975,7 +997,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             className={
               showFullScreenCanvas
                 ? 'relative w-full flex-1 min-h-[28dvh] select-none touch-pan-y flex items-center justify-center'
-                : 'relative w-full overflow-hidden rounded-xl select-none touch-pan-y'
+                : 'relative w-full my-auto overflow-hidden rounded-xl select-none touch-pan-y'
             }
           >
             {showFullScreenCanvas ? (

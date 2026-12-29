@@ -292,6 +292,18 @@ body {
   pointer-events: none;
 }
 
+/* Hide Android WebView default grey play-triangle / media controls on background Canvas <video> */
+video[data-tm-canvas-video="true"]::-webkit-media-controls,
+video[data-tm-canvas-video="true"]::-webkit-media-controls-enclosure,
+video[data-tm-canvas-video="true"]::-webkit-media-controls-panel,
+video[data-tm-canvas-video="true"]::-webkit-media-controls-start-playback-button,
+video[data-tm-canvas-video="true"]::-webkit-media-controls-overlay-play-button {
+  display: none !important;
+  -webkit-appearance: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
 /* Spotify Mobile Push-Drawer & Horizontal Page Slide Animations (< lg only) */
 @media (max-width: 1023px) {
   .tm-mobile-shell {
