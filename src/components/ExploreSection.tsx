@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Track } from '../types';
+import { resolveApiUrl } from '../utils/capacitorAudio';
 import { TRACK_LIST } from '../data/cyberData';
 import { xaliPlaylist } from '../data/xaliPlaylist';
 import { SEARCH_TRACKS } from '../data/searchTracks';
@@ -9,7 +10,7 @@ const xaliMapped: Track[] = xaliPlaylist.map((t: any, idx: number) => ({
   id: `xali-${idx}`,
   youtubeId: t.id,
   stream_url: t.stream_url,
-  audioUrl: t.stream_url ? `/api/music/stream?url=${encodeURIComponent(t.stream_url)}` : undefined,
+  audioUrl: t.stream_url ? resolveApiUrl(`/api/music/stream?url=${encodeURIComponent(t.stream_url)}`) : undefined,
   title: t.title,
   artist: t.artist,
   album: 'x@li Playlist',
@@ -68,15 +69,15 @@ export const ExploreSection: React.FC<ExploreSectionProps> = ({
       duration: '',
       coverUrl: t.artwork,
       stream_url: t.stream_url,
-      audioUrl: t.stream_url ? `/api/music/stream?url=${encodeURIComponent(t.stream_url)}` : undefined,
+      audioUrl: t.stream_url ? resolveApiUrl(`/api/music/stream?url=${encodeURIComponent(t.stream_url)}`) : undefined,
       lyricsSnippet: '',
     }));
 
     Promise.all([
-      fetch('/api/music/tracks?limit=12&offset=0&tag=all').then((r) => (r.ok ? r.json() : { tracks: [] })),
-      fetch('/api/music/search?q=popular&limit=12').then((r) => (r.ok ? r.json() : { tracks: [] })),
-      fetch('/api/music/tracks?limit=10&offset=0&tag=trending').then((r) => (r.ok ? r.json() : { tracks: [] })),
-      fetch('/api/music/tracks?limit=10&offset=0&tag=new-releases').then((r) => (r.ok ? r.json() : { tracks: [] })),
+      fetch(resolveApiUrl('/api/music/tracks?limit=12&offset=0&tag=all')).then((r) => (r.ok ? r.json() : { tracks: [] })),
+      fetch(resolveApiUrl('/api/music/search?q=popular&limit=12')).then((r) => (r.ok ? r.json() : { tracks: [] })),
+      fetch(resolveApiUrl('/api/music/tracks?limit=10&offset=0&tag=trending')).then((r) => (r.ok ? r.json() : { tracks: [] })),
+      fetch(resolveApiUrl('/api/music/tracks?limit=10&offset=0&tag=new-releases')).then((r) => (r.ok ? r.json() : { tracks: [] })),
     ])
       .then(([allData, popularData, trendingData, newData]) => {
         if (!isMounted) return;
@@ -333,7 +334,7 @@ export const ExploreSection: React.FC<ExploreSectionProps> = ({
                   onClick={async () => {
                     try {
                       const res = await fetch(
-                        `/api/music/search?q=${encodeURIComponent(pl.title)}&limit=12`
+                        resolveApiUrl(`/api/music/search?q=${encodeURIComponent(pl.title)}&limit=12`)
                       );
                       if (res.ok) {
                         const data = await res.json();

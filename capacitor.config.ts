@@ -1,6 +1,10 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
-const appUrl = (process.env.CAPACITOR_SERVER_URL || 'https://travel-moods.pages.dev').replace(/\/+$/, '');
+const appUrl = (
+  process.env.CAPACITOR_SERVER_URL ||
+  process.env.VITE_APP_URL ||
+  'https://travelmoods.sbs'
+).replace(/\/+$/, '');
 const appHost = new URL(appUrl).hostname;
 
 const config: CapacitorConfig = {
@@ -33,14 +37,20 @@ const config: CapacitorConfig = {
   server: {
     hostname: appHost,
     androidScheme: 'https',
-    allowNavigation: [
-      appHost,
-      '*.pages.dev',
-      '*.workers.dev',
-      '*.supabase.co',
-      'accounts.google.com',
-      '*.googleusercontent.com',
-    ],
+    allowNavigation: Array.from(
+      new Set([
+        appHost,
+        'travelmoods.sbs',
+        '*.travelmoods.sbs',
+        '*.pages.dev',
+        '*.workers.dev',
+        '*.supabase.co',
+        '*.saavncdn.com',
+        '*.jiosaavn.com',
+        'accounts.google.com',
+        '*.googleusercontent.com',
+      ])
+    ),
   },
 };
 

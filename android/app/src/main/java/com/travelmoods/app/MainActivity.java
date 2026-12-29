@@ -56,7 +56,7 @@ public class MainActivity extends BridgeActivity {
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
 
-        // Serve static app assets locally under https://travel-moods.pages.dev, while letting /api/* hit live network
+        // Serve static app assets locally under https://travelmoods.sbs, while letting /api/* hit live network
         if (getBridge() != null) {
             if (getBridge().getWebView() != null) {
                 WebView webView = getBridge().getWebView();

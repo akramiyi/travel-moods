@@ -1,11 +1,20 @@
 import { Track } from '../types';
 import { DEFAULT_APP_ORIGIN } from './capacitorAudio';
 
+function getCanonicalShareOrigin(): string {
+  if (
+    typeof window !== 'undefined' &&
+    window.location.protocol.startsWith('http') &&
+    !window.location.hostname.includes('localhost') &&
+    !window.location.hostname.endsWith('.pages.dev')
+  ) {
+    return window.location.origin;
+  }
+  return DEFAULT_APP_ORIGIN.replace(/\/+$/, '');
+}
+
 export function buildSongShareUrl(track: Track, username?: string): string {
-  const origin =
-    typeof window !== 'undefined' && window.location.protocol.startsWith('http') && !window.location.hostname.includes('localhost')
-      ? window.location.origin
-      : DEFAULT_APP_ORIGIN;
+  const origin = getCanonicalShareOrigin();
   const params = new URLSearchParams();
   params.set('song', track.track_id || track.id);
   if (track.title) params.set('title', track.title);
@@ -18,10 +27,7 @@ export function buildPlaylistShareUrl(
   playlist: { name: string; tracks: Track[] },
   username?: string
 ): string {
-  const origin =
-    typeof window !== 'undefined' && window.location.protocol.startsWith('http') && !window.location.hostname.includes('localhost')
-      ? window.location.origin
-      : DEFAULT_APP_ORIGIN;
+  const origin = getCanonicalShareOrigin();
   const params = new URLSearchParams();
   params.set('playlist', playlist.name);
   if (username) params.set('by', username);

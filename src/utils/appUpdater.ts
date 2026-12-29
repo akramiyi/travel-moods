@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { LiveUpdate } from '@capawesome/capacitor-live-update';
+import { DEFAULT_APP_ORIGIN } from './capacitorAudio';
 
 export interface InstalledAppInfo {
   versionCode: number;
@@ -68,10 +69,15 @@ interface AppUpdatePluginInterface {
 
 const AppUpdate = registerPlugin<AppUpdatePluginInterface>('AppUpdate');
 
-const OTA_MANIFEST_URLS = [
-  'https://travel-moods.pages.dev/updates/manifest.json',
-  'https://github.com/akramiyi/travel-moods/releases/download/latest/ota-manifest.json',
-];
+const PRIMARY_OTA_ORIGIN = DEFAULT_APP_ORIGIN.replace(/\/+$/, '');
+const OTA_MANIFEST_URLS = Array.from(
+  new Set([
+    `${PRIMARY_OTA_ORIGIN}/updates/manifest.json`,
+    'https://travelmoods.sbs/updates/manifest.json',
+    'https://travel-moods.pages.dev/updates/manifest.json',
+    'https://github.com/akramiyi/travel-moods/releases/download/latest/ota-manifest.json',
+  ])
+);
 
 export function isAndroidNativeApp(): boolean {
   try {

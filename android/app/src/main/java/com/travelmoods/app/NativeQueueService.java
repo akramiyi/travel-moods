@@ -208,7 +208,7 @@ public class NativeQueueService extends MediaSessionService {
     private volatile long fadeInDurationMs = 2000L;
     private boolean crossfadeTickerScheduled = false;
 
-    private volatile String apiBaseUrl = "https://travel-moods.pages.dev";
+    private volatile String apiBaseUrl = "https://travelmoods.sbs";
     private volatile String strictArtistScope = "";
     private final List<String> preferredLanguages = new CopyOnWriteArrayList<>(java.util.Arrays.asList("hindi", "english"));
     private final List<String> preferredMoods = new CopyOnWriteArrayList<>();

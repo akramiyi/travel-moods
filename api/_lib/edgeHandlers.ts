@@ -313,7 +313,7 @@ function warmIsolatePopularCaches(origin: string, env: EdgeEnv, waitUntil?: Wait
   if (!config.enabled) return;
   isolateWarmed = true;
 
-  const base = origin && origin.startsWith('http') ? origin : 'https://travel-moods.pages.dev';
+  const base = origin && origin.startsWith('http') ? origin : 'https://travelmoods.sbs';
   const warmTasks = Promise.allSettled([
     handleTracksRequest(
       new Request(`${base}/api/music/tracks?tag=trending&language=hindi&limit=12`, { method: 'GET' }),

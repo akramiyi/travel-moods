@@ -12,7 +12,7 @@ const CONFIG_PATH = path.join(ROOT_DIR, 'ota-config.json');
 const APP_ORIGIN = (
   process.env.VITE_APP_URL ||
   process.env.CAPACITOR_SERVER_URL ||
-  'https://travel-moods.pages.dev'
+  'https://travelmoods.sbs'
 ).replace(/\/+$/, '');
 
 function readOtaConfig() {
@@ -51,7 +51,13 @@ function collectFiles(dir, baseDir = dir) {
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
     const rel = path.relative(baseDir, full).replace(/\\/g, '/');
-    if (rel === 'updates' || rel.startsWith('updates/') || rel === 'ota-bundle.json') {
+    if (
+      rel === 'updates' ||
+      rel.startsWith('updates/') ||
+      rel === 'ota-bundle.json' ||
+      rel === '_headers' ||
+      rel === '_redirects'
+    ) {
       continue;
     }
     if (entry.isDirectory()) {

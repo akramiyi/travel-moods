@@ -413,7 +413,7 @@ export function trackEdgeUrlTags(edgeUrl: string, tags: string[]): void {
 }
 
 export function buildEdgeCacheRequest(origin: string, endpoint: string, normalizedParams: string): Request {
-  const safeOrigin = origin && origin.startsWith('http') ? origin : 'https://travel-moods.pages.dev';
+  const safeOrigin = origin && origin.startsWith('http') ? origin : 'https://travelmoods.sbs';
   const url = `${safeOrigin}/__tm_edge_cache/v1/${encodeURIComponent(endpoint)}${
     normalizedParams ? `?${normalizedParams}` : ''
   }`;

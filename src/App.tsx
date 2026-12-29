@@ -7,7 +7,12 @@ import { MusicPlayer } from './components/MusicPlayer';
 import { MusicPage } from './components/MusicPage';
 import { InstallPrompt } from './components/InstallPrompt';
 import { AuthModal } from './components/AuthModal';
-import { GITHUB_REPO_URL, isNativeCapacitor } from './utils/capacitorAudio';
+import {
+  GITHUB_REPO_URL,
+  isNativeCapacitor,
+  isNativeQueueAvailable,
+  getOfflineTracksNative,
+} from './utils/capacitorAudio';
 import {
   isAndroidNativeApp,
   notifyOtaReadyOnBoot,
@@ -27,6 +32,7 @@ import {
   consumeOAuthCallbackError,
   fetchUserPreferencesFromDb,
   fetchFollowedArtistsFromDb,
+  rehydrateUserDataFromSupabase,
 } from './utils/supabaseClient';
 import { Track } from './types';
 import travelHeroImage from './assets/images/travel_jeep_mountain_1786438872225.jpg';
@@ -119,6 +125,9 @@ export default function App() {
 
   useEffect(() => {
     initNetworkMonitor();
+    if (isNativeQueueAvailable()) {
+      void getOfflineTracksNative().catch(() => {});
+    }
   }, []);
 
   useEffect(() => {
@@ -170,6 +179,7 @@ export default function App() {
         getOrCreateUsername(u);
         void fetchUserPreferencesFromDb(u.id);
         void fetchFollowedArtistsFromDb(u.id);
+        void rehydrateUserDataFromSupabase(u.id);
       } else if (!u) {
         syncedUsernameForIdRef.current = null;
       }
@@ -180,6 +190,7 @@ export default function App() {
       getOrCreateUsername(cachedAtMount);
       void fetchUserPreferencesFromDb(cachedAtMount.id);
       void fetchFollowedArtistsFromDb(cachedAtMount.id);
+      void rehydrateUserDataFromSupabase(cachedAtMount.id);
     }
     const oauthErrMsg = consumeOAuthCallbackError();
     supabase.auth.getSession().then(({ data }) => {

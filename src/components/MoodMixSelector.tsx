@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Track } from '../types';
+import { resolveApiUrl } from '../utils/capacitorAudio';
 import { Sparkles, Loader2, CloudRain, Sunrise, Moon, Flame, AlertCircle, X, Shuffle } from 'lucide-react';
 import { TRACK_LIST } from '../data/cyberData';
 import { xaliPlaylist } from '../data/xaliPlaylist';
@@ -75,7 +76,7 @@ export const MoodMixSelector: React.FC<MoodMixSelectorProps> = ({ onPlaylistGene
     setErrorMsg(null);
 
     try {
-      const response = await fetch('/api/mood-playlist', {
+      const response = await fetch(resolveApiUrl('/api/mood-playlist'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mood: moodLabel, place: place.trim() }),

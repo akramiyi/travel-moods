@@ -389,7 +389,7 @@ export async function fetchSyncedLyrics(title: string, artist?: string) {
       cleanTitle
     )}&artist_name=${encodeURIComponent(cleanArtist)}`;
     const res = await fetch(getUrl, {
-      headers: { 'User-Agent': 'TravelMoods/1.0 (https://travel-moods.pages.dev)' },
+      headers: { 'User-Agent': 'TravelMoods/1.0 (https://travelmoods.sbs)' },
       signal: AbortSignal.timeout(7000),
     });
     if (res.ok) {
@@ -415,7 +415,7 @@ export async function fetchSyncedLyrics(title: string, artist?: string) {
       `${cleanTitle} ${cleanArtist}`.trim()
     )}`;
     const res = await fetch(searchUrl, {
-      headers: { 'User-Agent': 'TravelMoods/1.0 (https://travel-moods.pages.dev)' },
+      headers: { 'User-Agent': 'TravelMoods/1.0 (https://travelmoods.sbs)' },
       signal: AbortSignal.timeout(7000),
     });
     if (res.ok) {

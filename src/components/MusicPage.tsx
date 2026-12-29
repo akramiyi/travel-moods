@@ -643,9 +643,22 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     };
     window.addEventListener('travel-moods-likes-updated', syncLikes);
     window.addEventListener('travel-moods-playlists-updated', syncPlaylists);
+    const syncRecents = () => {
+      try {
+        const raw = localStorage.getItem('travel_moods_recent_played');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) setPlayedHistory(parsed);
+        }
+      } catch {
+        // Ignore
+      }
+    };
+    window.addEventListener('travel-moods-recents-updated', syncRecents);
     return () => {
       window.removeEventListener('travel-moods-likes-updated', syncLikes);
       window.removeEventListener('travel-moods-playlists-updated', syncPlaylists);
+      window.removeEventListener('travel-moods-recents-updated', syncRecents);
     };
   }, []);
 
@@ -1898,7 +1911,15 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   useEffect(() => {
     if (!user) return;
     fetchLikedSongsFromDb(user.id).then((dbLikes) => {
-      if (dbLikes.length > 0) setLikedSongs(dbLikes);
+      if (dbLikes.length > 0) {
+        setLikedSongs(dbLikes);
+        try {
+          localStorage.setItem('travel_moods_liked_songs', JSON.stringify(dbLikes));
+          window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
+        } catch {
+          // Ignore
+        }
+      }
     });
     fetchUserPlaylistsFromDb(user.id).then((dbPlaylists) => {
       setCustomPlaylists(dbPlaylists);

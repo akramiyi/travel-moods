@@ -101,9 +101,12 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [/^\/api\//, /^\/updates\//, /\.html$/],
         },
         manifest: {
+          id: '/music',
           name: 'Travel Moods — Personal Music Player',
           short_name: 'Travel Moods',
           description: 'Travel Moods — Personal Music Player',
+          start_url: '/music',
+          scope: '/',
           theme_color: '#000000',
           background_color: '#000000',
           display: 'standalone',

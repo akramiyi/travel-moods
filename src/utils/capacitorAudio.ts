@@ -4,7 +4,8 @@ import { NativeAudio } from '@capgo/capacitor-native-audio';
 import { MediaSession } from '@capgo/capacitor-media-session';
 
 export const DEFAULT_APP_ORIGIN =
-  (import.meta.env.VITE_APP_URL as string | undefined) || 'https://travel-moods.pages.dev';
+  (import.meta.env.VITE_APP_URL as string | undefined)?.trim().replace(/\/+$/, '') ||
+  'https://travelmoods.sbs';
 
 export const API_BASE_URL =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) || '';
@@ -307,15 +308,41 @@ export function registerCapMediaHandlers(handlers: {
   }
 }
 
+function getNativeApiBaseOrigin(): string {
+  const configuredBase = API_BASE_URL.trim().replace(/\/+$/, '');
+  if (
+    typeof window !== 'undefined' &&
+    window.location.hostname.toLowerCase().endsWith('.pages.dev')
+  ) {
+    return window.location.origin.replace(/\/+$/, '');
+  }
+  return (configuredBase || DEFAULT_APP_ORIGIN).replace(/\/+$/, '');
+}
+
 export function resolveApiUrl(path: string): string {
   if (!path) return path;
   if (/^https?:\/\//i.test(path)) return path;
   const configuredBase = API_BASE_URL.trim().replace(/\/+$/, '');
+  if (isNativeCapacitor()) {
+    if (path.startsWith('/')) {
+      return `${getNativeApiBaseOrigin()}${path}`;
+    }
+    return path;
+  }
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase();
+    // Keep same-origin /api requests on localhost, Cloudflare Pages previews, or matching origin
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host.endsWith('.pages.dev') ||
+      window.location.origin === configuredBase
+    ) {
+      return path;
+    }
+  }
   if (configuredBase && path.startsWith('/')) {
     return `${configuredBase}${path}`;
-  }
-  if (isNativeCapacitor() && path.startsWith('/')) {
-    return `${DEFAULT_APP_ORIGIN.replace(/\/+$/, '')}${path}`;
   }
   return path;
 }
@@ -406,7 +433,7 @@ export async function startNativeQueue(params: {
     trackId: item.trackId || item.id,
     url: resolveApiUrl(item.url),
   }));
-  const baseOrigin = (API_BASE_URL.trim() || DEFAULT_APP_ORIGIN).replace(/\/+$/, '');
+  const baseOrigin = getNativeApiBaseOrigin();
   await NativeQueue.setQueue({
     items: normalized,
     pendingTracks: params.pendingTracks,
@@ -429,7 +456,7 @@ export async function updateNativePendingQueue(
   tasteProfile?: NativeTasteProfile
 ): Promise<void> {
   if (!isNativeQueueAvailable()) return;
-  const baseOrigin = (API_BASE_URL.trim() || DEFAULT_APP_ORIGIN).replace(/\/+$/, '');
+  const baseOrigin = getNativeApiBaseOrigin();
   try {
     await NativeQueue.updatePendingQueue({
       pendingTracks,
@@ -462,7 +489,7 @@ export async function replaceUpcomingNativeQueue(
   tasteProfile?: NativeTasteProfile
 ): Promise<void> {
   if (!isNativeQueueAvailable()) return;
-  const baseOrigin = (API_BASE_URL.trim() || DEFAULT_APP_ORIGIN).replace(/\/+$/, '');
+  const baseOrigin = getNativeApiBaseOrigin();
   try {
     await NativeQueue.replaceUpcomingItems({
       items: items.map((item) => ({ ...item, trackId: item.trackId || item.id, url: resolveApiUrl(item.url) })),

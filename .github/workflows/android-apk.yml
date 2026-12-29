@@ -7,6 +7,7 @@ on:
       - main
     paths:
       - 'src/**'
+      - 'public/**'
       - 'android/**'
       - 'api/_lib/canvasMatcher.ts'
       - 'capacitor.config.ts'
@@ -44,8 +45,8 @@ jobs:
 
       - name: Build web app & OTA bundle
         env:
-          VITE_APP_URL: ${{ vars.VITE_APP_URL || 'https://travel-moods.pages.dev' }}
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://travel-moods.pages.dev' }}
+          VITE_APP_URL: ${{ vars.VITE_APP_URL || 'https://travelmoods.sbs' }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://travelmoods.sbs' }}
         run: |
           npm run build
           cp dist/updates/bundle.zip ota-bundle.zip
@@ -53,7 +54,7 @@ jobs:
 
       - name: Sync Capacitor Android (without redundant updates zip)
         env:
-          CAPACITOR_SERVER_URL: ${{ vars.VITE_APP_URL || 'https://travel-moods.pages.dev' }}
+          CAPACITOR_SERVER_URL: ${{ vars.VITE_APP_URL || 'https://travelmoods.sbs' }}
         run: |
           npx cap sync android
           rm -rf android/app/src/main/assets/public/updates

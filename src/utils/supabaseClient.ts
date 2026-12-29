@@ -2026,4 +2026,91 @@ export async function updateOwnDisplayProfile(
   return { fullName: finalFullName, username: finalUsername };
 }
 
+const hydrateInFlight = new Map<string, Promise<void>>();
+
+/**
+ * Re-hydrates localStorage on fresh origins (e.g. migrating from *.pages.dev to travelmoods.sbs)
+ * from Supabase tables while preserving existing native offline downloads in OfflineAudioStore.
+ */
+export async function rehydrateUserDataFromSupabase(userId: string): Promise<void> {
+  if (!supabase || !userId) return;
+  const active = hydrateInFlight.get(userId);
+  if (active) return active;
+
+  const task = (async () => {
+    try {
+      const [dbLikes, dbPlaylists] = await Promise.all([
+        fetchLikedSongsFromDb(userId).catch(() => [] as Track[]),
+        fetchUserPlaylistsFromDb(userId).catch(() => [] as CustomPlaylist[]),
+        fetchUserPreferencesFromDb(userId).catch(() => null),
+        fetchFollowedArtistsFromDb(userId).catch(() => []),
+      ]);
+
+      if (typeof localStorage !== 'undefined') {
+        if (dbLikes.length > 0) {
+          let prevLikes: Track[] = [];
+          try {
+            const rawLikes = localStorage.getItem('travel_moods_liked_songs');
+            if (rawLikes) prevLikes = JSON.parse(rawLikes);
+          } catch {
+            prevLikes = [];
+          }
+          const seen = new Set(dbLikes.map((t) => t.id));
+          const merged = [
+            ...dbLikes,
+            ...(Array.isArray(prevLikes) ? prevLikes.filter((t) => t && !seen.has(t.id)) : []),
+          ];
+          localStorage.setItem('travel_moods_liked_songs', JSON.stringify(merged));
+          window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
+        }
+
+        const hasLocalPlaylists = Boolean(localStorage.getItem('travel_moods_custom_playlists'));
+        if (dbPlaylists.length > 0 || !hasLocalPlaylists) {
+          localStorage.setItem('travel_moods_custom_playlists', JSON.stringify(dbPlaylists));
+          window.dispatchEvent(new CustomEvent('travel-moods-playlists-updated'));
+        }
+
+        let hasLocalRecent = false;
+        try {
+          const rawRecent = localStorage.getItem('travel_moods_recent_played');
+          const parsedRecent = rawRecent ? JSON.parse(rawRecent) : [];
+          hasLocalRecent = Array.isArray(parsedRecent) && parsedRecent.length > 0;
+        } catch {
+          hasLocalRecent = false;
+        }
+        if (!hasLocalRecent && supabase) {
+          try {
+            const { data: actData } = await supabase
+              .from('user_activity')
+              .select('recent_tracks')
+              .eq('user_id', userId)
+              .maybeSingle();
+            const recent = Array.isArray(actData?.recent_tracks)
+              ? (actData.recent_tracks.filter(Boolean) as Track[])
+              : [];
+            if (recent.length > 0) {
+              localStorage.setItem(
+                'travel_moods_recent_played',
+                JSON.stringify(recent.slice(0, 50))
+              );
+              window.dispatchEvent(new CustomEvent('travel-moods-recents-updated'));
+            }
+          } catch {
+            // Non-fatal if user_activity has no row yet
+          }
+        }
+
+        localStorage.setItem('tm_supabase_hydrated_user_v1', userId);
+      }
+    } catch {
+      // Ignore transient hydration failures
+    }
+  })().finally(() => {
+    hydrateInFlight.delete(userId);
+  });
+
+  hydrateInFlight.set(userId, task);
+  return task;
+}
+
 export type { User };
