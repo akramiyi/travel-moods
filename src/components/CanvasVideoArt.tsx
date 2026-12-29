@@ -14,7 +14,9 @@ const TRANSPARENT_POSTER_GIF =
 interface CanvasVideoArtProps {
   track: Track;
   isVisible: boolean;
-  isPlaying: boolean;
+  isPlaying?: boolean;
+  /** When false (Spotify default), Canvas continues looping while visible even when audio is paused. */
+  pauseWhenAudioPaused?: boolean;
   alt?: string;
   className?: string;
   showFallbackImg?: boolean;
@@ -25,7 +27,8 @@ interface CanvasVideoArtProps {
 const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
   track,
   isVisible,
-  isPlaying,
+  isPlaying = true,
+  pauseWhenAudioPaused = false,
   alt,
   className = 'w-full h-full object-cover',
   showFallbackImg = true,
@@ -39,10 +42,11 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
   const [videoFailed, setVideoFailed] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
 
+  const shouldPlay = isVisible && (!pauseWhenAudioPaused || Boolean(isPlaying));
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const onVideoReadyRef = useRef(onVideoReadyChange);
-  const isPlayingRef = useRef(isPlaying);
-  const isVisibleRef = useRef(isVisible);
+  const shouldPlayRef = useRef(shouldPlay);
   const framePaintedRef = useRef(false);
 
   useEffect(() => {
@@ -50,12 +54,8 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
   }, [onVideoReadyChange]);
 
   useEffect(() => {
-    isPlayingRef.current = isPlaying;
-  }, [isPlaying]);
-
-  useEffect(() => {
-    isVisibleRef.current = isVisible;
-  }, [isVisible]);
+    shouldPlayRef.current = shouldPlay;
+  }, [shouldPlay]);
 
   const effectiveTrackId = track.track_id || track.id;
   const coverSrc = track.coverUrl || '/pwa-512x512.png';
@@ -146,7 +146,7 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
     el.muted = true;
     el.defaultMuted = true;
     const isPageVisible = typeof document === 'undefined' || document.visibilityState === 'visible';
-    if (isVisibleRef.current && isPlayingRef.current && isPageVisible) {
+    if (shouldPlayRef.current && isPageVisible) {
       if (!el.paused) return;
       try {
         const playPromise = el.play();
@@ -169,7 +169,7 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
 
   useEffect(() => {
     syncPlayback();
-  }, [isVisible, isPlaying, activeVideoSrc, syncPlayback]);
+  }, [shouldPlay, activeVideoSrc, syncPlayback]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -213,7 +213,7 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
           key={`${track.id}:${activeVideoSrc}`}
           src={activeVideoSrc}
           poster={showFallbackImg ? coverSrc : TRANSPARENT_POSTER_GIF}
-          autoPlay={isPlaying}
+          autoPlay={shouldPlay}
           loop
           muted
           playsInline
@@ -222,6 +222,9 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
           disablePictureInPicture
           disableRemotePlayback
           onClick={onClick}
+          onLoadedData={() => {
+            syncPlayback();
+          }}
           onCanPlayThrough={() => {
             const el = videoRef.current;
             if (!el) return;
@@ -273,7 +276,8 @@ export const CanvasVideoArt = React.memo(
     prev.track.track_id === next.track.track_id &&
     prev.track.coverUrl === next.track.coverUrl &&
     prev.isVisible === next.isVisible &&
-    prev.isPlaying === next.isPlaying &&
+    Boolean(prev.pauseWhenAudioPaused) === Boolean(next.pauseWhenAudioPaused) &&
+    (!next.pauseWhenAudioPaused || prev.isPlaying === next.isPlaying) &&
     prev.showFallbackImg === next.showFallbackImg &&
     prev.className === next.className
 );
