@@ -1,5 +1,6 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { resolveApiUrl } from './capacitorAudio';
+import { fetchWithResilience } from './networkManager';
 import {
   extractMobile720UrlFromHtml,
   isLightweightCanvasUrl,
@@ -184,7 +185,11 @@ export function fetchCanvasCached(
 
     // 1. Primary: backend /api/music/canvas (JioSaavn more_info + optional CANVAS_API_BASE + server iTunes)
     try {
-      const res = await fetch(url);
+      const res = await fetchWithResilience(url, undefined, {
+        retries: 1,
+        timeoutMs: 8000,
+        trackLatency: false,
+      });
       if (res.ok) {
         const data = await res.json();
         if (typeof data?.canvasUrl === 'string' && data.canvasUrl.trim().startsWith('https://')) {
@@ -227,9 +232,11 @@ export function fetchCanvasCached(
               if (cleanId) tvParams.set('trackId', cleanId);
               if (cleanTitle) tvParams.set('title', cleanTitle);
               if (cleanArtist) tvParams.set('artist', cleanArtist);
-              const tvRes = await fetch(resolveApiUrl(`/api/music/canvas?${tvParams.toString()}`), {
-                signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(2600) : undefined,
-              });
+              const tvRes = await fetchWithResilience(
+                resolveApiUrl(`/api/music/canvas?${tvParams.toString()}`),
+                undefined,
+                { retries: 1, timeoutMs: 4000, trackLatency: false }
+              );
               if (tvRes.ok) {
                 const tvData = await tvRes.json();
                 if (typeof tvData?.canvasUrl === 'string' && tvData.canvasUrl.startsWith('https://')) {

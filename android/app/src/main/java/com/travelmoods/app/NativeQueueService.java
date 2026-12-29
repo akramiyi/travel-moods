@@ -2165,49 +2165,60 @@ public class NativeQueueService extends MediaSessionService {
         return out;
     }
 
+    private static final String CUSTOM_API_PREFIX = "https://travelmoods.sbs/api/";
+    private static final String PAGES_API_FALLBACK_PREFIX = "https://travel-moods.pages.dev/api/";
+
     @Nullable
     private String httpGet(String urlStr) {
-        HttpURLConnection conn = null;
-        try {
-            URL url = new URL(urlStr);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(6000);
-            conn.setReadTimeout(8000);
-            conn.setRequestProperty("Accept", "application/json");
-            int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) return null;
-            BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = br.readLine()) != null) {
-                sb.append(line);
-            }
-            br.close();
-            return sb.toString();
-        } catch (Throwable ignored) {
-            return null;
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
+        return executeJsonHttp("GET", urlStr, null);
     }
 
     @Nullable
     private String httpPostJson(String urlStr, String jsonBody) {
+        return executeJsonHttp("POST", urlStr, jsonBody);
+    }
+
+    @Nullable
+    private String executeJsonHttp(String method, String urlStr, @Nullable String jsonBody) {
+        String primary = executeJsonHttpOnce(method, urlStr, jsonBody);
+        if (isValidJsonPayload(primary)) {
+            return primary;
+        }
+        if (urlStr != null && urlStr.startsWith(CUSTOM_API_PREFIX)) {
+            String fallbackUrl = PAGES_API_FALLBACK_PREFIX + urlStr.substring(CUSTOM_API_PREFIX.length());
+            String fallback = executeJsonHttpOnce(method, fallbackUrl, jsonBody);
+            if (isValidJsonPayload(fallback)) {
+                return fallback;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isValidJsonPayload(@Nullable String body) {
+        if (body == null) return false;
+        String trimmed = body.trim();
+        return trimmed.startsWith("{") || trimmed.startsWith("[");
+    }
+
+    @Nullable
+    private String executeJsonHttpOnce(String method, String urlStr, @Nullable String jsonBody) {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(urlStr);
             conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("POST");
-            conn.setDoOutput(true);
-            conn.setConnectTimeout(7000);
-            conn.setReadTimeout(10000);
-            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            conn.setRequestMethod(method);
+            boolean isPost = "POST".equals(method) && jsonBody != null;
+            conn.setConnectTimeout(isPost ? 7000 : 6000);
+            conn.setReadTimeout(isPost ? 10000 : 8000);
             conn.setRequestProperty("Accept", "application/json");
-            byte[] payload = jsonBody.getBytes(StandardCharsets.UTF_8);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(payload);
-                os.flush();
+            if (isPost) {
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                byte[] payload = jsonBody.getBytes(StandardCharsets.UTF_8);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(payload);
+                    os.flush();
+                }
             }
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) return null;

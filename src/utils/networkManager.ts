@@ -233,8 +233,26 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+const CUSTOM_API_PREFIX = 'https://travelmoods.sbs/api/';
+const PAGES_API_FALLBACK_PREFIX = 'https://travel-moods.pages.dev/api/';
+let nativeApiFallbackUntil = 0;
+
+function getNativePagesFallbackUrl(input: RequestInfo | URL): string | null {
+  try {
+    if (!Capacitor.isNativePlatform()) return null;
+  } catch {
+    return null;
+  }
+  const raw = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+  if (raw.startsWith(CUSTOM_API_PREFIX)) {
+    return PAGES_API_FALLBACK_PREFIX + raw.slice(CUSTOM_API_PREFIX.length);
+  }
+  return null;
+}
+
 /**
  * Fetches with bounded timeout (default 12s), exponential backoff retries (1s, 2s, 4s),
+ * automatic fallback to Cloudflare Pages if native APK hits stale/parked custom-domain DNS,
  * and real latency tracking (> 8000ms triggers Slow connection banner when connected).
  */
 export async function fetchWithResilience(
@@ -247,6 +265,7 @@ export async function fetchWithResilience(
   const retries = Math.max(0, options?.retries ?? 2);
   const trackLatency = options?.trackLatency !== false;
   const externalSignal = options?.signal;
+  const fallbackUrl = getNativePagesFallbackUrl(input);
 
   let lastError: unknown = null;
 
@@ -276,11 +295,36 @@ export async function fetchWithResilience(
       slowTimers.set(requestId, slowTimer);
     }
 
+    const useStickyFallback = Boolean(fallbackUrl && Date.now() < nativeApiFallbackUntil);
+    const primaryTarget: RequestInfo | URL = useStickyFallback && fallbackUrl ? fallbackUrl : input;
+
     try {
-      const response = await fetch(input, {
+      let response = await fetch(primaryTarget, {
         ...init,
         signal: attemptController.signal,
       });
+
+      // Hostinger parked HTML (or 404/5xx during DNS propagation) -> fall back transparently to *.pages.dev
+      const ct = (response.headers.get('content-type') || '').toLowerCase();
+      if (
+        fallbackUrl &&
+        primaryTarget === input &&
+        (ct.includes('text/html') || response.status === 404 || response.status >= 500)
+      ) {
+        try {
+          const fbRes = await fetch(fallbackUrl, {
+            ...init,
+            signal: attemptController.signal,
+          });
+          const fbCt = (fbRes.headers.get('content-type') || '').toLowerCase();
+          if (!fbCt.includes('text/html') && fbRes.status < 500) {
+            nativeApiFallbackUntil = Date.now() + 60_000;
+            response = fbRes;
+          }
+        } catch {
+          // Keep original response if fallback also failed
+        }
+      }
 
       const elapsed = Date.now() - startedAt;
       if (slowTimer !== null) {
@@ -304,6 +348,28 @@ export async function fetchWithResilience(
       }
       lastError = new Error(`HTTP ${response.status}`);
     } catch (err) {
+      if (fallbackUrl && primaryTarget === input && !externalSignal?.aborted) {
+        try {
+          const fbRes = await fetch(fallbackUrl, {
+            ...init,
+            signal: attemptController.signal,
+          });
+          const fbCt = (fbRes.headers.get('content-type') || '').toLowerCase();
+          if (!fbCt.includes('text/html')) {
+            nativeApiFallbackUntil = Date.now() + 60_000;
+            if (slowTimer !== null) {
+              window.clearTimeout(slowTimer);
+              slowTimers.delete(requestId);
+            }
+            emitState({ lastLatencyMs: Date.now() - startedAt });
+            if (fbRes.status < 500 || attempt >= retries) {
+              return fbRes;
+            }
+          }
+        } catch {
+          // Fall through to standard retry handling
+        }
+      }
       const elapsed = Date.now() - startedAt;
       if (slowTimer !== null) {
         window.clearTimeout(slowTimer);

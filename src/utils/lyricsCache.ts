@@ -1,5 +1,6 @@
 import { resolveApiUrl } from './capacitorAudio';
 import { cacheFetch, recordServerCacheHeaders } from './clientCache';
+import { fetchWithResilience } from './networkManager';
 
 export interface CachedLyricsPayload {
   syncedLyrics?: string | null;
@@ -30,7 +31,11 @@ export function fetchLyricsCached(
         )}`
       );
       try {
-        const res = await fetch(url);
+        const res = await fetchWithResilience(url, undefined, {
+          retries: 1,
+          timeoutMs: 8000,
+          trackLatency: false,
+        });
         recordServerCacheHeaders('lyrics', res);
         if (!res.ok) return null;
         return (await res.json()) as CachedLyricsPayload | null;
