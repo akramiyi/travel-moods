@@ -22,6 +22,43 @@ export function normalizeCanvasText(value: string): string {
     .trim();
 }
 
+export function isValidAppleMusicVideoPageUrl(url: unknown): string | null {
+  if (typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed.startsWith('https://music.apple.com/')) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || parsed.hostname !== 'music.apple.com') return null;
+    if (!parsed.pathname.includes('/music-video/')) return null;
+    return trimmed;
+  } catch {
+    return null;
+  }
+}
+
+export function extractMobile720UrlFromHtml(html: string): string | null {
+  if (!html) return null;
+  const matches = html.match(/https:\/\/[^"'\s\\<>]+\.(?:720w|640w|480w)\.h264[^"'\s\\<>]*\.(?:m4v|mp4)/gi);
+  if (!matches || matches.length === 0) return null;
+  const preferred =
+    matches.find((u) => /\.720w\./i.test(u)) ||
+    matches.find((u) => /\.640w\./i.test(u)) ||
+    matches[0];
+  return isValidHttpsVideoUrl(preferred, true);
+}
+
+export function isLightweightCanvasUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  if (/\.(?:720w|640w|480w|360p)\b/i.test(url)) return true;
+  if (!/video-ssl\.itunes\.apple\.com/i.test(url)) return true;
+  return false;
+}
+
+export interface ItunesVideoMatchResult {
+  previewUrl: string;
+  trackViewUrl?: string;
+}
+
 export function isValidHttpsVideoUrl(url: unknown, requireVideoExt = false): string | null {
   if (typeof url !== 'string') return null;
   const trimmed = url.trim();
@@ -140,11 +177,11 @@ function fetchItunesJsonp(url: string, timeoutMs: number): Promise<any> {
   });
 }
 
-export async function lookupItunesMusicVideo(
+export async function lookupItunesMusicVideoDetailed(
   title: string,
   artist: string,
   timeoutMs = 4500
-): Promise<string | null> {
+): Promise<ItunesVideoMatchResult | null> {
   const cleanTitle = decodeHtmlEntities(title)
     .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -174,7 +211,7 @@ export async function lookupItunesMusicVideo(
           ...(isBrowserRuntime ? [] : [{ term: hintQuery, country: 'US' }]),
         ];
 
-  const queryOne = async (term: string, country: string): Promise<string | null> => {
+  const queryOne = async (term: string, country: string): Promise<ItunesVideoMatchResult | null> => {
     const controller =
       !isBrowserRuntime && typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -195,7 +232,7 @@ export async function lookupItunesMusicVideo(
       }
       const results = Array.isArray(data?.results) ? data.results : [];
 
-      let bestUrl: string | null = null;
+      let bestMatch: ItunesVideoMatchResult | null = null;
       let bestScore = 0;
 
       for (const item of results) {
@@ -204,10 +241,13 @@ export async function lookupItunesMusicVideo(
         const score = scoreItunesVideoMatch(item, targetBaseTitle, targetArtists);
         if (score >= 95 && score > bestScore) {
           bestScore = score;
-          bestUrl = preview;
+          bestMatch = {
+            previewUrl: preview,
+            trackViewUrl: isValidAppleMusicVideoPageUrl(item?.trackViewUrl) || undefined,
+          };
         }
       }
-      return bestUrl;
+      return bestMatch;
     } catch {
       return null;
     } finally {
@@ -225,4 +265,13 @@ export async function lookupItunesMusicVideo(
 
   const hits = await Promise.all(searchTerms.map((s) => queryOne(s.term, s.country)));
   return hits.find((h) => Boolean(h)) || null;
+}
+
+export async function lookupItunesMusicVideo(
+  title: string,
+  artist: string,
+  timeoutMs = 4500
+): Promise<string | null> {
+  const hit = await lookupItunesMusicVideoDetailed(title, artist, timeoutMs);
+  return hit?.previewUrl || null;
 }

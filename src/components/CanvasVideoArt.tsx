@@ -6,6 +6,7 @@ import {
   getCachedCanvasBlobUrl,
   pinCanvasBlobUrl,
 } from '../utils/canvasCache';
+import { isLightweightCanvasUrl } from '../../api/_lib/canvasMatcher.js';
 import { buildProxyStreamUrl } from '../utils/musicApi';
 
 const TRANSPARENT_POSTER_GIF =
@@ -83,6 +84,14 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
       if (immediateBlob) {
         setResolvedSrc(immediateBlob);
         setIsBlobBacked(true);
+        return;
+      }
+
+      // Lightweight 720w (~6MB, ~1.6Mbps) / third-party Canvas clips stream smoothly in ~2-4s without
+      // waiting for full download; heavy 1920w (~18MB, ~4.9Mbps) pre-buffer to RAM Blob to avoid CDN stalls.
+      if (isLightweightCanvasUrl(resolved)) {
+        setResolvedSrc(resolved);
+        setIsBlobBacked(false);
         return;
       }
 

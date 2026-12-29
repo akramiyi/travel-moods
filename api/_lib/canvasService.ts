@@ -4,7 +4,9 @@
 import {
   normalizeCanvasText,
   isValidHttpsVideoUrl,
-  lookupItunesMusicVideo,
+  isValidAppleMusicVideoPageUrl,
+  extractMobile720UrlFromHtml,
+  lookupItunesMusicVideoDetailed,
 } from './canvasMatcher.js';
 
 const JIOSAAVN_API = 'https://www.jiosaavn.com/api.php';
@@ -159,22 +161,48 @@ async function resolveFromCanvasApiBase(
   return null;
 }
 
+export async function resolveMobile720FromApplePage(trackViewUrl?: string): Promise<string | null> {
+  const safePageUrl = isValidAppleMusicVideoPageUrl(trackViewUrl);
+  if (!safePageUrl) return null;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 2400) : null;
+  try {
+    const res = await fetch(safePageUrl, {
+      headers: {
+        Accept: 'text/html',
+        'User-Agent':
+          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36',
+      },
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    return extractMobile720UrlFromHtml(html);
+  } catch {
+    return null;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
 export async function resolveCanvasVideo(options: {
   trackId?: string;
   title?: string;
   artist?: string;
   canvasApiBase?: string;
+  trackViewUrl?: string;
 }): Promise<CanvasResolveResult> {
   const trackId = (options.trackId || '').trim();
   const title = (options.title || '').trim();
   const artist = (options.artist || '').trim();
   const canvasApiBase = (options.canvasApiBase || '').trim();
+  const trackViewUrl = (options.trackViewUrl || '').trim();
 
-  if (!trackId && !title) {
+  if (!trackId && !title && !trackViewUrl) {
     return { canvasUrl: null, source: null };
   }
 
-  const key = `${trackId}|${normalizeCanvasText(title)}|${normalizeCanvasText(artist)}`;
+  const key = `${trackId}|${normalizeCanvasText(title)}|${normalizeCanvasText(artist)}|${trackViewUrl}`;
   const cached = getCached(key);
   if (cached) return cached;
 
@@ -182,6 +210,15 @@ export async function resolveCanvasVideo(options: {
   if (existing) return existing;
 
   const task = (async (): Promise<CanvasResolveResult> => {
+    if (trackViewUrl) {
+      const mobile720 = await resolveMobile720FromApplePage(trackViewUrl);
+      if (mobile720) {
+        const result = { canvasUrl: mobile720, source: 'itunes-music-video-720w' };
+        setCached(key, result);
+        return result;
+      }
+    }
+
     if (trackId) {
       const jioVideo = await resolveFromJioSaavnMoreInfo(trackId);
       if (jioVideo) {
@@ -201,9 +238,15 @@ export async function resolveCanvasVideo(options: {
     }
 
     if (title) {
-      const itunesVideo = await lookupItunesMusicVideo(title, artist, 2200);
-      if (itunesVideo) {
-        const result = { canvasUrl: itunesVideo, source: 'itunes-music-video' };
+      const itunesMatch = await lookupItunesMusicVideoDetailed(title, artist, 2200);
+      if (itunesMatch) {
+        const mobile720 = itunesMatch.trackViewUrl
+          ? await resolveMobile720FromApplePage(itunesMatch.trackViewUrl)
+          : null;
+        const result = {
+          canvasUrl: mobile720 || itunesMatch.previewUrl,
+          source: mobile720 ? 'itunes-music-video-720w' : 'itunes-music-video',
+        };
         setCached(key, result);
         return result;
       }

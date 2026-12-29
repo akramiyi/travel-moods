@@ -1,5 +1,10 @@
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { resolveApiUrl } from './capacitorAudio';
-import { lookupItunesMusicVideo } from '../../api/_lib/canvasMatcher.js';
+import {
+  extractMobile720UrlFromHtml,
+  isLightweightCanvasUrl,
+  lookupItunesMusicVideoDetailed,
+} from '../../api/_lib/canvasMatcher.js';
 
 interface CachedCanvasEntry {
   url: string | null;
@@ -122,7 +127,9 @@ export async function warmCanvasMedia(
 ): Promise<void> {
   const url = await fetchCanvasCached(trackId, title, artist);
   if (!url) return;
-  await fetchCanvasBlobUrl(url);
+  if (!isLightweightCanvasUrl(url)) {
+    await fetchCanvasBlobUrl(url);
+  }
 }
 
 function getCachedUrl(key: string): string | null | undefined {
@@ -189,9 +196,53 @@ export function fetchCanvasCached(
     }
 
     // 2. Client fallback: official iTunes Music Video API (CORS Access-Control-Allow-Origin: *),
-    // needed on Cloudflare Workers where Apple blocks datacenter egress IPs.
+    // then resolve lightweight 720w (~6MB) stream from music.apple.com before falling back to 1920w.
     if (!canvasUrl && cleanTitle) {
-      canvasUrl = await lookupItunesMusicVideo(cleanTitle, cleanArtist, 4500);
+      const itunesHit = await lookupItunesMusicVideoDetailed(cleanTitle, cleanArtist, 4500);
+      if (itunesHit) {
+        let mobile720Url: string | null = null;
+        if (itunesHit.trackViewUrl) {
+          if (Capacitor.isNativePlatform()) {
+            try {
+              const nativePageRes = await CapacitorHttp.get({
+                url: itunesHit.trackViewUrl,
+                headers: {
+                  Accept: 'text/html',
+                  'User-Agent':
+                    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36',
+                },
+                connectTimeout: 2800,
+                readTimeout: 2800,
+              });
+              if (typeof nativePageRes?.data === 'string') {
+                mobile720Url = extractMobile720UrlFromHtml(nativePageRes.data);
+              }
+            } catch {
+              // Fall through cleanly
+            }
+          } else {
+            try {
+              const tvParams = new URLSearchParams();
+              tvParams.set('tv', itunesHit.trackViewUrl);
+              if (cleanId) tvParams.set('trackId', cleanId);
+              if (cleanTitle) tvParams.set('title', cleanTitle);
+              if (cleanArtist) tvParams.set('artist', cleanArtist);
+              const tvRes = await fetch(resolveApiUrl(`/api/music/canvas?${tvParams.toString()}`), {
+                signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(2600) : undefined,
+              });
+              if (tvRes.ok) {
+                const tvData = await tvRes.json();
+                if (typeof tvData?.canvasUrl === 'string' && tvData.canvasUrl.startsWith('https://')) {
+                  mobile720Url = tvData.canvasUrl;
+                }
+              }
+            } catch {
+              // Fall through cleanly
+            }
+          }
+        }
+        canvasUrl = mobile720Url || itunesHit.previewUrl;
+      }
     }
 
     setCachedUrl(key, canvasUrl);

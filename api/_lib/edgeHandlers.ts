@@ -942,6 +942,7 @@ export async function handleCanvasRequest(
   const trackId = (url.searchParams.get('trackId') || url.searchParams.get('id') || '').trim();
   const title = (url.searchParams.get('title') || '').trim();
   const artist = (url.searchParams.get('artist') || '').trim();
+  const tv = (url.searchParams.get('tv') || '').trim();
   const config = getCacheConfig(env);
 
   try {
@@ -950,7 +951,12 @@ export async function handleCanvasRequest(
       env,
       waitUntil,
       endpoint: 'canvas',
-      params: { trackId: trackId || undefined, title: title || undefined, artist: artist || undefined },
+      params: {
+        trackId: trackId || undefined,
+        title: title || undefined,
+        artist: artist || undefined,
+        tv: tv || undefined,
+      },
       baseTtlSec: config.ttlCanvasSec,
       queryHint: `${title} ${artist}`.trim(),
       tags: ['canvas', ...(trackId ? [`canvas:${trackId}`] : [])],
@@ -962,6 +968,7 @@ export async function handleCanvasRequest(
             trackId,
             title,
             artist,
+            trackViewUrl: tv || undefined,
             canvasApiBase: getEnv(env, 'CANVAS_API_BASE'),
           }),
           new Promise<{ canvasUrl: null; source: null }>((resolve) =>
