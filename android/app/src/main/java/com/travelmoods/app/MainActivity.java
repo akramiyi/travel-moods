@@ -120,6 +120,11 @@ public class MainActivity extends BridgeActivity {
                 != PackageManager.PERMISSION_GRANTED) {
             needed.add(Manifest.permission.READ_PHONE_STATE);
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT)
+                != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.BLUETOOTH_CONNECT);
+        }
         if (!needed.isEmpty()) {
             ActivityCompat.requestPermissions(this, needed.toArray(new String[0]), 1001);
         }
@@ -145,6 +150,7 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         super.onResume();
         NativeQueueService.refreshCallObservers();
+        NativeQueuePlugin.refreshAudioOutputNow();
         final boolean isWarmResume = wasStoppedInBackground;
         wasStoppedInBackground = false;
         if (getBridge() != null && getBridge().getWebView() != null) {
@@ -190,6 +196,7 @@ public class MainActivity extends BridgeActivity {
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         NativeQueueService.refreshCallObservers();
+        NativeQueuePlugin.refreshAudioOutputNow();
     }
 
     private void pushNativeSafeAreaInsets(boolean force) {

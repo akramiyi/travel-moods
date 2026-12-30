@@ -2117,12 +2117,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         localStorage.setItem('travel_moods_liked_songs', JSON.stringify(next));
         queueMicrotask(() => {
           window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
+          window.dispatchEvent(
+            new CustomEvent('travel-moods-like-toast', { detail: { track, added: !exists } })
+          );
           if (isMobileViewport && !exists) {
             window.dispatchEvent(new CustomEvent('travel-moods-open-save-picker', { detail: { track } }));
-          } else if (!isMobileViewport) {
-            window.dispatchEvent(
-              new CustomEvent('travel-moods-like-toast', { detail: { track, added: !exists } })
-            );
           }
         });
       } catch {

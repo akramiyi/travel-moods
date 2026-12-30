@@ -1,11 +1,17 @@
 package com.travelmoods.app;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
@@ -59,31 +65,112 @@ public class NativeQueuePlugin extends Plugin {
     private AudioManager audioManager;
     private AudioDeviceCallback audioOutputCallback;
     private volatile String lastEmittedOutputKey = "";
+    private volatile String connectedA2dpName = null;
+    private BluetoothAdapter bluetoothAdapter;
+    private BluetoothProfile a2dpProxy = null;
+    private static volatile NativeQueuePlugin activeInstance = null;
+
+    public static void refreshAudioOutputNow() {
+        NativeQueuePlugin inst = activeInstance;
+        if (inst == null) return;
+        inst.mainHandler.post(() -> {
+            inst.attachA2dpProxyIfPermitted();
+            inst.emitAudioOutputChanged(false);
+        });
+    }
 
     @Override
     public void load() {
         super.load();
+        activeInstance = this;
         mainHandler.post(() -> {
             ensureServiceListenerRegistered();
             ensureControllerConnecting(false);
         });
         try {
+            attachA2dpProxyIfPermitted();
             audioManager = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
             if (audioManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && audioOutputCallback == null) {
                 audioOutputCallback = new AudioDeviceCallback() {
                     @Override
                     public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
                         emitAudioOutputChanged(false);
+                        mainHandler.postDelayed(() -> emitAudioOutputChanged(false), 350);
                     }
 
                     @Override
                     public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
                         emitAudioOutputChanged(false);
+                        mainHandler.postDelayed(() -> emitAudioOutputChanged(false), 350);
                     }
                 };
                 audioManager.registerAudioDeviceCallback(audioOutputCallback, mainHandler);
                 emitAudioOutputChanged(true);
             }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private boolean hasBluetoothConnectPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true;
+        return ContextCompat.checkSelfPermission(getContext(), Manifest.permission.BLUETOOTH_CONNECT)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @SuppressLint("MissingPermission")
+    private void attachA2dpProxyIfPermitted() {
+        if (!hasBluetoothConnectPermission()) return;
+        try {
+            if (bluetoothAdapter == null) {
+                BluetoothManager bm = (BluetoothManager) getContext().getSystemService(Context.BLUETOOTH_SERVICE);
+                bluetoothAdapter = bm != null ? bm.getAdapter() : BluetoothAdapter.getDefaultAdapter();
+            }
+            if (bluetoothAdapter == null) return;
+            if (a2dpProxy != null) {
+                refreshConnectedA2dpName();
+                return;
+            }
+            bluetoothAdapter.getProfileProxy(getContext(), new BluetoothProfile.ServiceListener() {
+                @Override
+                public void onServiceConnected(int profile, BluetoothProfile proxy) {
+                    if (profile == BluetoothProfile.A2DP) {
+                        a2dpProxy = proxy;
+                        refreshConnectedA2dpName();
+                        emitAudioOutputChanged(false);
+                    }
+                }
+
+                @Override
+                public void onServiceDisconnected(int profile) {
+                    if (profile == BluetoothProfile.A2DP) {
+                        a2dpProxy = null;
+                        connectedA2dpName = null;
+                        emitAudioOutputChanged(false);
+                    }
+                }
+            }, BluetoothProfile.A2DP);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void refreshConnectedA2dpName() {
+        if (!hasBluetoothConnectPermission() || a2dpProxy == null) return;
+        try {
+            List<BluetoothDevice> devices = a2dpProxy.getConnectedDevices();
+            String resolved = null;
+            if (devices != null) {
+                for (BluetoothDevice d : devices) {
+                    if (d == null) continue;
+                    String n = d.getName();
+                    if (n != null && !n.trim().isEmpty()) {
+                        resolved = n.trim();
+                        break;
+                    }
+                }
+            }
+            connectedA2dpName = resolved;
         } catch (Throwable ignored) {
         }
     }
@@ -132,19 +219,34 @@ public class NativeQueuePlugin extends Plugin {
                         }
                     }
                 }
+                refreshConnectedA2dpName();
                 @SuppressWarnings("deprecation")
                 boolean a2dpOn = audioManager.isBluetoothA2dpOn();
-                if (wiredName != null && (!a2dpOn || btName == null)) {
+                @SuppressWarnings("deprecation")
+                boolean wiredOn = audioManager.isWiredHeadsetOn();
+                String resolvedBtName = btName != null ? btName : btScoName;
+                if ((resolvedBtName == null || "Bluetooth Audio".equals(resolvedBtName))
+                        && connectedA2dpName != null && !connectedA2dpName.isEmpty()) {
+                    if (resolvedBtName != null || a2dpOn) {
+                        resolvedBtName = connectedA2dpName;
+                    }
+                }
+                if (resolvedBtName == null && a2dpOn) {
+                    resolvedBtName = (connectedA2dpName != null && !connectedA2dpName.isEmpty())
+                            ? connectedA2dpName
+                            : "Bluetooth Audio";
+                }
+                if (wiredName != null && (!a2dpOn || resolvedBtName == null)) {
                     name = wiredName;
                     type = "wired";
                     isExternal = true;
-                } else if (btName != null) {
-                    name = btName;
+                } else if (resolvedBtName != null) {
+                    name = resolvedBtName;
                     type = "bluetooth";
                     isExternal = true;
-                } else if (btScoName != null) {
-                    name = btScoName;
-                    type = "bluetooth";
+                } else if (wiredOn) {
+                    name = "Wired Headphones";
+                    type = "wired";
                     isExternal = true;
                 }
             } catch (Throwable ignored) {
@@ -326,6 +428,9 @@ public class NativeQueuePlugin extends Plugin {
                 if (!playWhenReady) {
                     if (callPending || "transient".equals(focusReason)) {
                         lastPauseReason = "audioFocusLossTransient";
+                    } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                        lastPauseReason = "sleepEndOfTrack";
+                        NativeQueueService.setUserExplicitPause(true);
                     } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
                         lastPauseReason = "becomingNoisy";
                         NativeQueueService.setUserExplicitPause(true);
@@ -849,6 +954,13 @@ public class NativeQueuePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setPauseAtEndOfTrack(PluginCall call) {
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        NativeQueueService.setPauseAtEndOfTrackEnabled(enabled);
+        call.resolve();
+    }
+
+    @PluginMethod
     public void stop(PluginCall call) {
         withController(mc -> {
             lastPauseReason = "user";
@@ -1173,6 +1285,16 @@ public class NativeQueuePlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
+        if (bluetoothAdapter != null && a2dpProxy != null) {
+            try {
+                bluetoothAdapter.closeProfileProxy(BluetoothProfile.A2DP, a2dpProxy);
+            } catch (Throwable ignored) {
+            }
+            a2dpProxy = null;
+        }
         if (audioManager != null && audioOutputCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             try {
                 audioManager.unregisterAudioDeviceCallback(audioOutputCallback);

@@ -207,6 +207,7 @@ public class NativeQueueService extends MediaSessionService {
     private volatile long fadeInUntilMs = 0L;
     private volatile long fadeInDurationMs = 2000L;
     private boolean crossfadeTickerScheduled = false;
+    private volatile boolean pauseAtEndOfTrack = false;
 
     private volatile String apiBaseUrl = "https://travelmoods.sbs";
     private volatile String strictArtistScope = "";
@@ -279,6 +280,18 @@ public class NativeQueueService extends MediaSessionService {
             if (svc.player != null) {
                 int sid = svc.player.getAudioSessionId();
                 svc.applyEqPresetInternal(sid);
+            }
+        });
+    }
+
+    @OptIn(markerClass = UnstableApi.class)
+    public static void setPauseAtEndOfTrackEnabled(boolean enabled) {
+        NativeQueueService svc = instance;
+        if (svc == null) return;
+        svc.pauseAtEndOfTrack = enabled;
+        svc.mainHandler.post(() -> {
+            if (svc.player != null) {
+                svc.player.setPauseAtEndOfMediaItems(enabled);
             }
         });
     }
@@ -1614,7 +1627,14 @@ public class NativeQueueService extends MediaSessionService {
 
             @Override
             public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
-                if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
+                if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                    pauseAtEndOfTrack = false;
+                    if (player != null) {
+                        player.setPauseAtEndOfMediaItems(false);
+                    }
+                    userExplicitPause = true;
+                    shouldResumeAfterCall = false;
+                } else if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
                     pausedDueToNoisy = true;
                     pausedDueToNoisyAtMs = System.currentTimeMillis();
                     userExplicitPause = true;

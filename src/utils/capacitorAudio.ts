@@ -129,6 +129,7 @@ interface NativeQueuePluginInterface {
   setVolume(opts: { volume: number }): Promise<void>;
   setRate(opts: { rate: number }): Promise<void>;
   setRepeatMode(opts: { mode: 'off' | 'all' | 'one' }): Promise<void>;
+  setPauseAtEndOfTrack(opts: { enabled: boolean }): Promise<void>;
   setEqualizerPreset(opts: { preset: string }): Promise<{ preset: string }>;
   setCrossfade(opts: { enabled: boolean; durationMs?: number }): Promise<{ enabled: boolean; durationMs: number }>;
   downloadTrackOffline(opts: {
@@ -634,6 +635,11 @@ export async function nativeQueueSetEqualizerPreset(preset: string): Promise<voi
 export async function nativeQueueSetCrossfade(enabled: boolean, durationMs = 3000): Promise<void> {
   if (!isNativeQueueAvailable()) return;
   await NativeQueue.setCrossfade({ enabled, durationMs }).catch(() => {});
+}
+
+export async function nativeQueueSetPauseAtEndOfTrack(enabled: boolean): Promise<void> {
+  if (!isNativeQueueAvailable()) return;
+  await NativeQueue.setPauseAtEndOfTrack({ enabled }).catch(() => {});
 }
 
 const OFFLINE_CACHE_KEY = 'travel_moods_offline_tracks';

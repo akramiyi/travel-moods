@@ -390,7 +390,7 @@ export const SaveToPlaylistModal: React.FC<SaveToPlaylistModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[115] bg-black/60 md:bg-transparent flex items-end md:items-end justify-center md:justify-end md:pr-[18vw] md:pb-24"
+      className="fixed inset-0 z-[115] bg-black/60 md:bg-transparent flex items-end md:items-end justify-center md:justify-end md:pr-[18vw] md:pb-24 animate-tm-backdrop-fade"
       onClick={onClose}
     >
       {/* Desktop Popover (Exact Spotify Style & Position) */}

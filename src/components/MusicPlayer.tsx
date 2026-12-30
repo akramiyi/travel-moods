@@ -94,6 +94,7 @@ import {
   nativeQueueSetRepeatMode,
   nativeQueueSetEqualizerPreset,
   nativeQueueSetCrossfade,
+  nativeQueueSetPauseAtEndOfTrack,
   nativeQueueSetTasteProfile,
   updateNativePendingQueue,
   NativeTasteProfile,
@@ -309,7 +310,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [activeAudioOverride, setActiveAudioOverride] = useState<Track | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [isBuffering, setIsBuffering] = useState<boolean>(false);
-  const [isShuffle, setIsShuffle] = useState<boolean>(false);
+  const [isShuffle, setIsShuffle] = useState<boolean>(true);
   const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>('all');
   const [progress, setProgress] = useState<number>(() =>
     restoredState?.savedTime && restoredState?.savedDuration
@@ -519,6 +520,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       triggerHaptic(currentlyLiked ? 'light' : 'confirm');
 
+      const isMobileViewport =
+        (typeof window !== 'undefined' && window.innerWidth < 768) || isNativeCapacitor();
+      if (!forceToggleOrTarget && !currentlyLiked && isMobileViewport) {
+        setSavePickerTrack(track);
+      }
+
       setLikedSongs((prev) => {
         const exists = prev.some((t) => isMatch(t, track));
         const next = exists ? prev.filter((t) => !isMatch(t, track)) : [track, ...prev];
@@ -648,6 +655,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const progressIntervalRef = useRef<number | null>(null);
   const sleepTimerIntervalRef = useRef<number | null>(null);
   const sleepFadeOrigVolRef = useRef<number | null>(null);
+  const sleepAtEndOfTrackRef = useRef<boolean>(false);
   const reRankUpcomingQueueRef = useRef<() => void>(() => {});
   const onSongEndedRef = useRef<any>(onSongEnded);
   const onTrackChangeRef = useRef<any>(onTrackChange);
@@ -972,13 +980,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     currentPlaylist,
   ]);
 
-  // Sync external play requests triggered from the dedicated Music tab
+  // Sync external play requests triggered from the dedicated Music tab (keep Shuffle ON by default unless user toggled off)
   useEffect(() => {
     if (!externalPlayRequest) return;
     const { tracks, index, label, artistScope } = externalPlayRequest;
-    // Play playlists / Liked Songs / collections strictly line-by-line in order
-    setIsShuffle(false);
-    isShuffleRef.current = false;
     handlePlaylistSwitch(
       label,
       Array.isArray(tracks) && tracks.length > 0 ? tracks : undefined,
@@ -1810,6 +1815,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         if (reason === 'audioFocusLossTransient' || audioFocusLossReason === 'transient') {
           audioFocusLossReasonRef.current = 'transient';
           setPlayingStateSynced(false);
+          return;
+        }
+        if (reason === 'sleepEndOfTrack') {
+          sleepAtEndOfTrackRef.current = false;
+          setSleepTimer(null);
+          setSleepTimerDisplay('');
+          userPausedRef.current = true;
+          isPlayingRef.current = false;
+          userPlayIntentRef.current = null;
+          setPlayingStateSynced(false);
+          restorePostSleepVolume(sleepFadeOrigVolRef.current);
           return;
         }
         if (reason === 'audioFocusLoss' || reason === 'becomingNoisy' || audioFocusLossReason === 'permanent') {
@@ -2748,6 +2764,30 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       return;
     }
 
+    if (sleepAtEndOfTrackRef.current) {
+      sleepAtEndOfTrackRef.current = false;
+      setSleepTimer(null);
+      setSleepTimerDisplay('');
+      userPausedRef.current = true;
+      isPlayingRef.current = false;
+      userPlayIntentRef.current = { intent: 'paused', setAt: Date.now() };
+      if (nativeQueueActiveRef.current) {
+        nativeQueuePause();
+        void nativeQueueSetPauseAtEndOfTrack(false);
+      }
+      if (nativeCapActiveRef.current) {
+        stopNativeCapAudio();
+      }
+      if (nativeAudioRef.current) nativeAudioRef.current.pause();
+      if (!isNativeQueueAvailable()) {
+        syncCapMediaPlaybackState('paused');
+        updateMediaSessionPlaybackState('paused');
+      }
+      setIsPlaying(false);
+      restorePostSleepVolume(sleepFadeOrigVolRef.current);
+      return;
+    }
+
     // Strict rule: keep playbackState = 'playing' & never pause during track transition on ended
     userPausedRef.current = false;
     userPlayIntentRef.current = { intent: 'playing', setAt: Date.now() };
@@ -3132,6 +3172,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     if (sleepTimerIntervalRef.current) window.clearInterval(sleepTimerIntervalRef.current);
     setShowSleepMenu(false);
     if (minutes === 0) {
+      sleepAtEndOfTrackRef.current = false;
+      void nativeQueueSetPauseAtEndOfTrack(false);
       if (sleepFadeOrigVolRef.current !== null) {
         const orig = sleepFadeOrigVolRef.current;
         sleepFadeOrigVolRef.current = null;
@@ -3141,6 +3183,20 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       setSleepTimerDisplay('');
       return;
     }
+    if (minutes < 0) {
+      if (sleepFadeOrigVolRef.current !== null) {
+        const orig = sleepFadeOrigVolRef.current;
+        sleepFadeOrigVolRef.current = null;
+        applyVolume(orig, isMutedRef.current);
+      }
+      sleepAtEndOfTrackRef.current = true;
+      void nativeQueueSetPauseAtEndOfTrack(true);
+      setSleepTimer(null);
+      setSleepTimerDisplay('End');
+      return;
+    }
+    sleepAtEndOfTrackRef.current = false;
+    void nativeQueueSetPauseAtEndOfTrack(false);
     sleepFadeOrigVolRef.current = null;
     setSleepTimer(Date.now() + minutes * 60000);
   };
@@ -5900,19 +5956,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         </div>
       )}
 
-      {/* Spotify-Style Floating Liked Songs Toast (Mobile & Desktop, with Undo / Change / Dismiss x) */}
+      {/* Spotify-Style Floating Liked Songs Toast (Mobile & Desktop, with slide animation, Undo & Dismiss x) */}
       {likeToast && (
         <div
           key={likeToast.nonce}
           role="status"
           aria-live="polite"
           data-tm-like-toast="true"
-          className={`flex fixed left-1/2 -translate-x-1/2 z-[260] items-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-white text-black shadow-[0_12px_36px_rgba(0,0,0,0.6)] max-w-[94vw] animate-fade-in ${
+          className={`flex fixed left-1/2 -translate-x-1/2 z-[260] items-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-white text-black shadow-[0_12px_36px_rgba(0,0,0,0.65)] w-[calc(100vw-24px)] md:w-auto max-w-md md:max-w-[94vw] ${
             savePickerTrack
-              ? 'top-[calc(max(12px,var(--tm-safe-top))+52px)] md:top-auto md:bottom-[86px]'
+              ? 'top-[max(12px,var(--tm-safe-top))] md:top-auto md:bottom-[86px] animate-tm-toast-top md:animate-tm-toast-up'
               : showNowPlaying
-              ? 'bottom-[max(0.75rem,var(--tm-safe-bottom))] md:bottom-[86px]'
-              : 'bottom-[calc(var(--tm-mini-bottom)+var(--tm-mini-h)+10px)] md:bottom-[86px]'
+              ? 'bottom-[max(0.75rem,var(--tm-safe-bottom))] md:bottom-[86px] animate-tm-toast-up'
+              : 'bottom-[calc(var(--tm-mini-bottom)+var(--tm-mini-h)+10px)] md:bottom-[86px] animate-tm-toast-up'
           }`}
         >
           <span
@@ -5924,10 +5980,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           >
             <Heart className={`w-3.5 h-3.5 ${likeToast.added ? 'fill-current' : ''}`} />
           </span>
-          <span className="text-[13px] font-semibold text-black whitespace-nowrap truncate max-w-[42vw] sm:max-w-xs">
+          <span className="text-[13px] font-semibold text-black whitespace-nowrap truncate flex-1 min-w-0">
             {likeToast.message || (likeToast.added ? 'Added to Liked Songs.' : 'Removed from Liked Songs.')}
           </span>
-          {!likeToast.message && likeToast.added && (
+          {!likeToast.message && likeToast.added && !savePickerTrack && (
             <button
               type="button"
               onClick={() => {
