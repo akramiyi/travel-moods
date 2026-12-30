@@ -1,22 +1,7 @@
 {
   "version": 1,
   "include": [
-    "/*"
+    "/api/*"
   ],
-  "exclude": [
-    "/assets/*",
-    "/updates/*",
-    "/manifest.webmanifest",
-    "/sw.js",
-    "/workbox-*",
-    "/favicon.ico",
-    "/robots.txt",
-    "/sitemap.xml",
-    "/ota-bundle.json",
-    "/*.png",
-    "/*.jpg",
-    "/*.svg",
-    "/*.webp",
-    "/*.woff2"
-  ]
+  "exclude": []
 }
