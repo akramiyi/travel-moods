@@ -402,6 +402,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       }
     };
     const handleToast = (e: Event) => {
+      const isMobileOrNative =
+        isNativeCapacitor() || (typeof window !== 'undefined' && window.innerWidth < 768);
+      if (isMobileOrNative) return;
       const detail = (e as CustomEvent<{ track: Track; added: boolean; message?: string; onUndo?: () => void }>).detail;
       if (!detail?.track) return;
       if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
@@ -541,9 +544,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             if (!exists) {
               reRankUpcomingQueueRef.current();
             }
-            window.dispatchEvent(
-              new CustomEvent('travel-moods-like-toast', { detail: { track, added: !exists } })
-            );
+            if (!isMobileViewport) {
+              window.dispatchEvent(
+                new CustomEvent('travel-moods-like-toast', { detail: { track, added: !exists } })
+              );
+            }
           });
         } catch {
           // Ignore storage quota errors
@@ -5956,20 +5961,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         </div>
       )}
 
-      {/* Spotify-Style Floating Liked Songs Toast (Mobile & Desktop, with slide animation, Undo & Dismiss x) */}
-      {likeToast && (
+      {/* Desktop-Only Floating Liked Songs Toast (suppressed on Mobile / Android APK so only "Saved in" sheet slides up) */}
+      {likeToast && !isNativeCapacitor() && (
         <div
           key={likeToast.nonce}
           role="status"
           aria-live="polite"
           data-tm-like-toast="true"
-          className={`flex fixed left-1/2 -translate-x-1/2 z-[260] items-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-white text-black shadow-[0_12px_36px_rgba(0,0,0,0.65)] w-[calc(100vw-24px)] md:w-auto max-w-md md:max-w-[94vw] ${
-            savePickerTrack
-              ? 'top-[max(12px,var(--tm-safe-top))] md:top-auto md:bottom-[86px] animate-tm-toast-top md:animate-tm-toast-up'
-              : showNowPlaying
-              ? 'bottom-[max(0.75rem,var(--tm-safe-bottom))] md:bottom-[86px] animate-tm-toast-up'
-              : 'bottom-[calc(var(--tm-mini-bottom)+var(--tm-mini-h)+10px)] md:bottom-[86px] animate-tm-toast-up'
-          }`}
+          className="hidden md:flex fixed left-1/2 -translate-x-1/2 z-[260] items-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-white text-black shadow-[0_12px_36px_rgba(0,0,0,0.65)] w-auto max-w-[94vw] bottom-[86px] animate-tm-toast-up"
         >
           <span
             className={`w-6 h-6 rounded flex items-center justify-center shrink-0 ${
@@ -6040,6 +6039,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         onRequireAuth={onRequireAuth}
         onShowToast={(msg, trk, added, onUndo) => {
           if (!trk) return;
+          const isMobileOrNative =
+            isNativeCapacitor() || (typeof window !== 'undefined' && window.innerWidth < 768);
+          if (isMobileOrNative) return;
           if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
           setLikeToast({
             track: trk,
