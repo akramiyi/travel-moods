@@ -1888,6 +1888,20 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   ]);
 
   const bottomBannerStatus = networkStatus.bannerStatus;
+  const [offlineFlashBlue, setOfflineFlashBlue] = useState(false);
+
+  useEffect(() => {
+    if (bottomBannerStatus !== 'offline') {
+      setOfflineFlashBlue(false);
+      return;
+    }
+    // Spotify 2-stage offline indicator: bright #0D71E9 blue highlight (~1.6s) -> smooth fade to black
+    setOfflineFlashBlue(true);
+    const timer = window.setTimeout(() => {
+      setOfflineFlashBlue(false);
+    }, 1600);
+    return () => window.clearTimeout(timer);
+  }, [bottomBannerStatus]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -12926,15 +12940,26 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 role="status"
                 aria-live="polite"
                 data-tm-network-banner={bottomBannerStatus}
+                data-tm-offline-phase={
+                  bottomBannerStatus === 'offline'
+                    ? offlineFlashBlue
+                      ? 'alert-blue'
+                      : 'settled'
+                    : 'none'
+                }
                 className={`hidden lg:flex fixed inset-x-0 z-[65] h-[22px] ${
                   hasActiveTrack
                     ? 'lg:bottom-[72px]'
                     : hasBottomBanner
                       ? 'lg:bottom-[76px]'
                       : 'lg:bottom-0'
-                } bg-[#181818]/90 backdrop-blur-md border-t border-white/[0.08] items-center justify-center px-3`}
+                } ${
+                  bottomBannerStatus === 'offline' && offlineFlashBlue
+                    ? 'bg-[#0D71E9] border-t border-white/15'
+                    : 'bg-[#000000]/95 backdrop-blur-md border-t border-white/[0.08]'
+                } transition-colors duration-500 ease-out items-center justify-center px-3`}
               >
-                <span className="text-[11px] font-medium text-[#FFFFFF] leading-none tracking-tight">
+                <span className="text-[11px] font-semibold text-[#FFFFFF] leading-none tracking-tight">
                   {bottomBannerStatus === 'offline' ? "You're offline" : 'Slow connection'}
                 </span>
               </div>
@@ -12951,9 +12976,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             <nav
               aria-label="Music navigation"
               data-tm-bottom-nav="true"
-              className="lg:hidden fixed bottom-0 inset-x-0 z-50 h-auto pb-[var(--tm-safe-bottom)] pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] bg-transparent flex flex-col select-none"
+              className={`lg:hidden fixed bottom-0 inset-x-0 z-50 h-auto bg-transparent flex flex-col select-none ${
+                bottomBannerStatus === 'none' ? 'pb-[var(--tm-safe-bottom)]' : ''
+              }`}
             >
-              <div className="h-[var(--tm-nav-h)] [@media(max-height:500px)]:h-[48px] w-full grid grid-cols-5 items-stretch">
+              <div className="h-[var(--tm-nav-h)] [@media(max-height:500px)]:h-[48px] w-full pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] grid grid-cols-5 items-stretch">
                 <button
                   type="button"
                   aria-current={isHomeActive ? 'page' : undefined}
@@ -13057,11 +13084,24 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   role="status"
                   aria-live="polite"
                   data-tm-network-banner={bottomBannerStatus}
-                  className="h-[22px] w-full bg-transparent flex items-center justify-center px-3 [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]"
+                  data-tm-offline-phase={
+                    bottomBannerStatus === 'offline'
+                      ? offlineFlashBlue
+                        ? 'alert-blue'
+                        : 'settled'
+                      : 'none'
+                  }
+                  className={`w-full pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] pb-[var(--tm-safe-bottom)] transition-colors duration-500 ease-out ${
+                    bottomBannerStatus === 'offline' && offlineFlashBlue
+                      ? 'bg-[#0D71E9]'
+                      : 'bg-[#000000]'
+                  }`}
                 >
-                  <span className="text-[11px] font-medium text-[#FFFFFF] leading-none tracking-tight">
-                    {bottomBannerStatus === 'offline' ? "You're offline" : 'Slow connection'}
-                  </span>
+                  <div className="h-[22px] w-full flex items-center justify-center px-3">
+                    <span className="text-[11px] font-semibold text-[#FFFFFF] leading-none tracking-tight">
+                      {bottomBannerStatus === 'offline' ? "You're offline" : 'Slow connection'}
+                    </span>
+                  </div>
                 </div>
               )}
             </nav>

@@ -132,6 +132,12 @@ export function initNetworkMonitor(): void {
         window.dispatchEvent(new CustomEvent('travel-moods-network-restored'));
       }
     }).catch(() => {});
+
+    const nudgeNativeStatus = () => {
+      void refreshNetworkStatus();
+    };
+    window.addEventListener('online', nudgeNativeStatus);
+    window.addEventListener('offline', nudgeNativeStatus);
   } else {
     const syncWebOnline = () => {
       const wasConnected = state.connected;
