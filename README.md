@@ -487,6 +487,27 @@ travel-moods/
 ## Testing and CI
 
 - **Type safety**: `npm run lint` runs the TypeScript compiler in no-emit mode
+- **Security Suite** ([scripts/security-test.ts](scripts/security-test.ts)): verifies XSS, SQLi + D1 integrity, admin auth bypass, tampered JWTs, path traversal, 10 KB payload bounds, evil origin blocking, CORS header omission, and WAF rate limiting against `https://travelmoods.sbs` (`TARGET_URL=...` to override):
+  ```bash
+  npm run test:security
+  ```
+- **Circuit Breaker & D1 Failover** ([verify_circuit_breaker.ts](verify_circuit_breaker.ts)): mocks 5 consecutive JioSaavn failures (`OPEN`), asserts 0 upstream calls during open state, time-travels `+45s` (`HALF_OPEN -> CLOSED`), and verifies live compute fallback when D1 throws:
+  ```bash
+  npm run test:circuit
+  ```
+- **Backend Load Test** ([scripts/load-test.js](scripts/load-test.js)): k6 workload mix (40% search, 30% resolve, 20% tracks, 10% recommendations; default 100 VUs × 5m, p95 < 1500 ms, error rate < 1%, cache hit rate report). Requires [k6](https://k6.io/):
+  ```bash
+  npm run test:load
+  # Smoke run (lower quota / custom target):
+  K6_VUS=10 K6_DURATION=30s TARGET_URL=http://127.0.0.1:8788 npm run test:load
+  # Separate circuit breaker overload probe:
+  SCENARIO=circuit MOCK_TARGET_URL=http://127.0.0.1:8788 npm run test:load
+  ```
+- **Playwright E2E User Journey** ([tests/e2e/user-journey.spec.ts](tests/e2e/user-journey.spec.ts)): signup + 3-step onboarding, search -> play -> seek -> next, like -> playlist + toast, and offline mode:
+  ```bash
+  npm i -D @playwright/test && npx playwright install chromium
+  npm run test:e2e
+  ```
 - **Android**: `lintDebug` runs in CI and a JUnit scaffold is in place
 - **CI/CD**: `.github/workflows/android-apk.yml` installs dependencies, verifies the plugin patch, builds the web bundle, syncs Capacitor, builds a debug APK, uploads it as an artifact, moves the `latest` tag and publishes a GitHub Release
 

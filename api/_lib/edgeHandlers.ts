@@ -29,6 +29,7 @@ import {
   logEdgeError,
   readBoundedJsonBody,
   validateClampedInt,
+  validateSafeIdParam,
   validateStringArray,
   validateTextParam,
 } from '../../lib/validation.js';
@@ -136,6 +137,31 @@ function getAllowedMoodOrigin(req: Request, env: EdgeEnv): string | null {
   return null;
 }
 
+function applyScopedCors(res: Response, req: Request, env: EdgeEnv): Response {
+  const rawOrigin = (req.headers.get('origin') || '').trim();
+  if (!rawOrigin) {
+    return res;
+  }
+  const allowedOrigin = getAllowedMoodOrigin(req, env);
+  const headers = new Headers(res.headers);
+  if (allowedOrigin) {
+    headers.set('Access-Control-Allow-Origin', allowedOrigin);
+  } else {
+    headers.delete('Access-Control-Allow-Origin');
+  }
+  const existingVary = headers.get('Vary');
+  if (!existingVary) {
+    headers.set('Vary', 'Origin');
+  } else if (!existingVary.toLowerCase().includes('origin')) {
+    headers.set('Vary', `${existingVary}, Origin`);
+  }
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
+
 function checkMoodPlaylistRateLimit(req: Request, now = Date.now()): boolean {
   const ip =
     (req.headers.get('cf-connecting-ip') ||
@@ -220,6 +246,7 @@ async function serveCachedGet<T>(opts: CachedGetOptions<T>): Promise<Response> {
     return jsonResponse(payload, 200, {
       'X-Cache': 'MISS',
       'X-Cache-Status': 'BYPASS',
+      'X-Circuit-Breaker': jiosaavnCircuitBreaker.getState(),
       'Cache-Control': 'no-store',
     });
   }
@@ -426,13 +453,13 @@ async function verifyAdminRequest(
       }
       return { ok: false, status: 403, reason: 'Forbidden: admin account required' };
     }
-    return { ok: false, status: 403, reason: 'Unable to verify admin session' };
+    return { ok: false, status: 401, reason: 'Unauthorized: invalid or expired bearer token' };
   }
 
   return {
     ok: false,
-    status: adminTokenHeader || bearer ? 403 : 401,
-    reason: adminTokenHeader || bearer ? 'Forbidden' : 'Unauthorized',
+    status: 401,
+    reason: adminTokenHeader || bearer ? 'Unauthorized: invalid credentials' : 'Unauthorized',
   };
 }
 
@@ -804,8 +831,8 @@ export async function handleResolveRequest(
       new Set(
         idsParam
           .split(',')
-          .map((s) => s.trim())
-          .filter((s) => s.length > 0 && s.length <= 80 && !s.startsWith('placeholder'))
+          .map((s) => validateSafeIdParam(s, { field: 'ids', maxLen: 80 }))
+          .filter((s) => s.length > 0 && !s.startsWith('placeholder'))
       )
     ).slice(0, 8);
     if (requestedIds.length === 0) {
@@ -880,7 +907,7 @@ export async function handleResolveRequest(
     );
   }
 
-  const id = validateTextParam(url.searchParams.get('id') || url.searchParams.get('trackId'), {
+  const id = validateSafeIdParam(url.searchParams.get('id') || url.searchParams.get('trackId'), {
     field: 'id',
     maxLen: 80,
   });
@@ -987,7 +1014,7 @@ export async function handleCatalogRequest(
       field: 'q',
       maxLen: 120,
     }) || 'top';
-  const id = validateTextParam(url.searchParams.get('id'), {
+  const id = validateSafeIdParam(url.searchParams.get('id'), {
     field: 'id',
     maxLen: 80,
   });
@@ -1273,7 +1300,7 @@ export async function handleCanvasRequest(
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
   if (req.method !== 'GET') return jsonResponse({ error: 'Method Not Allowed' }, 405);
   const url = new URL(req.url);
-  const trackId = validateTextParam(url.searchParams.get('trackId') || url.searchParams.get('id'), {
+  const trackId = validateSafeIdParam(url.searchParams.get('trackId') || url.searchParams.get('id'), {
     field: 'trackId',
     maxLen: 80,
   });
@@ -1367,7 +1394,7 @@ export async function handleRecommendationsRequest(
       url.searchParams.get('force') === '1' ||
       url.searchParams.get('refresh') === '1';
 
-    const userId = validateTextParam(
+    const userId = validateSafeIdParam(
       body?.userId || body?.user_id || url.searchParams.get('userId'),
       { field: 'userId', maxLen: 80 }
     );
@@ -1381,7 +1408,7 @@ export async function handleRecommendationsRequest(
         : parseCsv(url.searchParams.get('recentTitles'));
 
     const recoInput = {
-      trackId: validateTextParam(
+      trackId: validateSafeIdParam(
         body?.trackId || body?.id || url.searchParams.get('trackId') || url.searchParams.get('id'),
         { field: 'trackId', maxLen: 80 }
       ),
@@ -1894,44 +1921,51 @@ export async function routeApiRequest(
   env: EdgeEnv = {},
   waitUntil?: WaitUntilFn
 ): Promise<Response> {
-  if (req.method === 'OPTIONS') {
-    const urlOpt = new URL(req.url);
-    if (urlOpt.pathname.replace(/\/+$/, '') === '/api/mood-playlist') {
-      return handleMoodPlaylistRequest(req, env);
-    }
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
-  }
   const url = new URL(req.url);
   const pathname = url.pathname.replace(/\/+$/, '');
 
+  const respond = (res: Response) => applyScopedCors(res, req, env);
+
+  if (req.method === 'OPTIONS') {
+    if (pathname === '/api/mood-playlist') {
+      return respond(await handleMoodPlaylistRequest(req, env));
+    }
+    return respond(new Response(null, { status: 204, headers: CORS_HEADERS }));
+  }
+
   try {
-    if (pathname === '/api/health') return handleHealthRequest(req, env);
-    if (pathname === '/api/music/cache-stats') return handleCacheStatsRequest(req, env);
-    if (pathname === '/api/music/cache-invalidate') return handleCacheInvalidateRequest(req, env);
+    if (pathname === '/api/health') return respond(await handleHealthRequest(req, env));
+    if (pathname === '/api/music/cache-stats') return respond(await handleCacheStatsRequest(req, env));
+    if (pathname === '/api/music/cache-invalidate') return respond(await handleCacheInvalidateRequest(req, env));
 
     // L7: Warm essential home shelves once per cold worker isolate (sequentially throttled via waitUntil)
     if (req.method === 'GET' && pathname.startsWith('/api/music/')) {
       warmIsolatePopularCaches(url.origin, env, waitUntil);
     }
 
-    if (pathname === '/api/music/search') return await handleSearchRequest(req, env, waitUntil);
-    if (pathname === '/api/music/resolve') return await handleResolveRequest(req, env, waitUntil);
-    if (pathname === '/api/music/catalog') return await handleCatalogRequest(req, env, waitUntil);
-    if (pathname === '/api/music/tracks') return await handleTracksRequest(req, env, waitUntil);
-    if (pathname === '/api/music/lyrics') return await handleLyricsRequest(req, env, waitUntil);
-    if (pathname === '/api/music/canvas') return await handleCanvasRequest(req, env, waitUntil);
+    if (pathname === '/api/music/search') return respond(await handleSearchRequest(req, env, waitUntil));
+    if (pathname === '/api/music/resolve') return respond(await handleResolveRequest(req, env, waitUntil));
+    if (pathname === '/api/music/catalog') return respond(await handleCatalogRequest(req, env, waitUntil));
+    if (pathname === '/api/music/tracks') return respond(await handleTracksRequest(req, env, waitUntil));
+    if (pathname === '/api/music/lyrics') return respond(await handleLyricsRequest(req, env, waitUntil));
+    if (pathname === '/api/music/canvas') return respond(await handleCanvasRequest(req, env, waitUntil));
     if (pathname === '/api/music/recommendations' || pathname === '/api/music/recommendationEngine') {
-      return await handleRecommendationsRequest(req, env, waitUntil);
+      return respond(await handleRecommendationsRequest(req, env, waitUntil));
     }
-    if (pathname === '/api/music/stream') return await handleStreamRequest(req, env);
-    if (pathname === '/api/pinterest-board') return await handlePinterestRequest(req, env);
-    if (pathname === '/api/mood-playlist') return await handleMoodPlaylistRequest(req, env);
-    return jsonResponse({ error: 'API route not found' }, 404);
+    if (pathname === '/api/music/stream') return respond(await handleStreamRequest(req, env));
+    if (pathname === '/api/pinterest-board') return respond(await handlePinterestRequest(req, env));
+    if (pathname === '/api/mood-playlist') return respond(await handleMoodPlaylistRequest(req, env));
+    return respond(jsonResponse({ error: 'API route not found' }, 404));
   } catch (err) {
     if (err instanceof RequestValidationError) {
-      return jsonResponse({ error: err.message, code: 'INVALID_REQUEST' }, 400);
+      return respond(
+        jsonResponse(
+          { error: err.message, code: err.status === 413 ? 'PAYLOAD_TOO_LARGE' : 'INVALID_REQUEST' },
+          err.status
+        )
+      );
     }
     logEdgeError('api', pathname || 'route', err);
-    return jsonResponse({ error: 'Internal Server Error' }, 500);
+    return respond(jsonResponse({ error: 'Internal Server Error' }, 500));
   }
 }

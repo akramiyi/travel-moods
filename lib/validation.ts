@@ -2,10 +2,11 @@
 // Zero-dependency request schema validation, bounded JSON body reader, and structured edge logging.
 
 export class RequestValidationError extends Error {
-  readonly status = 400;
-  constructor(message: string) {
+  readonly status: number;
+  constructor(message: string, status = 400) {
     super(message);
     this.name = 'RequestValidationError';
+    this.status = status;
   }
 }
 
@@ -46,6 +47,20 @@ export function validateTextParam(
     throw new RequestValidationError(
       `Parameter "${opts.field}" must be at most ${maxLen} characters (got ${clean.length}).`
     );
+  }
+  if (/<\s*\/?\s*script\b|javascript\s*:/i.test(clean)) {
+    throw new RequestValidationError(`Parameter "${opts.field}" contains disallowed script content.`);
+  }
+  return clean;
+}
+
+export function validateSafeIdParam(
+  raw: unknown,
+  opts: { field: string; required?: boolean; maxLen?: number }
+): string {
+  const clean = validateTextParam(raw, opts);
+  if (clean && (/\.\.|[\\/]|%2e|%2f|%5c/i.test(clean) || /\s/.test(clean))) {
+    throw new RequestValidationError(`Parameter "${opts.field}" contains invalid path characters.`);
   }
   return clean;
 }
@@ -99,12 +114,12 @@ export async function readBoundedJsonBody(
 ): Promise<Record<string, any>> {
   const cl = Number(req.headers.get('content-length') || 0);
   if (Number.isFinite(cl) && cl > maxBytes) {
-    throw new RequestValidationError(`Request payload too large (max ${maxBytes} bytes).`);
+    throw new RequestValidationError(`Request payload too large (max ${maxBytes} bytes).`, 413);
   }
   const text = await req.text();
   if (!text.trim()) return {};
   if (text.length > maxBytes) {
-    throw new RequestValidationError(`Request payload too large (max ${maxBytes} bytes).`);
+    throw new RequestValidationError(`Request payload too large (max ${maxBytes} bytes).`, 413);
   }
   let parsed: unknown;
   try {
