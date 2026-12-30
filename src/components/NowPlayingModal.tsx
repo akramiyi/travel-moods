@@ -983,7 +983,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           </div>
         )}
 
-        <div className="relative z-10 max-w-lg mx-auto px-5 pt-[calc(max(10px,var(--tm-safe-top))+8px)] pb-2 flex flex-col min-h-[calc(100dvh-76px-var(--tm-safe-bottom))] justify-between gap-1.5">
+        <div className="relative z-10 max-w-lg mx-auto px-5 pt-[calc(max(10px,var(--tm-safe-top))+8px)] pb-2 flex flex-col min-h-[calc(100dvh-64px)] justify-between gap-1.5">
           {/* Top Bar (Pull down anywhere here or at scrollTop=0 to dismiss) */}
           <div
             ref={headerDragZoneRef}
@@ -1452,14 +1452,14 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         </div>
       </div>
 
-      <div className="max-w-lg mx-auto px-5 -mt-1 pb-[max(2.25rem,var(--tm-safe-bottom))] space-y-5">
+      <div className="max-w-lg mx-auto px-5 mt-0 pb-[max(2.25rem,var(--tm-safe-bottom))] space-y-5">
 
         {/* Scrollable Spotify Card 1: Adaptive Cover-Colored Lyrics Preview (Peeks cleanly at bottom of 100dvh, Pics 1 & 2) */}
         {(syncedLines.length > 0 || Boolean(plainLyrics) || lyricsLoading) && (
           <section
             data-tm-np-lyrics-peek="true"
             style={{ backgroundColor: coverPalette.lyricsBg }}
-            className="rounded-2xl px-4 pt-3.5 pb-5 sm:p-5 space-y-4 shadow-xl transition-colors duration-500 animate-tm-np-lyrics-peek-rise"
+            className="rounded-2xl px-4 pt-3.5 pb-5 sm:p-5 space-y-5 shadow-xl transition-colors duration-500 animate-tm-np-lyrics-peek-rise"
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-[15px] font-bold text-white">Lyrics preview</h3>
