@@ -256,11 +256,12 @@ export async function lookupItunesMusicVideoDetailed(
   };
 
   if (isBrowserRuntime) {
-    for (const { term, country } of searchTerms) {
-      const hit = await queryOne(term, country);
-      if (hit) return hit;
+    if (searchTerms.length === 1) {
+      return queryOne(searchTerms[0].term, searchTerms[0].country);
     }
-    return null;
+    // Fire all search term JSONP queries in parallel, preferring artist+title match cleanly
+    const results = await Promise.all(searchTerms.map((s) => queryOne(s.term, s.country)));
+    return results.find((h) => Boolean(h)) || null;
   }
 
   const hits = await Promise.all(searchTerms.map((s) => queryOne(s.term, s.country)));

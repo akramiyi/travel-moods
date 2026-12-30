@@ -228,17 +228,17 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     setIsCanvasVideoReady(ready);
   }, []);
 
-  // Pre-warm current & next track Canvas MP4 blobs into Cache API/RAM after yielding to audio startup
+  // Pre-warm current & next track Canvas MP4 blobs into Cache API/RAM cleanly
   useEffect(() => {
     if (!canvasEnabled || !isOpen || !track?.id || track.id === 'placeholder') return;
     const activeTimer = window.setTimeout(() => {
       void warmCanvasMedia(track.track_id || track.id, track.title, track.artist);
-    }, 850);
+    }, 150);
     let nextTimer: number | null = null;
     if (nextTrack?.id && nextTrack.id !== 'placeholder') {
       nextTimer = window.setTimeout(() => {
         void warmCanvasMedia(nextTrack.track_id || nextTrack.id, nextTrack.title, nextTrack.artist);
-      }, 4200);
+      }, 1400);
     }
     return () => {
       window.clearTimeout(activeTimer);
@@ -966,7 +966,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         {isOpen && canvasEnabled && (
           <div
             aria-hidden="true"
-            className={`pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-500 ${
+            className={`pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-200 ${
               showFullScreenCanvas ? 'opacity-100' : 'opacity-0'
             }`}
           >

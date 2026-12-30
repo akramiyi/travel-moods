@@ -2503,6 +2503,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     }
     setSelectedArtist(data);
     setDetailLoading(false);
+    if (data?.topSongs?.length) {
+      preWarmTracksAudio(data.topSongs, 6);
+    }
   };
 
   const openArtistProfileRef = React.useRef(openArtistProfile);
@@ -2607,6 +2610,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     const data = await fetchCollectionDetails(collectionType, collectionId);
     setSelectedCollection(data);
     setDetailLoading(false);
+    if (data?.tracks?.length) {
+      preWarmTracksAudio(data.tracks, 6);
+    }
   };
 
   const normalizeTrackKey = (t: Track) =>
@@ -2765,6 +2771,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           followedArtistsTracks: interleaved,
           madeForYouTracks: cleanMade,
         });
+        preWarmTracksAudio([...cleanMade.slice(0, 3), ...interleaved.slice(0, 3)], 6);
       } catch {
         // Non-fatal
       } finally {
@@ -2850,7 +2857,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           lastFeedFetchAtRef.current = Date.now();
           bootBackoffAttemptRef.current = 0;
           writeCachedHomeFeed(tag, { apiTracks: unique, provider: res.provider });
-          preWarmTracksAudio(unique, 3);
+          preWarmTracksAudio(unique, 6);
         }
       } catch {
         const netNow = getNetworkState();
@@ -3037,6 +3044,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         }
       }
       setSearchResults(merged);
+      if (merged.length > 0) {
+        preWarmTracksAudio(merged, 6);
+      }
       if (saveHistory) {
         if (merged.length > 0 && merged[0].title.toLowerCase().includes(q.toLowerCase())) {
           const top = merged[0];
@@ -3877,7 +3887,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       .map((item) => item.track)
       .filter((t): t is Track => Boolean(t && t.id && t.id !== 'placeholder'));
     if (idleTracks.length > 0) {
-      preWarmTracksAudio(idleTracks, 3);
+      preWarmTracksAudio(idleTracks, 6);
     }
 
     let cancelled = false;

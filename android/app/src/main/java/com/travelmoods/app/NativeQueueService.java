@@ -536,7 +536,7 @@ public class NativeQueueService extends MediaSessionService {
         exoPlaybackThread.start();
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(45_000, 120_000, 800, 3_000)
+                .setBufferDurationsMs(45_000, 120_000, 350, 2_500)
                 .setBackBuffer(30_000, true)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
@@ -601,13 +601,13 @@ public class NativeQueueService extends MediaSessionService {
 
         final DefaultAudioTrackBufferSizeProvider baseBufferProvider =
                 new DefaultAudioTrackBufferSizeProvider.Builder()
-                        .setMinPcmBufferDurationUs(500_000)
-                        .setMaxPcmBufferDurationUs(2_000_000)
-                        .setPcmBufferMultiplicationFactor(4)
+                        .setMinPcmBufferDurationUs(250_000)
+                        .setMaxPcmBufferDurationUs(1_500_000)
+                        .setPcmBufferMultiplicationFactor(3)
                         .build();
 
         // Strictly audio-only RenderersFactory: prevents ExoPlayer from attaching any video decoder/surface
-        // and uses enlarged AudioTrack buffer (min 4x) to eliminate underrun crackle on UI/back transitions.
+        // and uses enlarged AudioTrack buffer (min 3x) for zero underrun crackle + fast play start.
         DefaultRenderersFactory audioOnlyRenderers = new DefaultRenderersFactory(this) {
             @Override
             protected AudioSink buildAudioSink(
@@ -620,11 +620,11 @@ public class NativeQueueService extends MediaSessionService {
                         .setAudioTrackBufferSizeProvider((minBufferSizeInBytes, encoding, outputMode, pcmFrameSize, sampleRate, bitrate, maxAudioPlaybackSpeed) -> {
                             int computed = baseBufferProvider.getBufferSizeInBytes(
                                     minBufferSizeInBytes, encoding, outputMode, pcmFrameSize, sampleRate, bitrate, maxAudioPlaybackSpeed);
-                            int floor4x = minBufferSizeInBytes * 4;
+                            int floor3x = minBufferSizeInBytes * 3;
                             if (pcmFrameSize > 0) {
-                                floor4x = ((floor4x + pcmFrameSize - 1) / pcmFrameSize) * pcmFrameSize;
+                                floor3x = ((floor3x + pcmFrameSize - 1) / pcmFrameSize) * pcmFrameSize;
                             }
-                            return Math.max(computed, floor4x);
+                            return Math.max(computed, floor3x);
                         })
                         .build();
             }

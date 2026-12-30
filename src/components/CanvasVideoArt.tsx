@@ -4,7 +4,9 @@ import {
   fetchCanvasBlobUrl,
   fetchCanvasCached,
   getCachedCanvasBlobUrl,
+  getCachedCanvasUrlSync,
   pinCanvasBlobUrl,
+  readPersistentCanvasBlobUrl,
 } from '../utils/canvasCache';
 import { buildProxyStreamUrl } from '../utils/musicApi';
 
@@ -35,9 +37,19 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
   onClick,
   onVideoReadyChange,
 }) => {
-  const [canvasUrl, setCanvasUrl] = useState<string | null>(null);
-  const [resolvedSrc, setResolvedSrc] = useState<string | null>(null);
-  const [isBlobBacked, setIsBlobBacked] = useState(false);
+  const effectiveTrackId = track.track_id || track.id;
+  const coverSrc = track.coverUrl || '/pwa-512x512.png';
+
+  const initialSyncUrl =
+    isVisible && track.id && track.id !== 'placeholder'
+      ? getCachedCanvasUrlSync(effectiveTrackId, track.title, track.artist) || null
+      : null;
+  const initialSyncBlob = initialSyncUrl ? getCachedCanvasBlobUrl(initialSyncUrl) : null;
+
+  const [canvasUrl, setCanvasUrl] = useState<string | null>(initialSyncUrl);
+  const [resolvedSrc, setResolvedSrc] = useState<string | null>(initialSyncBlob || initialSyncUrl);
+  const [pendingBlobSrc, setPendingBlobSrc] = useState<string | null>(null);
+  const [isBlobBacked, setIsBlobBacked] = useState<boolean>(Boolean(initialSyncBlob));
   const [usedProxy, setUsedProxy] = useState(false);
   const [videoFailed, setVideoFailed] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
@@ -57,42 +69,80 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
     shouldPlayRef.current = shouldPlay;
   }, [shouldPlay]);
 
-  const effectiveTrackId = track.track_id || track.id;
-  const coverSrc = track.coverUrl || '/pwa-512x512.png';
-
-  // Resolve Canvas URL + pre-buffer into local RAM Blob URL so WebView plays at locked 60fps
+  // Resolve Canvas URL + stream immediately while pre-buffering local MP4 Blob for glitch-free 60fps loops
   useEffect(() => {
-    setCanvasUrl(null);
-    setResolvedSrc(null);
-    setIsBlobBacked(false);
+    if (!isVisible || !track.id || track.id === 'placeholder') {
+      setCanvasUrl(null);
+      setResolvedSrc(null);
+      setPendingBlobSrc(null);
+      setIsBlobBacked(false);
+      setUsedProxy(false);
+      setVideoFailed(false);
+      setVideoReady(false);
+      framePaintedRef.current = false;
+      return;
+    }
+
+    const syncUrl = getCachedCanvasUrlSync(effectiveTrackId, track.title, track.artist) || null;
+    const syncBlob = syncUrl ? getCachedCanvasBlobUrl(syncUrl) : null;
+
+    setCanvasUrl(syncUrl);
+    setResolvedSrc(syncBlob || syncUrl);
+    setPendingBlobSrc(null);
+    setIsBlobBacked(Boolean(syncBlob));
     setUsedProxy(false);
     setVideoFailed(false);
     setVideoReady(false);
     framePaintedRef.current = false;
 
-    if (!isVisible || !track.id || track.id === 'placeholder') {
-      return;
-    }
-
     let active = true;
-    fetchCanvasCached(effectiveTrackId, track.title, track.artist).then(async (resolved) => {
+
+    const attachMediaForUrl = async (resolved: string) => {
       if (!active || !resolved) return;
       setCanvasUrl(resolved);
 
       const immediateBlob = getCachedCanvasBlobUrl(resolved);
       if (immediateBlob) {
         setResolvedSrc(immediateBlob);
+        setPendingBlobSrc(null);
         setIsBlobBacked(true);
         return;
       }
 
-      // Always resolve into local Cache API / RAM MP4 Blob (yielding ~650ms on uncached misses
-      // so audio starts first without competing bandwidth, and looping locally with 0 stalls).
-      const media = await fetchCanvasBlobUrl(resolved, { delayUncachedMs: 650 });
-      if (!active || !media.src) return;
-      setResolvedSrc(media.src);
-      setIsBlobBacked(media.isBlob);
-    });
+      const persistedBlob = await readPersistentCanvasBlobUrl(resolved);
+      if (!active) return;
+      if (persistedBlob) {
+        setResolvedSrc(persistedBlob);
+        setPendingBlobSrc(null);
+        setIsBlobBacked(true);
+        return;
+      }
+
+      // Stream remote MP4 immediately (0ms wait — no static poster delay!) while warming local RAM Blob in background
+      setResolvedSrc(resolved);
+      setIsBlobBacked(false);
+
+      const media = await fetchCanvasBlobUrl(resolved, { delayUncachedMs: 120 });
+      if (!active || !media.src || !media.isBlob) return;
+      if (!framePaintedRef.current) {
+        // First remote frame not painted yet -> upgrade source directly to local Blob
+        setResolvedSrc(media.src);
+        setPendingBlobSrc(null);
+        setIsBlobBacked(true);
+      } else {
+        // Already playing smoothly -> upgrade cleanly at the loop seam onEnded without restarting mid-clip
+        setPendingBlobSrc(media.src);
+      }
+    };
+
+    if (syncUrl && !syncBlob) {
+      void attachMediaForUrl(syncUrl);
+    } else if (!syncUrl) {
+      fetchCanvasCached(effectiveTrackId, track.title, track.artist).then((resolved) => {
+        if (!active || !resolved) return;
+        void attachMediaForUrl(resolved);
+      });
+    }
 
     return () => {
       active = false;
@@ -107,9 +157,10 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
       : null;
 
   useEffect(() => {
-    if (!isBlobBacked || !activeVideoSrc) return;
-    return pinCanvasBlobUrl(activeVideoSrc);
-  }, [isBlobBacked, activeVideoSrc]);
+    const activePinSrc = isBlobBacked ? activeVideoSrc : pendingBlobSrc;
+    if (!activePinSrc || !activePinSrc.startsWith('blob:')) return;
+    return pinCanvasBlobUrl(activePinSrc);
+  }, [isBlobBacked, activeVideoSrc, pendingBlobSrc]);
 
   useEffect(() => {
     onVideoReadyRef.current?.(Boolean(isVisible && activeVideoSrc && videoReady && !videoFailed));
@@ -193,7 +244,7 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
         // Ignore
       }
     };
-  }, [activeVideoSrc, track.id]);
+  }, [track.id]);
 
   return (
     <div className="relative w-full h-full">
@@ -210,11 +261,11 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
         <video
           ref={videoRef}
           data-tm-canvas-video="true"
-          key={`${track.id}:${activeVideoSrc}`}
+          key={track.id}
           src={activeVideoSrc}
           poster={showFallbackImg ? coverSrc : TRANSPARENT_POSTER_GIF}
           autoPlay={shouldPlay}
-          loop
+          loop={!pendingBlobSrc || isBlobBacked}
           muted
           playsInline
           preload="auto"
@@ -223,7 +274,19 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
           disableRemotePlayback
           onClick={onClick}
           onLoadedData={() => {
+            const el = videoRef.current;
             syncPlayback();
+            if (el && el.videoWidth > 0 && (!el.paused || isBlobBacked)) {
+              markReadyAfterFrame(el);
+            }
+          }}
+          onCanPlay={() => {
+            const el = videoRef.current;
+            if (!el) return;
+            syncPlayback();
+            if (!el.paused || framePaintedRef.current || isBlobBacked) {
+              markReadyAfterFrame(el);
+            }
           }}
           onCanPlayThrough={() => {
             const el = videoRef.current;
@@ -233,9 +296,16 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
               markReadyAfterFrame(el);
             }
           }}
+          onEnded={() => {
+            if (pendingBlobSrc && !isBlobBacked) {
+              setResolvedSrc(pendingBlobSrc);
+              setPendingBlobSrc(null);
+              setIsBlobBacked(true);
+            }
+          }}
           onSeeked={() => {
             const el = videoRef.current;
-            if (el && (isBlobBacked || el.readyState >= 3)) {
+            if (el && (isBlobBacked || el.readyState >= 2)) {
               markReadyAfterFrame(el);
             }
           }}
@@ -244,9 +314,15 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
             if (el) markReadyAfterFrame(el);
           }}
           onWaiting={() => {
-            // If progressive remote fallback ever stalls mid-playback, hide cleanly behind poster until recovered
+            // If progressive remote fallback ever stalls mid-playback, upgrade immediately if Blob is ready else show poster
             if (!isBlobBacked) {
-              setVideoReady(false);
+              if (pendingBlobSrc) {
+                setResolvedSrc(pendingBlobSrc);
+                setPendingBlobSrc(null);
+                setIsBlobBacked(true);
+              } else {
+                setVideoReady(false);
+              }
             }
           }}
           onError={() => {
@@ -260,7 +336,7 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
             }
             setVideoFailed(true);
           }}
-          className={`pointer-events-none absolute inset-0 ${className} transition-opacity duration-300 ${
+          className={`pointer-events-none absolute inset-0 ${className} transition-opacity duration-200 ${
             videoReady ? 'opacity-100' : 'opacity-0'
           }`}
         />

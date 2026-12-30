@@ -7,11 +7,13 @@ import { useCoverPalette } from '../utils/coverColor';
 import {
   buildProxyStreamUrl,
   fetchSongSuggestions,
+  getCachedTrackAudioSync,
   invalidateTrackResolveCache,
   resolveTrackAudioCached,
   preWarmTracksAudio,
   searchMusicTracks,
 } from '../utils/musicApi';
+import { warmCanvasMedia } from '../utils/canvasCache';
 import { fetchWithResilience } from '../utils/networkManager';
 import {
   recordArtistLike,
@@ -84,6 +86,7 @@ import {
   nativeQueuePause,
   nativeQueueNext,
   nativeQueuePrev,
+  nativeQueuePlayIfQueued,
   nativeQueueSeek,
   nativeQueueSetScrubbing,
   nativeQueueSetVolume,
@@ -685,6 +688,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const nativeQueueFailedRef = useRef<boolean>(false);
   const nativeQueueSessionTokenRef = useRef<number>(0);
   const nativeQueueRetriedTrackRef = useRef<Set<string>>(new Set());
+  const nativeQueueLoadedIdsRef = useRef<Set<string>>(new Set());
   const lastSeekAtRef = useRef<number>(0);
   const nativeSeekTimerRef = useRef<number | null>(null);
   const isSeekingRef = useRef<boolean>(false);
@@ -904,6 +908,62 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       onPlayStateChangeRef.current(isPlaying);
     }
   }, [isPlaying]);
+
+  // Cold-start pre-warm: resolve restored track + next track immediately so initial Mini-Player Play is instant
+  useEffect(() => {
+    if (!restoredState?.playlist?.length) return;
+    const list = restoredState.playlist;
+    const first = list[restoredState.index];
+    const second = list.length > 1 ? list[(restoredState.index + 1) % list.length] : undefined;
+    const toWarm = [first, second].filter(
+      (t): t is Track => Boolean(t && t.id && t.id !== 'placeholder')
+    );
+    if (toWarm.length > 0) {
+      preWarmTracksAudio(toWarm, 2);
+    }
+  }, []);
+
+  // Proactive Canvas pre-warm whenever active/next track changes (even while NowPlayingModal is closed)
+  useEffect(() => {
+    if (!currentTrack?.id || currentTrack.id === 'placeholder') return;
+    try {
+      const enabled = localStorage.getItem('tm_canvas_enabled');
+      if (enabled === '0' || enabled === 'false') return;
+    } catch {
+      // Ignore storage read errors
+    }
+    const curTid = currentTrack.track_id || currentTrack.id;
+    const curTitle = currentTrack.title;
+    const curArtist = currentTrack.artist;
+    const tCur = window.setTimeout(() => {
+      void warmCanvasMedia(curTid, curTitle, curArtist);
+    }, 180);
+
+    const list = currentPlaylist || [];
+    const nextIdx =
+      list.length > 1 ? (currentTrackIndex + 1) % list.length : -1;
+    const nextCand = nextIdx >= 0 ? list[nextIdx] : undefined;
+    let tNext: number | null = null;
+    if (nextCand?.id && nextCand.id !== 'placeholder' && nextCand.id !== currentTrack.id) {
+      const nextTid = nextCand.track_id || nextCand.id;
+      const nextTitle = nextCand.title;
+      const nextArtist = nextCand.artist;
+      tNext = window.setTimeout(() => {
+        void warmCanvasMedia(nextTid, nextTitle, nextArtist);
+      }, 1100);
+    }
+    return () => {
+      window.clearTimeout(tCur);
+      if (tNext !== null) window.clearTimeout(tNext);
+    };
+  }, [
+    currentTrack?.id,
+    currentTrack?.track_id,
+    currentTrack?.title,
+    currentTrack?.artist,
+    currentTrackIndex,
+    currentPlaylist,
+  ]);
 
   // Sync external play requests triggered from the dedicated Music tab
   useEffect(() => {
@@ -1558,12 +1618,20 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (validItems.length === 0) return;
 
       if (replaceTail) {
+        const curTid = active?.track_id || active?.id || '';
+        nativeQueueLoadedIdsRef.current = new Set([
+          ...(curTid ? [curTid] : []),
+          ...validItems.map((x) => x.trackId || x.id),
+        ]);
         await replaceUpcomingNativeQueue(
           validItems,
           buildPendingNativeList(fromIndex),
           getNativeTasteWithArtist()
         );
       } else {
+        for (const item of validItems) {
+          nativeQueueLoadedIdsRef.current.add(item.trackId || item.id);
+        }
         await appendNativeQueueItems(validItems);
       }
     },
@@ -1768,7 +1836,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       onQueueToppedUp: (ev: { count: number; trackIds?: string[] }) => {
         if (!Array.isArray(ev?.trackIds)) return;
         for (const tid of ev.trackIds) {
-          if (tid) recommendedTrackIdsRef.current.add(tid);
+          if (tid) {
+            recommendedTrackIdsRef.current.add(tid);
+            nativeQueueLoadedIdsRef.current.add(tid);
+          }
         }
       },
       onTrackError: async (ev: {
@@ -1821,6 +1892,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
     const startHtml5Audio = (forceProxy = false) => {
       nativeQueueActiveRef.current = false;
+      nativeQueueLoadedIdsRef.current.clear();
       nativeQueueStop();
       stopNativeCapAudio();
       const na = nativeAudioRef.current;
@@ -1912,6 +1984,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
 
     if (isNativeQueueAvailable() && !nativeQueueFailedRef.current && active?.track_id) {
+      const wasNativeQueueActive = nativeQueueActiveRef.current;
       stopNativeCapAudio();
       if (nativeAudioRef.current && !nativeAudioRef.current.paused) {
         nativeAudioRef.current.pause();
@@ -1938,44 +2011,102 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         artworkUrl: active.coverUrl,
       };
 
-      startNativeQueue({
-        items: [firstItem],
-        pendingTracks: buildPendingNativeList(currentTrackIndexRef.current),
-        tasteProfile: getNativeTasteWithArtist(),
-        startIndex: 0,
-        resumeAtSec: resumeAt,
-        autoplay,
-        volume: isMutedRef.current ? 0 : volumeRef.current,
-        callbacks: buildNativeQueueCallbacks(active.track_id),
-      })
-        .then((started) => {
-          if (!started) {
+      const runFullNativeQueueSet = () => {
+        const initialItems: NativeQueueTrackItem[] = [firstItem];
+        const curList = currentPlaylistRef.current || [];
+        const offlineList = readCachedOfflineTracks();
+        for (let offset = 1; offset <= 2; offset++) {
+          const nextIdx = currentTrackIndexRef.current + offset;
+          if (nextIdx >= curList.length) break;
+          const nt = curList[nextIdx];
+          if (!nt?.track_id || nt.track_id === active.track_id) continue;
+          const off = offlineList.find((o) => o.trackId === nt.track_id || o.id === nt.track_id);
+          const memEntry = resolvedUrlCacheRef.current.get(nt.track_id);
+          const syncEntry = !memEntry ? getCachedTrackAudioSync(nt.track_id) : null;
+          const syncUrl =
+            off?.fileUri ||
+            memEntry?.rawAudioUrl ||
+            memEntry?.audioUrl ||
+            syncEntry?.rawAudioUrl ||
+            syncEntry?.audioUrl ||
+            '';
+          if (syncUrl) {
+            initialItems.push({
+              id: nt.track_id,
+              trackId: nt.track_id,
+              url: syncUrl,
+              title: nt.title || 'Travel Moods',
+              artist: nt.artist || 'Travel Moods',
+              album: nt.album || 'Travel Moods',
+              artworkUrl: off?.artworkUrl || memEntry?.coverUrl || syncEntry?.coverUrl || nt.coverUrl,
+            });
+          }
+        }
+        nativeQueueLoadedIdsRef.current = new Set(initialItems.map((x) => x.trackId || x.id));
+
+        startNativeQueue({
+          items: initialItems,
+          pendingTracks: buildPendingNativeList(currentTrackIndexRef.current),
+          tasteProfile: getNativeTasteWithArtist(),
+          startIndex: 0,
+          resumeAtSec: resumeAt,
+          autoplay,
+          volume: isMutedRef.current ? 0 : volumeRef.current,
+          callbacks: buildNativeQueueCallbacks(active.track_id),
+        })
+          .then((started) => {
+            if (!started) {
+              nativeQueueActiveRef.current = false;
+              nativeQueueFailedRef.current = true;
+              startHtml5Audio(false);
+              return;
+            }
+            nativeQueueSetRate(playbackSpeed);
+            nativeQueueSetRepeatMode(repeatModeRef.current === 'one' ? 'one' : 'off');
+            nativeQueueSetEqualizerPreset(eqPresetRef.current);
+            nativeQueueSetCrossfade(crossfadeEnabledRef.current, 3000);
+            if (nativeQueueSessionTokenRef.current === sessionToken) {
+              enqueueNextTracksIncrementally(currentTrackIndexRef.current, sessionToken, false, 3).then(() => {
+                window.setTimeout(() => {
+                  if (nativeQueueSessionTokenRef.current === sessionToken && nativeQueueActiveRef.current) {
+                    enqueueNextTracksIncrementally(currentTrackIndexRef.current, sessionToken, false, 6);
+                  }
+                }, 1500);
+              });
+            }
+          })
+          .catch((err) => {
+            console.warn('[NativeQueue start error, falling back]', err);
             nativeQueueActiveRef.current = false;
             nativeQueueFailedRef.current = true;
             startHtml5Audio(false);
+          });
+      };
+
+      // Instant in-queue jump when the selected song is already buffered inside ExoPlayer
+      if (
+        wasNativeQueueActive &&
+        !resumeAt &&
+        autoplay &&
+        nativeQueueLoadedIdsRef.current.has(active.track_id)
+      ) {
+        nativeQueuePlayIfQueued({
+          trackId: active.track_id,
+          volume: isMutedRef.current ? 0 : volumeRef.current,
+        }).then((jumped) => {
+          if (nativeQueueSessionTokenRef.current !== sessionToken) return;
+          if (jumped) {
+            nativeQueueSetRate(playbackSpeed);
+            nativeQueueSetRepeatMode(repeatModeRef.current === 'one' ? 'one' : 'off');
+            enqueueNextTracksIncrementally(currentTrackIndexRef.current, sessionToken, true, 3);
             return;
           }
-          nativeQueueSetRate(playbackSpeed);
-          nativeQueueSetRepeatMode(repeatModeRef.current === 'one' ? 'one' : 'off');
-          nativeQueueSetEqualizerPreset(eqPresetRef.current);
-          nativeQueueSetCrossfade(crossfadeEnabledRef.current, 3000);
-          if (nativeQueueSessionTokenRef.current === sessionToken) {
-            enqueueNextTracksIncrementally(currentTrackIndexRef.current, sessionToken, false, 3).then(() => {
-              // Deep lock-screen buffer: after 1st+next 3 are queued, quietly top up to 6 ahead
-              window.setTimeout(() => {
-                if (nativeQueueSessionTokenRef.current === sessionToken && nativeQueueActiveRef.current) {
-                  enqueueNextTracksIncrementally(currentTrackIndexRef.current, sessionToken, false, 6);
-                }
-              }, 1500);
-            });
-          }
-        })
-        .catch((err) => {
-          console.warn('[NativeQueue start error, falling back]', err);
-          nativeQueueActiveRef.current = false;
-          nativeQueueFailedRef.current = true;
-          startHtml5Audio(false);
+          runFullNativeQueueSet();
         });
+        return;
+      }
+
+      runFullNativeQueueSet();
       return;
     }
 
@@ -2173,7 +2304,22 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         if (pre && Date.now() - pre.resolvedAt >= 8 * 60 * 1000) {
           nextTrackPreResolvedRef.current = null;
         }
-        const directPre = freshPre || freshCached;
+        const syncCacheHit = getCachedTrackAudioSync(effectiveTrackId);
+        const syncPre =
+          syncCacheHit && (syncCacheHit.rawAudioUrl || syncCacheHit.audioUrl)
+            ? {
+                audioUrl: (syncCacheHit.audioUrl || syncCacheHit.rawAudioUrl) as string,
+                rawAudioUrl: syncCacheHit.rawAudioUrl || syncCacheHit.audioUrl,
+                coverUrl: syncCacheHit.coverUrl,
+              }
+            : undefined;
+        if (syncPre && !freshCached) {
+          resolvedUrlCacheRef.current.set(effectiveTrackId, {
+            ...syncPre,
+            fetchedAt: Date.now(),
+          });
+        }
+        const directPre = freshPre || freshCached || syncPre;
         if (directPre?.audioUrl) {
           retryCountRef.current = 0;
           resolvingTrackIdRef.current = null;

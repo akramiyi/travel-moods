@@ -87,6 +87,21 @@ export function getCachedCanvasBlobUrl(videoUrl: string | null | undefined): str
   return hit;
 }
 
+export async function readPersistentCanvasBlobUrl(
+  videoUrl: string | null | undefined
+): Promise<string | null> {
+  const clean = (videoUrl || '').trim();
+  if (!clean) return null;
+  const memHit = getCachedCanvasBlobUrl(clean);
+  if (memHit) return memHit;
+  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
+  const persistedBlob = await readPersistentCanvasBlob(clean);
+  if (!persistedBlob) return null;
+  const blobUrl = URL.createObjectURL(persistedBlob);
+  storeBlobUrl(clean, blobUrl);
+  return blobUrl;
+}
+
 function storeBlobUrl(videoUrl: string, blobUrl: string) {
   if (canvasBlobCache.has(videoUrl)) canvasBlobCache.delete(videoUrl);
   canvasBlobCache.set(videoUrl, blobUrl);
@@ -227,6 +242,24 @@ function setCachedUrl(key: string, url: string | null) {
   canvasMemoryCache.set(key, { url, expiry: Date.now() + ttl });
 }
 
+function buildCanvasCacheKey(trackId: string | undefined, title: string, artist: string): string {
+  const cleanId = (trackId || '').trim();
+  const cleanTitle = (title || '').trim();
+  const cleanArtist = (artist || '').trim();
+  return `${cleanId}|${cleanTitle.toLowerCase()}|${cleanArtist.toLowerCase()}`;
+}
+
+export function getCachedCanvasUrlSync(
+  trackId: string | undefined,
+  title: string,
+  artist: string
+): string | null | undefined {
+  const cleanId = (trackId || '').trim();
+  const cleanTitle = (title || '').trim();
+  if (!cleanId && !cleanTitle) return null;
+  return getCachedUrl(buildCanvasCacheKey(cleanId, cleanTitle, artist));
+}
+
 export function fetchCanvasCached(
   trackId: string | undefined,
   title: string,
@@ -237,7 +270,7 @@ export function fetchCanvasCached(
   const cleanArtist = (artist || '').trim();
   if (!cleanId && !cleanTitle) return Promise.resolve(null);
 
-  const key = `${cleanId}|${cleanTitle.toLowerCase()}|${cleanArtist.toLowerCase()}`;
+  const key = buildCanvasCacheKey(cleanId, cleanTitle, cleanArtist);
   const idbKey = `tm_canvas_v1:${key}`;
   const cached = getCachedUrl(key);
   if (cached !== undefined) return Promise.resolve(cached);
@@ -251,6 +284,50 @@ export function fetchCanvasCached(
   if (cleanArtist) params.set('artist', cleanArtist);
 
   const url = resolveApiUrl(`/api/music/canvas?${params.toString()}`);
+
+  const resolve720FromTrackView = async (trackViewUrl: string): Promise<string | null> => {
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const nativePageRes = await CapacitorHttp.get({
+          url: trackViewUrl,
+          headers: {
+            Accept: 'text/html',
+            'User-Agent':
+              'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36',
+          },
+          connectTimeout: 2000,
+          readTimeout: 2000,
+        });
+        if (typeof nativePageRes?.data === 'string') {
+          return extractMobile720UrlFromHtml(nativePageRes.data);
+        }
+      } catch {
+        // Fall through cleanly
+      }
+      return null;
+    }
+    try {
+      const tvParams = new URLSearchParams();
+      tvParams.set('tv', trackViewUrl);
+      if (cleanId) tvParams.set('trackId', cleanId);
+      if (cleanTitle) tvParams.set('title', cleanTitle);
+      if (cleanArtist) tvParams.set('artist', cleanArtist);
+      const tvRes = await fetchWithResilience(
+        resolveApiUrl(`/api/music/canvas?${tvParams.toString()}`),
+        undefined,
+        { retries: 0, timeoutMs: 2500, trackLatency: false }
+      );
+      if (tvRes.ok) {
+        const tvData = await tvRes.json();
+        if (typeof tvData?.canvasUrl === 'string' && tvData.canvasUrl.startsWith('https://')) {
+          return tvData.canvasUrl;
+        }
+      }
+    } catch {
+      // Fall through cleanly
+    }
+    return null;
+  };
 
   const promise = (async (): Promise<string | null> => {
     // Persistent L3+ IndexedDB lookup so Canvas URLs survive cold restarts & work offline
@@ -267,74 +344,87 @@ export function fetchCanvasCached(
 
     let canvasUrl: string | null = null;
 
-    // 1. Primary: backend /api/music/canvas (JioSaavn more_info + optional CANVAS_API_BASE + server iTunes)
-    try {
-      const res = await fetchWithResilience(url, undefined, {
-        retries: 1,
-        timeoutMs: 8000,
-        trackLatency: false,
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (typeof data?.canvasUrl === 'string' && data.canvasUrl.trim().startsWith('https://')) {
-          canvasUrl = data.canvasUrl.trim();
-        }
-      }
-    } catch {
-      // Fall through cleanly to direct client fallback
-    }
-
-    // 2. Client fallback: official iTunes Music Video API (CORS Access-Control-Allow-Origin: *),
-    // then resolve lightweight 720w (~6MB) stream from music.apple.com before falling back to 1920w.
-    if (!canvasUrl && cleanTitle) {
-      const itunesHit = await lookupItunesMusicVideoDetailed(cleanTitle, cleanArtist, 4500);
-      if (itunesHit) {
-        let mobile720Url: string | null = null;
-        if (itunesHit.trackViewUrl) {
-          if (Capacitor.isNativePlatform()) {
-            try {
-              const nativePageRes = await CapacitorHttp.get({
-                url: itunesHit.trackViewUrl,
-                headers: {
-                  Accept: 'text/html',
-                  'User-Agent':
-                    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36',
-                },
-                connectTimeout: 2800,
-                readTimeout: 2800,
-              });
-              if (typeof nativePageRes?.data === 'string') {
-                mobile720Url = extractMobile720UrlFromHtml(nativePageRes.data);
-              }
-            } catch {
-              // Fall through cleanly
-            }
-          } else {
-            try {
-              const tvParams = new URLSearchParams();
-              tvParams.set('tv', itunesHit.trackViewUrl);
-              if (cleanId) tvParams.set('trackId', cleanId);
-              if (cleanTitle) tvParams.set('title', cleanTitle);
-              if (cleanArtist) tvParams.set('artist', cleanArtist);
-              const tvRes = await fetchWithResilience(
-                resolveApiUrl(`/api/music/canvas?${tvParams.toString()}`),
-                undefined,
-                { retries: 1, timeoutMs: 4000, trackLatency: false }
-              );
-              if (tvRes.ok) {
-                const tvData = await tvRes.json();
-                if (typeof tvData?.canvasUrl === 'string' && tvData.canvasUrl.startsWith('https://')) {
-                  mobile720Url = tvData.canvasUrl;
-                }
-              }
-            } catch {
-              // Fall through cleanly
-            }
+    // Run backend /api/music/canvas and client-side iTunes Music Video lookup IN PARALLEL
+    // so Apple datacenter blocks never add sequential waterfall delay before starting video.
+    const serverPromise = (async (): Promise<string | null> => {
+      try {
+        const res = await fetchWithResilience(url, undefined, {
+          retries: 0,
+          timeoutMs: 4500,
+          trackLatency: false,
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (typeof data?.canvasUrl === 'string' && data.canvasUrl.trim().startsWith('https://')) {
+            return data.canvasUrl.trim();
           }
         }
-        canvasUrl = mobile720Url || itunesHit.previewUrl;
+      } catch {
+        // Ignore server miss
       }
-    }
+      return null;
+    })();
+
+    const clientItunesPromise = cleanTitle
+      ? lookupItunesMusicVideoDetailed(cleanTitle, cleanArtist, 3500)
+      : Promise.resolve(null);
+
+    // Wait for first non-null URL quickly without stalling behind whichever source returns null
+    const racedUrl = await new Promise<string | null>((resolve) => {
+      let settled = false;
+      let pending = 2;
+      const doneOne = (val: string | null) => {
+        pending -= 1;
+        if (settled) return;
+        if (val) {
+          settled = true;
+          resolve(val);
+        } else if (pending <= 0) {
+          settled = true;
+          resolve(null);
+        }
+      };
+
+      void serverPromise.then(doneOne);
+      void clientItunesPromise.then(async (hit) => {
+        if (!hit) {
+          doneOne(null);
+          return;
+        }
+        // Try fast 720w upgrade within 700ms; if slower, return previewUrl right away so video starts fast
+        if (hit.trackViewUrl) {
+          const mobile720Promise = resolve720FromTrackView(hit.trackViewUrl);
+          const bounded720 = await Promise.race([
+            mobile720Promise,
+            new Promise<null>((r) => window.setTimeout(() => r(null), 700)),
+          ]);
+          if (bounded720) {
+            doneOne(bounded720);
+            return;
+          }
+          void mobile720Promise.then((late720) => {
+            if (!late720) return;
+            setCachedUrl(key, late720);
+            const nowTs = Date.now();
+            const ttl = 24 * 60 * 60 * 1000;
+            void idbSet({
+              key: idbKey,
+              value: late720,
+              createdAt: nowTs,
+              expiresAt: nowTs + ttl,
+              staleUntil: nowTs + ttl * 2,
+              tags: ['canvas', ...(cleanId ? [`canvas:${cleanId}`] : [])],
+              endpoint: 'canvas',
+              size: estimateUtf8Bytes(late720),
+              lastAccessedAt: nowTs,
+            });
+          });
+        }
+        doneOne(hit.previewUrl);
+      });
+    });
+
+    canvasUrl = racedUrl;
 
     setCachedUrl(key, canvasUrl);
     const now = Date.now();

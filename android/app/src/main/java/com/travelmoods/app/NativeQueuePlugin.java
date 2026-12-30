@@ -63,6 +63,10 @@ public class NativeQueuePlugin extends Plugin {
     @Override
     public void load() {
         super.load();
+        mainHandler.post(() -> {
+            ensureServiceListenerRegistered();
+            ensureControllerConnecting(false);
+        });
         try {
             audioManager = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
             if (audioManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && audioOutputCallback == null) {
@@ -175,7 +179,7 @@ public class NativeQueuePlugin extends Plugin {
                 controllerFuture = null;
             }
             pendingActions.add(action);
-            ensureControllerConnecting();
+            ensureControllerConnecting(true);
         });
     }
 
@@ -228,12 +232,19 @@ public class NativeQueuePlugin extends Plugin {
         return serviceReason;
     }
 
-    private void ensureControllerConnecting() {
-        if (controllerFuture != null) return;
-        Context ctx = getContext().getApplicationContext();
+    private void ensureServiceStarted() {
         try {
+            Context ctx = getContext().getApplicationContext();
             ctx.startService(new Intent(ctx, NativeQueueService.class));
         } catch (Exception ignored) {
+        }
+    }
+
+    private void ensureControllerConnecting(boolean startServiceFirst) {
+        if (controllerFuture != null) return;
+        Context ctx = getContext().getApplicationContext();
+        if (startServiceFirst) {
+            ensureServiceStarted();
         }
         SessionToken sessionToken = new SessionToken(ctx, new ComponentName(ctx, NativeQueueService.class));
         controllerFuture = new MediaController.Builder(ctx, sessionToken).buildAsync();
@@ -511,6 +522,9 @@ public class NativeQueuePlugin extends Plugin {
         boolean autoplay = Boolean.TRUE.equals(call.getBoolean("autoplay", true));
         double volume = call.getDouble("volume", 1.0);
 
+        if (autoplay) {
+            ensureServiceStarted();
+        }
         withController(mc -> {
             lastPauseReason = autoplay ? "none" : "user";
             NativeQueueService.setUserVolumeLevel((float) volume);
@@ -625,6 +639,7 @@ public class NativeQueuePlugin extends Plugin {
 
     @PluginMethod
     public void play(PluginCall call) {
+        ensureServiceStarted();
         withController(mc -> {
             lastPauseReason = "none";
             NativeQueueService.prepareForPlaybackWithFocus();
@@ -689,6 +704,54 @@ public class NativeQueuePlugin extends Plugin {
                 mc.play();
             }
             call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void playIfQueued(PluginCall call) {
+        String trackId = call.getString("trackId", "");
+        if (trackId == null || trackId.trim().isEmpty()) {
+            call.resolve(new JSObject().put("jumped", false));
+            return;
+        }
+        final String targetId = trackId.trim();
+        final boolean hasVol = call.getData() != null && call.getData().has("volume");
+        final double volume = call.getDouble("volume", 1.0);
+        final double resumeAtSec = call.getDouble("resumeAtSec", 0.0);
+
+        ensureServiceStarted();
+        withController(mc -> {
+            int count = mc.getMediaItemCount();
+            int foundIdx = -1;
+            for (int i = 0; i < count; i++) {
+                if (targetId.equals(mc.getMediaItemAt(i).mediaId)) {
+                    foundIdx = i;
+                    break;
+                }
+            }
+            if (foundIdx < 0) {
+                call.resolve(new JSObject().put("jumped", false));
+                return;
+            }
+            lastPauseReason = "none";
+            if (hasVol) {
+                NativeQueueService.setUserVolumeLevel((float) volume);
+            }
+            NativeQueueService.prepareForPlaybackWithFocus();
+            if (foundIdx != mc.getCurrentMediaItemIndex()) {
+                if (resumeAtSec > 0) {
+                    mc.seekTo(foundIdx, (long) (resumeAtSec * 1000.0));
+                } else {
+                    mc.seekToDefaultPosition(foundIdx);
+                }
+            } else if (resumeAtSec > 0) {
+                mc.seekTo((long) (resumeAtSec * 1000.0));
+            }
+            if (mc.getPlaybackState() == Player.STATE_IDLE) {
+                mc.prepare();
+            }
+            mc.play();
+            call.resolve(new JSObject().put("jumped", true));
         });
     }
 

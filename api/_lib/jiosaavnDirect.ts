@@ -2,9 +2,51 @@
 // Zero-dependency Web-Standard JioSaavn client for Cloudflare Workers/Pages, Vercel Edge, and Node.
 
 import { jiosaavnCircuitBreaker } from '../../lib/circuitBreaker.js';
+import { serverLruCache } from '../../lib/cache.js';
 import { logEdgeError } from '../../lib/validation.js';
 
 export { jiosaavnCircuitBreaker };
+
+const ENC_CACHE_PREFIX = 'tm:v1:jio:enc:';
+const ENC_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+
+interface CachedSongEncEntry {
+  id: string;
+  enc: string;
+  is320: string | boolean;
+  title: string;
+  artist: string;
+  album: string;
+  duration: string;
+  coverUrl: string;
+}
+
+function rememberSongEnc(item: any): void {
+  const id = String(item?.id || '').trim();
+  const enc = String(item?.more_info?.encrypted_media_url || item?.encrypted_media_url || '').trim();
+  if (!id || !enc) return;
+  const entry: CachedSongEncEntry = {
+    id,
+    enc,
+    is320: item?.more_info?.['320kbps'] ?? item?.['320kbps'] ?? false,
+    title: decodeHtml(item?.title || item?.song || ''),
+    artist: pickArtistNames(item),
+    album: decodeHtml(item?.more_info?.album || item?.album || ''),
+    duration: formatSec(item?.more_info?.duration || item?.duration),
+    coverUrl: upgradeImage(item?.image),
+  };
+  serverLruCache.set(`${ENC_CACHE_PREFIX}${id}`, entry, {
+    ttlMs: ENC_CACHE_TTL_MS,
+    staleTtlMs: ENC_CACHE_TTL_MS,
+    endpoint: 'jio-enc',
+    tags: ['jio-enc', `resolve:${id}`],
+  });
+}
+
+function getRememberedSongEnc(id: string): CachedSongEncEntry | null {
+  const hit = serverLruCache.getEntry(`${ENC_CACHE_PREFIX}${id.trim()}`);
+  return hit && hit.state === 'FRESH' ? (hit.entry.value as CachedSongEncEntry) : null;
+}
 
 const JIOSAAVN_API = 'https://www.jiosaavn.com/api.php';
 const COMMON_HEADERS = {
@@ -106,6 +148,7 @@ function pickArtistRefs(item: any): Array<{ id: string; name: string }> {
 }
 
 function mapDirectSong(item: any, resolvedUrl?: string) {
+  rememberSongEnc(item);
   const id = String(item?.id || '');
   const stream = resolvedUrl || '';
   const artistRefs = pickArtistRefs(item);
@@ -194,10 +237,29 @@ export async function searchPlaylistsDirect(query: string, limit = 12) {
 }
 
 export async function resolveSongByIdDirect(id: string, fallbackTitle?: string, fallbackArtist?: string) {
+  const cachedEnc = getRememberedSongEnc(id);
+  if (cachedEnc?.enc) {
+    const fastUrl = await generateDirectAudioUrl(cachedEnc.enc, cachedEnc.is320);
+    if (fastUrl) {
+      return {
+        id: cachedEnc.id || id,
+        title: cachedEnc.title || fallbackTitle || 'Unknown Track',
+        artist: cachedEnc.artist || fallbackArtist || 'Unknown Artist',
+        album: cachedEnc.album || '',
+        duration: cachedEnc.duration || '',
+        coverUrl: cachedEnc.coverUrl || '',
+        rawAudioUrl: fastUrl,
+        audioUrl: fastUrl,
+        source: 'jiosaavn-direct',
+      };
+    }
+  }
+
   const data = await fetchJioSaavnSongDetailsDirect(id, 4200);
   if (!data) return null;
   const item = Array.isArray(data?.songs) ? data.songs[0] : data?.[id];
   if (!item) return null;
+  rememberSongEnc(item);
   const enc = item?.more_info?.encrypted_media_url || item?.encrypted_media_url;
   const rawAudioUrl = await generateDirectAudioUrl(enc, item?.more_info?.['320kbps'] || item?.['320kbps']);
   if (!rawAudioUrl) return null;
@@ -212,6 +274,67 @@ export async function resolveSongByIdDirect(id: string, fallbackTitle?: string, 
     audioUrl: rawAudioUrl,
     source: 'jiosaavn-direct',
   };
+}
+
+export async function resolveSongsBatchDirect(ids: string[]): Promise<Record<string, any>> {
+  const cleanIds = Array.from(new Set(ids.map((s) => s.trim()).filter(Boolean))).slice(0, 8);
+  const resolvedMap: Record<string, any> = {};
+  if (cleanIds.length === 0) return resolvedMap;
+
+  const entryById = new Map<string, CachedSongEncEntry>();
+  const missingIds: string[] = [];
+  for (const id of cleanIds) {
+    const cached = getRememberedSongEnc(id);
+    if (cached?.enc) {
+      entryById.set(id, cached);
+    } else {
+      missingIds.push(id);
+    }
+  }
+
+  if (missingIds.length > 0 && jiosaavnCircuitBreaker.getState() !== 'OPEN') {
+    const batchData = await fetchJioSaavnSongDetailsDirect<any>(missingIds.join(','), 4200);
+    const songs = Array.isArray(batchData?.songs)
+      ? batchData.songs
+      : missingIds.map((mid) => batchData?.[mid]).filter(Boolean);
+    for (const item of songs) {
+      rememberSongEnc(item);
+      const sid = String(item?.id || '').trim();
+      const enc = String(item?.more_info?.encrypted_media_url || item?.encrypted_media_url || '').trim();
+      if (sid && enc) {
+        entryById.set(sid, {
+          id: sid,
+          enc,
+          is320: item?.more_info?.['320kbps'] ?? item?.['320kbps'] ?? false,
+          title: decodeHtml(item?.title || item?.song || 'Unknown Track'),
+          artist: pickArtistNames(item) || 'Unknown Artist',
+          album: decodeHtml(item?.more_info?.album || item?.album || ''),
+          duration: formatSec(item?.more_info?.duration || item?.duration),
+          coverUrl: upgradeImage(item?.image),
+        });
+      }
+    }
+  }
+
+  await Promise.all(
+    Array.from(entryById.entries()).map(async ([sid, entry]) => {
+      const rawAudioUrl = await generateDirectAudioUrl(entry.enc, entry.is320);
+      if (!rawAudioUrl) return;
+      resolvedMap[sid] = {
+        id: entry.id || sid,
+        title: entry.title || 'Unknown Track',
+        artist: entry.artist || 'Unknown Artist',
+        album: entry.album || '',
+        duration: entry.duration || '',
+        coverUrl: entry.coverUrl || '',
+        rawAudioUrl,
+        audioUrl: rawAudioUrl,
+        source: 'jiosaavn-direct',
+      };
+    })
+  );
+
+  return resolvedMap;
 }
 
 export async function getAlbumByIdDirect(id: string) {

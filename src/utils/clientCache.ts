@@ -368,6 +368,57 @@ function isBrowserOffline(): boolean {
   }
 }
 
+export function getCachedClientEntrySync<T>(
+  endpoint: string,
+  params: Record<string, string | number | boolean | undefined | null> = {},
+  checkAudioExpiry = false
+): T | null {
+  const key = buildClientCacheKey(endpoint, params);
+  const cached = memStore.get(key) as ClientCacheEntry<T> | undefined;
+  if (!cached) return null;
+  const now = Date.now();
+  const offline = isBrowserOffline();
+  if (!offline && now > cached.staleUntil) {
+    return null;
+  }
+  if (checkAudioExpiry) {
+    const audioExp = cached.audioExpiresAt ?? extractClientAudioExpiry(cached.value);
+    if (!isAudioExpiryValid(audioExp, now)) {
+      return null;
+    }
+  }
+  return cached.value;
+}
+
+export function seedClientCacheEntry<T>(options: {
+  endpoint: string;
+  params?: Record<string, string | number | boolean | undefined | null>;
+  value: T;
+  ttlMs: number;
+  staleTtlMs?: number;
+  tags?: string[];
+  checkAudioExpiry?: boolean;
+}): void {
+  const key = buildClientCacheKey(options.endpoint, options.params || {});
+  const now = Date.now();
+  const ttlMs = Math.max(1000, options.ttlMs);
+  const staleTtlMs = Math.max(ttlMs, options.staleTtlMs ?? ttlMs * 2);
+  const tags = Array.from(new Set(options.tags || [options.endpoint.toLowerCase()]));
+  const audioExpiresAt = options.checkAudioExpiry ? extractClientAudioExpiry(options.value) : undefined;
+  const entry: ClientCacheEntry<T> = {
+    key,
+    value: options.value,
+    createdAt: now,
+    expiresAt: now + ttlMs,
+    staleUntil: now + staleTtlMs,
+    tags,
+    endpoint: options.endpoint,
+    audioExpiresAt,
+  };
+  memStore.set(key, entry);
+  void writeStoredEntryAsync(entry);
+}
+
 export async function cacheFetch<T>(options: CacheFetchOptions<T>): Promise<T> {
   const key = buildClientCacheKey(options.endpoint, options.params || {});
   const ttlMs = Math.max(1000, options.ttlMs);

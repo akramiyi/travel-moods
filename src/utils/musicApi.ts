@@ -9,8 +9,10 @@ import { fetchWithResilience } from './networkManager';
 import {
   cacheFetch,
   clearClientCacheEntry,
+  getCachedClientEntrySync,
   invalidateClientCacheByTags,
   recordServerCacheHeaders,
+  seedClientCacheEntry,
 } from './clientCache';
 import {
   getArtistFeedbackMaps,
@@ -430,6 +432,13 @@ export async function fetchArtistDetails(id: string): Promise<ArtistProfileData 
       }
     },
   });
+}
+
+export function getCachedTrackAudioSync(id?: string): Track | null {
+  const cleanId = (id || '').trim();
+  if (!cleanId) return null;
+  const hit = getCachedClientEntrySync<Track | null>('resolve', { id: cleanId }, true);
+  return hit && (hit.rawAudioUrl || hit.audioUrl) ? hit : null;
 }
 
 export async function resolveTrackAudioCached(options: {
@@ -884,8 +893,9 @@ export function warmPopularClientCaches(language: string = 'hindi'): void {
 }
 
 const preWarmedTrackIds = new Set<string>();
+const inFlightBatchWarmIds = new Set<string>();
 
-export function preWarmTracksAudio(tracks: Track[], maxCount = 3): void {
+export function preWarmTracksAudio(tracks: Track[], maxCount = 6): void {
   if (typeof window === 'undefined' || !Array.isArray(tracks) || tracks.length === 0) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
@@ -893,37 +903,95 @@ export function preWarmTracksAudio(tracks: Track[], maxCount = 3): void {
     .filter((t) => {
       if (!t || t.id === 'placeholder') return false;
       const tid = String(t.track_id || t.id || '').trim();
-      if (!tid || preWarmedTrackIds.has(tid)) return false;
-      // Skip offline file paths
+      if (!tid || inFlightBatchWarmIds.has(tid)) return false;
       if ((t.audioUrl || '').startsWith('file://') || (t.rawAudioUrl || '').startsWith('file://')) {
         return false;
       }
-      return true;
+      if (getCachedTrackAudioSync(tid)) {
+        preWarmedTrackIds.add(tid);
+        return false;
+      }
+      return !preWarmedTrackIds.has(tid);
     })
     .slice(0, maxCount);
 
   if (candidates.length === 0) return;
+  const candidateIds: string[] = [];
+  const nonIdCandidates: Track[] = [];
   for (const t of candidates) {
-    preWarmedTrackIds.add(String(t.track_id || t.id || '').trim());
+    const tid = String(t.track_id || t.id || '').trim();
+    if (!tid) continue;
+    if (/^(?:xali|custom|itunes|jam)-/i.test(tid) && t.title) {
+      nonIdCandidates.push(t);
+      preWarmedTrackIds.add(tid);
+    } else {
+      candidateIds.push(tid);
+      inFlightBatchWarmIds.add(tid);
+    }
   }
 
-  const runWarm = () => {
-    void Promise.allSettled(
-      candidates.map((t) =>
-        resolveTrackAudioCached({
-          id: t.track_id || t.id,
-          title: t.title,
-          artist: t.artist,
-          timeoutMs: 6000,
-          retries: 0,
-        })
-      )
-    );
+  const runWarm = async () => {
+    if (candidateIds.length > 0) {
+      try {
+        if (candidateIds.length === 1) {
+          const single = await resolveTrackAudioCached({
+            id: candidateIds[0],
+            timeoutMs: 6000,
+            retries: 0,
+          });
+          if (single) preWarmedTrackIds.add(candidateIds[0]);
+        } else {
+          const res = await fetchWithResilience(
+            resolveApiUrl(`/api/music/resolve?ids=${encodeURIComponent(candidateIds.join(','))}`),
+            undefined,
+            { timeoutMs: 6500, retries: 0, trackLatency: false }
+          );
+          if (res.ok) {
+            const data = await res.json();
+            const map = data?.tracks;
+            if (map && typeof map === 'object') {
+              for (const [sid, tr] of Object.entries(map)) {
+                const trackObj = tr as Track | null;
+                if (trackObj && (trackObj.rawAudioUrl || trackObj.audioUrl)) {
+                  preWarmedTrackIds.add(sid);
+                  seedClientCacheEntry<Track | null>({
+                    endpoint: 'resolve',
+                    params: { id: sid },
+                    value: trackObj,
+                    ttlMs: CLIENT_RESOLVE_TTL_MS,
+                    staleTtlMs: CLIENT_RESOLVE_TTL_MS,
+                    tags: ['resolve', `resolve:${sid}`],
+                    checkAudioExpiry: true,
+                  });
+                }
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignore non-fatal warm error
+      } finally {
+        for (const tid of candidateIds) inFlightBatchWarmIds.delete(tid);
+      }
+    }
+
+    if (nonIdCandidates.length > 0) {
+      void Promise.allSettled(
+        nonIdCandidates.map((t) =>
+          resolveTrackAudioCached({
+            id: t.track_id || t.id,
+            title: t.title,
+            artist: t.artist,
+            timeoutMs: 6000,
+            retries: 0,
+          })
+        )
+      );
+    }
   };
 
-  if (typeof (window as any).requestIdleCallback === 'function') {
-    (window as any).requestIdleCallback(runWarm, { timeout: 1500 });
-  } else {
-    window.setTimeout(runWarm, 350);
-  }
+  // Fire right away on microtask so search/album/artist rows resolve before user taps
+  queueMicrotask(() => {
+    void runWarm();
+  });
 }

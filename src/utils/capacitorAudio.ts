@@ -123,6 +123,7 @@ interface NativeQueuePluginInterface {
   next(): Promise<{ moved: boolean }>;
   prev(): Promise<{ moved: boolean }>;
   playIndex(opts: { index: number }): Promise<void>;
+  playIfQueued(opts: { trackId: string; volume?: number; resumeAtSec?: number }): Promise<{ jumped: boolean }>;
   seekTo(opts: { time: number }): Promise<{ ok: boolean }>;
   setScrubbing(opts: { enabled: boolean }): Promise<void>;
   setVolume(opts: { volume: number }): Promise<void>;
@@ -442,9 +443,19 @@ export async function startNativeQueue(params: {
   callbacks: NativeQueueCallbacks;
 }): Promise<boolean> {
   if (!isNativeQueueAvailable() || params.items.length === 0) return false;
-  // Stop legacy single-track NativeAudio if it was ever active
-  await stopNativeCapAudio().catch(() => {});
-  await ensureNativeQueueListeners(params.callbacks);
+  // Stop legacy single-track NativeAudio only if it was actually active (avoids redundant async bridge turn)
+  if (currentAssetId) {
+    await stopNativeCapAudio().catch(() => {});
+  }
+  if (nqListenersAttached) {
+    nqCallbacks.onTrackChange = params.callbacks.onTrackChange;
+    nqCallbacks.onStateChange = params.callbacks.onStateChange;
+    nqCallbacks.onQueueEnded = params.callbacks.onQueueEnded;
+    nqCallbacks.onTrackError = params.callbacks.onTrackError;
+    nqCallbacks.onQueueToppedUp = params.callbacks.onQueueToppedUp;
+  } else {
+    await ensureNativeQueueListeners(params.callbacks);
+  }
   const normalized = params.items.map((item) => ({
     ...item,
     trackId: item.trackId || item.id,
@@ -569,6 +580,20 @@ export async function nativeQueuePrev(): Promise<boolean> {
 export async function nativeQueuePlayIndex(index: number): Promise<void> {
   if (!isNativeQueueAvailable()) return;
   await NativeQueue.playIndex({ index }).catch(() => {});
+}
+
+export async function nativeQueuePlayIfQueued(params: {
+  trackId: string;
+  volume?: number;
+  resumeAtSec?: number;
+}): Promise<boolean> {
+  if (!isNativeQueueAvailable() || !params.trackId) return false;
+  try {
+    const res = await NativeQueue.playIfQueued(params);
+    return Boolean(res?.jumped);
+  } catch {
+    return false;
+  }
 }
 
 export async function nativeQueueSeek(timeSec: number): Promise<boolean> {

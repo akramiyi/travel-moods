@@ -15,6 +15,7 @@ import {
   searchAlbumsDirect,
   searchPlaylistsDirect,
   resolveSongByIdDirect,
+  resolveSongsBatchDirect,
   getAlbumByIdDirect,
   getPlaylistByIdDirect,
   getArtistByIdDirect,
@@ -794,6 +795,91 @@ export async function handleResolveRequest(
 ): Promise<Response> {
   if (req.method !== 'GET') return jsonResponse({ error: 'Method Not Allowed' }, 405);
   const url = new URL(req.url);
+  const idsParam = validateTextParam(url.searchParams.get('ids'), {
+    field: 'ids',
+    maxLen: 300,
+  });
+  if (idsParam) {
+    const requestedIds = Array.from(
+      new Set(
+        idsParam
+          .split(',')
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0 && s.length <= 80 && !s.startsWith('placeholder'))
+      )
+    ).slice(0, 8);
+    if (requestedIds.length === 0) {
+      return jsonResponse({ tracks: {} }, 200);
+    }
+    const config = getCacheConfig(env);
+    const tracksMap: Record<string, any> = {};
+    const unresolvedIds: string[] = [];
+
+    for (const sid of requestedIds) {
+      const singleKey = buildServerCacheKey('resolve', { id: sid });
+      const l1 = serverLruCache.getEntry(singleKey);
+      const l1Track = (l1?.entry?.value as any)?.track;
+      if (l1 && l1Track && (l1Track.rawAudioUrl || l1Track.audioUrl)) {
+        const exp = extractPayloadAudioExpiry(l1.entry.value);
+        if (isAudioExpiryValid(exp)) {
+          tracksMap[sid] = l1Track;
+          continue;
+        }
+      }
+      unresolvedIds.push(sid);
+    }
+
+    if (unresolvedIds.length > 0) {
+      const sfKey = `resolve-batch:${unresolvedIds.slice().sort().join(',')}`;
+      const sf = await sharedSingleflight.do(sfKey, () => resolveSongsBatchDirect(unresolvedIds));
+      const fetchedMap = sf.value || {};
+      const now = Date.now();
+      const ttlSec = config.ttlResolveSec;
+      const ttlMs = ttlSec * 1000;
+      for (const [sid, track] of Object.entries(fetchedMap)) {
+        if (!track || (!(track as any).rawAudioUrl && !(track as any).audioUrl)) continue;
+        tracksMap[sid] = track;
+        const singlePayload = { track };
+        const singleKey = buildServerCacheKey('resolve', { id: sid });
+        const audioExpiresAt = extractPayloadAudioExpiry(singlePayload);
+        const tags = ['resolve', `resolve:${sid}`];
+        if (config.enabled) {
+          serverLruCache.set(singleKey, singlePayload, {
+            ttlMs,
+            staleTtlMs: ttlMs * 2,
+            tags,
+            endpoint: 'resolve',
+            audioExpiresAt,
+            now,
+          });
+          const edgeReq = buildEdgeCacheRequest(url.origin, 'resolve', normalizeParamsString({ id: sid }));
+          scheduleBackground(
+            waitUntil,
+            putEdgeCache(edgeReq, singlePayload, {
+              createdAt: now,
+              expiresAt: now + ttlMs,
+              staleUntil: now + ttlMs * 2,
+              ttlSec,
+              tags,
+              audioExpiresAt,
+            })
+          );
+        }
+      }
+    }
+
+    const batchMaxAge = Math.max(60, config.ttlResolveSec);
+    return jsonResponse(
+      { tracks: tracksMap },
+      200,
+      {
+        'X-Cache': unresolvedIds.length === 0 ? 'HIT' : 'MISS',
+        'X-Cache-Status': unresolvedIds.length === 0 ? 'L1-HIT' : 'MISS',
+        'Cache-Control': `public, max-age=${batchMaxAge}, stale-while-revalidate=${batchMaxAge}`,
+      }
+    );
+  }
+
   const id = validateTextParam(url.searchParams.get('id') || url.searchParams.get('trackId'), {
     field: 'id',
     maxLen: 80,

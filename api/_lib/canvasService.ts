@@ -192,37 +192,40 @@ export async function resolveCanvasVideo(options: {
       }
     }
 
-    if (trackId) {
-      const jioVideo = await resolveFromJioSaavnMoreInfo(trackId);
-      if (jioVideo) {
-        const result = { canvasUrl: jioVideo, source: 'jiosaavn-video' };
-        setCached(key, result);
-        return result;
-      }
+    // Run JioSaavn more_info, optional Canvas API, and iTunes lookup in parallel (eliminates sequential waterfall)
+    const [jioRes, customRes, itunesRes] = await Promise.all([
+      trackId ? resolveFromJioSaavnMoreInfo(trackId) : Promise.resolve(null),
+      canvasApiBase
+        ? resolveFromCanvasApiBase(canvasApiBase, trackId, title, artist)
+        : Promise.resolve(null),
+      title ? lookupItunesMusicVideoDetailed(title, artist, 2200) : Promise.resolve(null),
+    ]);
+
+    if (jioRes) {
+      const result = { canvasUrl: jioRes, source: 'jiosaavn-video' };
+      setCached(key, result);
+      return result;
     }
 
-    if (canvasApiBase) {
-      const customCanvas = await resolveFromCanvasApiBase(canvasApiBase, trackId, title, artist);
-      if (customCanvas) {
-        const result = { canvasUrl: customCanvas, source: 'canvas-api' };
-        setCached(key, result);
-        return result;
-      }
+    if (customRes) {
+      const result = { canvasUrl: customRes, source: 'canvas-api' };
+      setCached(key, result);
+      return result;
     }
 
-    if (title) {
-      const itunesMatch = await lookupItunesMusicVideoDetailed(title, artist, 2200);
-      if (itunesMatch) {
-        const mobile720 = itunesMatch.trackViewUrl
-          ? await resolveMobile720FromApplePage(itunesMatch.trackViewUrl)
-          : null;
-        const result = {
-          canvasUrl: mobile720 || itunesMatch.previewUrl,
-          source: mobile720 ? 'itunes-music-video-720w' : 'itunes-music-video',
-        };
-        setCached(key, result);
-        return result;
-      }
+    if (itunesRes) {
+      const mobile720 = itunesRes.trackViewUrl
+        ? await Promise.race([
+            resolveMobile720FromApplePage(itunesRes.trackViewUrl),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 1100)),
+          ])
+        : null;
+      const result = {
+        canvasUrl: mobile720 || itunesRes.previewUrl,
+        source: mobile720 ? 'itunes-music-video-720w' : 'itunes-music-video',
+      };
+      setCached(key, result);
+      return result;
     }
 
     const empty = { canvasUrl: null, source: null };
