@@ -5,6 +5,9 @@
 //   TARGET_URL=http://127.0.0.1:8788 SKIP_RATE_LIMIT=1 npm run test:security
 
 import { execFileSync } from 'node:child_process';
+import dns from 'node:dns';
+import http from 'node:http';
+import https from 'node:https';
 
 const TARGET_URL = (process.env.TARGET_URL || 'https://travelmoods.sbs').replace(/\/+$/, '');
 const SKIP_RATE_LIMIT = process.env.SKIP_RATE_LIMIT === '1';
@@ -243,33 +246,81 @@ async function run() {
     );
   }
 
-  // 8. Rate limit test: 65 rapid requests via 10 pooled workers (<10s) -> 429 or WAF Block (403)
-  // Using 10 keep-alive workers rather than 50 cold parallel sockets avoids ISP/Anycast PoP splits staying under 40/colo.
+  // 8. Rate limit test: 60 rapid requests over a pinned IP/keep-alive pool (<10s) -> 429 or WAF Block (403)
+  // Pinning DNS lookup for the burst ensures all 60 requests hit the same Cloudflare Anycast PoP rather than splitting <40 per colo.
   if (SKIP_RATE_LIMIT) {
-    record('8', 'WAF Rate Limit (65 req / 10s)', true, 'SKIPPED', 'SKIP_RATE_LIMIT=1');
+    record('8', 'WAF Rate Limit (60 req / 10s)', true, 'SKIPPED', 'SKIP_RATE_LIMIT=1');
   } else {
     const counts: Record<number, number> = {};
-    const totalBurst = 65;
-    let cursor = 0;
-    const burstStamp = Date.now();
-    await Promise.all(
-      Array.from({ length: 10 }, async () => {
-        while (cursor < totalBurst) {
-          const idx = cursor++;
-          try {
-            const r = await fetch(`${TARGET_URL}/api/health?rl=${burstStamp}-${idx}`);
-            counts[r.status] = (counts[r.status] || 0) + 1;
-          } catch {
-            // Keep counting completed status responses
+    const targetUrl = new URL(`${TARGET_URL}/api/health`);
+    const isHttps = targetUrl.protocol === 'https:';
+    const pinnedIp = await new Promise<string | null>((resolve) => {
+      dns.lookup(targetUrl.hostname, { family: 4 }, (err, address) => {
+        resolve(!err && address ? address : null);
+      });
+    });
+    const customLookup = pinnedIp
+      ? (_host: string, opts: any, cb: any) => {
+          if (opts && opts.all) {
+            cb(null, [{ address: pinnedIp, family: 4 }]);
+          } else {
+            cb(null, pinnedIp, 4);
           }
         }
-      })
-    );
+      : undefined;
+    const agent = isHttps
+      ? new https.Agent({ keepAlive: true, maxSockets: 6 })
+      : new http.Agent({ keepAlive: true, maxSockets: 6 });
+    const reqLib = isHttps ? https : http;
+    const totalBurst = 60;
+    let cursor = 0;
+    const burstStamp = Date.now();
+
+    const fireOnce = (idx: number) =>
+      new Promise<number | null>((resolve) => {
+        const req = reqLib.request(
+          {
+            protocol: targetUrl.protocol,
+            hostname: targetUrl.hostname,
+            port: targetUrl.port || (isHttps ? 443 : 80),
+            path: `${targetUrl.pathname}?rl=${burstStamp}-${idx}`,
+            method: 'GET',
+            agent,
+            ...(customLookup ? { lookup: customLookup } : {}),
+            timeout: 8000,
+          },
+          (res) => {
+            res.resume();
+            resolve(res.statusCode ?? null);
+          }
+        );
+        req.on('error', () => resolve(null));
+        req.on('timeout', () => {
+          req.destroy();
+          resolve(null);
+        });
+        req.end();
+      });
+
+    try {
+      await Promise.all(
+        Array.from({ length: 8 }, async () => {
+          while (cursor < totalBurst) {
+            const idx = cursor++;
+            const st = await fireOnce(idx);
+            if (st !== null) counts[st] = (counts[st] || 0) + 1;
+          }
+        })
+      );
+    } finally {
+      agent.destroy();
+    }
+
     const blockedCount = (counts[429] || 0) + (counts[403] || 0);
     const passed = blockedCount > 0;
     record(
       '8',
-      'WAF Rate Limit (65 req / 10s)',
+      'WAF Rate Limit (60 req / 10s)',
       passed,
       JSON.stringify(counts),
       passed
