@@ -662,6 +662,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const userPausedRef = useRef(true);
   const userPlayIntentRef = useRef<{ intent: 'playing' | 'paused'; setAt: number } | null>(null);
   const resolvingTrackIdRef = useRef<string | null>(null);
+  const pendingNativeSwitchRef = useRef<{ trackId: string; setAt: number } | null>(null);
+  const nativeQueuePollEpochRef = useRef<number>(0);
+  const beginNativeTrackIntent = useCallback((trackId?: string | null) => {
+    nativeQueuePollEpochRef.current += 1;
+    const cleaned = trackId ? String(trackId).replace(/^jiosaavn-/, '').trim() : '';
+    pendingNativeSwitchRef.current = cleaned ? { trackId: cleaned, setAt: Date.now() } : null;
+  }, []);
   const setPlayingStateSynced = useCallback((nextPlaying: boolean) => {
     isPlayingRef.current = nextPlaying;
     setIsPlaying(nextPlaying);
@@ -1715,6 +1722,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         reason: number;
       }) => {
         if (!nativeQueueActiveRef.current) return;
+        const pendingSwitch = pendingNativeSwitchRef.current;
+        if (pendingSwitch && Date.now() - pendingSwitch.setAt < 10000) {
+          if (ev.trackId !== pendingSwitch.trackId) {
+            // Ignore stale ExoPlayer transition events from the outgoing track while switching
+            return;
+          }
+          pendingNativeSwitchRef.current = null;
+        }
+        if (resolvingTrackIdRef.current && ev.trackId !== resolvingTrackIdRef.current) {
+          return;
+        }
         const list = currentPlaylistRef.current;
         const curItem = list[currentTrackIndexRef.current];
         if (curItem && (curItem.track_id === ev.trackId || curItem.id === ev.trackId)) {
@@ -1880,8 +1898,23 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     [enqueueNextTracksIncrementally, resolveTrackForNativeQueue, syncOrAppendNativeTrackToJs]
   );
 
-  const startNativeAudio = useCallback((audioUrl: string, autoplay: boolean, resumeAt = 0, rawUrl?: string) => {
-    const active = currentPlaylistRef.current[currentTrackIndexRef.current];
+  const startNativeAudio = useCallback(
+    (audioUrl: string, autoplay: boolean, resumeAt = 0, rawUrl?: string, trackOverride?: Track) => {
+      const playlist = currentPlaylistRef.current || [];
+      const fallbackActive = playlist[currentTrackIndexRef.current];
+      const active = trackOverride || fallbackActive;
+      if (trackOverride) {
+        const overrideId = trackOverride.track_id || trackOverride.id;
+        if (overrideId) {
+          const matchedIdx = playlist.findIndex(
+            (t) => t.track_id === overrideId || t.id === overrideId
+          );
+          if (matchedIdx >= 0 && matchedIdx !== currentTrackIndexRef.current) {
+            currentTrackIndexRef.current = matchedIdx;
+            setCurrentTrackIndex(matchedIdx);
+          }
+        }
+      }
     const directCandidate =
       rawUrl ||
       active?.rawAudioUrl ||
@@ -1984,6 +2017,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
 
     if (isNativeQueueAvailable() && !nativeQueueFailedRef.current && active?.track_id) {
+      beginNativeTrackIntent(active.track_id);
       const wasNativeQueueActive = nativeQueueActiveRef.current;
       stopNativeCapAudio();
       if (nativeAudioRef.current && !nativeAudioRef.current.paused) {
@@ -2223,7 +2257,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
     nativeCapActiveRef.current = false;
     startHtml5Audio(false);
-  }, [maybeAttachEq, playbackSpeed, savePlaybackPosition, syncSilentKeepAlive]);
+  }, [beginNativeTrackIntent, maybeAttachEq, playbackSpeed, savePlaybackPosition, syncSilentKeepAlive]);
 
   const playTrackItem = useCallback(
     async (
@@ -2287,7 +2321,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             coverUrl: offline.artworkUrl || normalizedTarget.coverUrl,
           };
           setActiveAudioOverride(offlineTrack);
-          startNativeAudio(offline.fileUri, autoplay && !userPausedRef.current, resumeAt, offline.fileUri);
+          startNativeAudio(offline.fileUri, autoplay && !userPausedRef.current, resumeAt, offline.fileUri, offlineTrack);
           return;
         }
       }
@@ -2334,7 +2368,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             resolvedTrack.audioUrl!,
             autoplay && !userPausedRef.current,
             resumeAt,
-            resolvedTrack.rawAudioUrl
+            resolvedTrack.rawAudioUrl,
+            resolvedTrack
           );
           return;
         }
@@ -2384,7 +2419,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               resolvedTrack.audioUrl!,
               autoplay && !userPausedRef.current,
               resumeAt,
-              resolvedTrack.rawAudioUrl
+              resolvedTrack.rawAudioUrl,
+              resolvedTrack
             );
             return;
           }
@@ -2400,9 +2436,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       if (directUrl) {
         resolvingTrackIdRef.current = null;
-        setActiveAudioOverride(null);
+        setActiveAudioOverride(normalizedTarget);
         retryCountRef.current = 0;
-        startNativeAudio(directUrl, autoplay && !userPausedRef.current, resumeAt);
+        startNativeAudio(directUrl, autoplay && !userPausedRef.current, resumeAt, undefined, normalizedTarget);
         return;
       }
 
@@ -2444,7 +2480,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               ? 'Playing 30s Lock-Screen Preview (iTunes)'
               : 'Playing Full Lock-Screen Audio (Jamendo)'
           );
-          startNativeAudio(resolvedTrack.audioUrl!, autoplay && !userPausedRef.current);
+          startNativeAudio(resolvedTrack.audioUrl!, autoplay && !userPausedRef.current, 0, resolvedTrack.rawAudioUrl, resolvedTrack);
           return;
         }
       } catch {
@@ -2462,6 +2498,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         onMiss();
         return;
       }
+      pendingNativeSwitchRef.current = null;
       setBgStatusBanner('No stream found for this track.');
       setIsBuffering(false);
       setPlayingStateSynced(false);
@@ -2565,6 +2602,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       currentTrackIndexRef.current = nextIdx;
 
       const nextTrack = playlist[nextIdx];
+      beginNativeTrackIntent(nextTrack?.track_id || nextTrack?.id);
       userPausedRef.current = !autoplay;
       userPlayIntentRef.current = { intent: autoplay ? 'playing' : 'paused', setAt: Date.now() };
       trackSwitchTimeRef.current = Date.now();
@@ -2762,8 +2800,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           pipAutoOpenedRef.current = false;
         }
         if (nativeQueueActiveRef.current) {
+          const pollEpoch = nativeQueuePollEpochRef.current;
           getNativeQueueState().then((st) => {
             if (!st || !nativeQueueActiveRef.current) return;
+            if (pollEpoch !== nativeQueuePollEpochRef.current) return;
+            const pending = pendingNativeSwitchRef.current;
+            if (pending && Date.now() - pending.setAt < 12000) {
+              if (st.trackId === pending.trackId) {
+                pendingNativeSwitchRef.current = null;
+              } else {
+                return;
+              }
+            }
+            if (resolvingTrackIdRef.current) return;
             if (st.trackId) {
               const matchedIdx = syncOrAppendNativeTrackToJs({
                 trackId: st.trackId,
@@ -2841,8 +2890,22 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         progressIntervalRef.current = window.setInterval(() => {
           if (nativeQueueActiveRef.current) {
             if (document.visibilityState === 'hidden') return;
+            const pollEpoch = nativeQueuePollEpochRef.current;
             getNativeQueueState().then((st) => {
               if (!st || !nativeQueueActiveRef.current) return;
+              if (pollEpoch !== nativeQueuePollEpochRef.current) return;
+              const pending = pendingNativeSwitchRef.current;
+              if (pending) {
+                if (Date.now() - pending.setAt >= 12000) {
+                  pendingNativeSwitchRef.current = null;
+                } else if (st.trackId === pending.trackId) {
+                  pendingNativeSwitchRef.current = null;
+                } else {
+                  // Outgoing track is still playing while new track resolves / queues; never revert UI/index back
+                  return;
+                }
+              }
+              if (resolvingTrackIdRef.current) return;
               const nowTs = Date.now();
               if (st.duration > 0) {
                 durationRef.current = st.duration;
@@ -3220,6 +3283,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     currentTrackIndexRef.current = startIdx;
 
     const first = targetList[startIdx];
+    beginNativeTrackIntent(first?.track_id || first?.id);
     const isRecommendedPlaylist = /\b(recommended|made for you|discover|radio|autoplay|similar)\b/i.test(playlistName || '');
     for (const item of targetList) {
       const tid = item?.track_id || item?.id;

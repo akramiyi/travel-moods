@@ -101,7 +101,8 @@ public class NativeQueuePlugin extends Plugin {
                 String modelLower = Build.MODEL != null ? Build.MODEL.trim().toLowerCase() : "";
                 String deviceLower = Build.DEVICE != null ? Build.DEVICE.trim().toLowerCase() : "";
                 for (AudioDeviceInfo dev : outputs) {
-                    if (dev == null || !dev.isSink()) continue;
+                    if (dev == null || !dev.isSink())
+                        continue;
                     int devType = dev.getType();
                     CharSequence rawName = dev.getProductName();
                     String candidate = rawName != null ? rawName.toString().trim() : "";
@@ -159,7 +160,8 @@ public class NativeQueuePlugin extends Plugin {
     private void emitAudioOutputChanged(boolean force) {
         JSObject info = buildAudioOutputInfo();
         String key = info.optString("type") + "|" + info.optString("name");
-        if (!force && key.equals(lastEmittedOutputKey)) return;
+        if (!force && key.equals(lastEmittedOutputKey))
+            return;
         lastEmittedOutputKey = key;
         mainHandler.post(() -> notifyListeners("audioOutputChanged", info));
     }
@@ -184,7 +186,8 @@ public class NativeQueuePlugin extends Plugin {
     }
 
     private void ensureServiceListenerRegistered() {
-        if (listenerRegisteredOnService) return;
+        if (listenerRegisteredOnService)
+            return;
         listenerRegisteredOnService = true;
         NativeQueueService.setEventListener(new NativeQueueService.ServiceEventListener() {
             @Override
@@ -205,7 +208,8 @@ public class NativeQueuePlugin extends Plugin {
                 JSArray ids = new JSArray();
                 if (addedTrackIds != null) {
                     for (String tid : addedTrackIds) {
-                        if (tid != null && !tid.isEmpty()) ids.put(tid);
+                        if (tid != null && !tid.isEmpty())
+                            ids.put(tid);
                     }
                 }
                 data.put("count", addedTrackIds != null ? addedTrackIds.size() : 0);
@@ -214,7 +218,8 @@ public class NativeQueuePlugin extends Plugin {
             }
 
             @Override
-            public void onNativeTrackSkippedOnError(int failedIndex, String failedTrackId, String message, boolean handledNatively) {
+            public void onNativeTrackSkippedOnError(int failedIndex, String failedTrackId, String message,
+                    boolean handledNatively) {
                 JSObject data = new JSObject();
                 data.put("index", failedIndex);
                 data.put("trackId", failedTrackId);
@@ -226,9 +231,12 @@ public class NativeQueuePlugin extends Plugin {
     }
 
     private String mapFocusReasonForJs(String serviceReason) {
-        if ("transient".equals(serviceReason)) return "audioFocusLossTransient";
-        if ("duck".equals(serviceReason)) return "audioFocusDuck";
-        if ("permanent".equals(serviceReason)) return "audioFocusLoss";
+        if ("transient".equals(serviceReason))
+            return "audioFocusLossTransient";
+        if ("duck".equals(serviceReason))
+            return "audioFocusDuck";
+        if ("permanent".equals(serviceReason))
+            return "audioFocusLoss";
         return serviceReason;
     }
 
@@ -241,7 +249,8 @@ public class NativeQueuePlugin extends Plugin {
     }
 
     private void ensureControllerConnecting(boolean startServiceFirst) {
-        if (controllerFuture != null) return;
+        if (controllerFuture != null)
+            return;
         Context ctx = getContext().getApplicationContext();
         if (startServiceFirst) {
             ensureServiceStarted();
@@ -280,8 +289,10 @@ public class NativeQueuePlugin extends Plugin {
         mc.addListener(new Player.Listener() {
             @Override
             public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
-                if (mediaItem == null) return;
-                // Keep playbackState locked to 'playing' during transitions unless user explicitly paused
+                if (mediaItem == null)
+                    return;
+                // Keep playbackState locked to 'playing' during transitions unless user
+                // explicitly paused
                 if (!NativeQueueService.isUserPaused()
                         && "none".equals(NativeQueueService.getAudioFocusLossReason())) {
                     JSObject st = new JSObject();
@@ -294,10 +305,16 @@ public class NativeQueuePlugin extends Plugin {
                 JSObject data = new JSObject();
                 data.put("index", mc.getCurrentMediaItemIndex());
                 data.put("trackId", mediaItem.mediaId);
-                data.put("title", mediaItem.mediaMetadata.title != null ? mediaItem.mediaMetadata.title.toString() : "");
-                data.put("artist", mediaItem.mediaMetadata.artist != null ? mediaItem.mediaMetadata.artist.toString() : "");
-                data.put("album", mediaItem.mediaMetadata.albumTitle != null ? mediaItem.mediaMetadata.albumTitle.toString() : "");
-                data.put("artworkUrl", mediaItem.mediaMetadata.artworkUri != null ? mediaItem.mediaMetadata.artworkUri.toString() : "");
+                data.put("title",
+                        mediaItem.mediaMetadata.title != null ? mediaItem.mediaMetadata.title.toString() : "");
+                data.put("artist",
+                        mediaItem.mediaMetadata.artist != null ? mediaItem.mediaMetadata.artist.toString() : "");
+                data.put("album",
+                        mediaItem.mediaMetadata.albumTitle != null ? mediaItem.mediaMetadata.albumTitle.toString()
+                                : "");
+                data.put("artworkUrl",
+                        mediaItem.mediaMetadata.artworkUri != null ? mediaItem.mediaMetadata.artworkUri.toString()
+                                : "");
                 data.put("reason", reason);
                 notifyListeners("trackChange", data);
             }
@@ -344,7 +361,8 @@ public class NativeQueuePlugin extends Plugin {
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
                 String focusReason = NativeQueueService.getAudioFocusLossReason();
-                // Strict State Lock (#9): NEVER emit paused on buffering or track transition unless user/focus paused
+                // Strict State Lock (#9): NEVER emit paused on buffering or track transition
+                // unless user/focus paused
                 if (!isPlaying
                         && !NativeQueueService.isUserPaused()
                         && "none".equals(focusReason)
@@ -396,9 +414,11 @@ public class NativeQueuePlugin extends Plugin {
 
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
-                // NativeQueueService owns playback error recovery (out-of-range seek, network retry,
+                // NativeQueueService owns playback error recovery (out-of-range seek, network
+                // retry,
                 // expired URL re-resolve, and skipping broken tracks) and notifies JS via
-                // onNativeTrackSkippedOnError once recovery completes or fails. Avoid emitting a
+                // onNativeTrackSkippedOnError once recovery completes or fails. Avoid emitting
+                // a
                 // duplicate premature trackError here that would race with native recovery.
                 Log.w("TravelMoodsNQPlugin", "MediaController observed player error: "
                         + error.getErrorCodeName()
@@ -409,15 +429,18 @@ public class NativeQueuePlugin extends Plugin {
 
     private List<MediaItem> parseMediaItems(JSArray arr) {
         List<MediaItem> items = new ArrayList<>();
-        if (arr == null) return items;
+        if (arr == null)
+            return items;
         for (int i = 0; i < arr.length(); i++) {
             try {
                 JSONObject obj = arr.getJSONObject(i);
                 String id = obj.optString("trackId", "");
-                if (id.isEmpty()) id = obj.optString("id", "track_" + i);
+                if (id.isEmpty())
+                    id = obj.optString("id", "track_" + i);
                 String offlineUri = OfflineAudioStore.getOfflineUriString(getContext(), id);
                 String url = (offlineUri != null && !offlineUri.isEmpty()) ? offlineUri : obj.optString("url", "");
-                if (url.isEmpty()) continue;
+                if (url.isEmpty())
+                    continue;
                 String title = obj.optString("title", "Travel Moods");
                 String artist = obj.optString("artist", "Travel Moods");
                 String album = obj.optString("album", "Travel Moods");
@@ -451,20 +474,22 @@ public class NativeQueuePlugin extends Plugin {
 
     private List<NativeQueueService.PendingTrackInfo> parsePendingItems(JSArray arr) {
         List<NativeQueueService.PendingTrackInfo> items = new ArrayList<>();
-        if (arr == null) return items;
+        if (arr == null)
+            return items;
         for (int i = 0; i < arr.length(); i++) {
             try {
                 JSONObject obj = arr.getJSONObject(i);
                 String id = obj.optString("trackId", "");
-                if (id.isEmpty()) id = obj.optString("id", "");
-                if (id.isEmpty()) continue;
+                if (id.isEmpty())
+                    id = obj.optString("id", "");
+                if (id.isEmpty())
+                    continue;
                 items.add(new NativeQueueService.PendingTrackInfo(
                         id,
                         obj.optString("title", "Travel Moods"),
                         obj.optString("artist", "Travel Moods"),
                         obj.optString("album", "Travel Moods"),
-                        obj.optString("artworkUrl", "")
-                ));
+                        obj.optString("artworkUrl", "")));
             } catch (JSONException ignored) {
             }
         }
@@ -473,7 +498,8 @@ public class NativeQueuePlugin extends Plugin {
 
     private List<String> parseStringList(JSArray arr) {
         List<String> list = new ArrayList<>();
-        if (arr == null) return list;
+        if (arr == null)
+            return list;
         for (int i = 0; i < arr.length(); i++) {
             try {
                 String v = arr.getString(i);
@@ -492,14 +518,14 @@ public class NativeQueuePlugin extends Plugin {
         JSArray rawArtists = call.getArray("followedArtists");
         boolean hasStrict = call.getData() != null && call.getData().has("strictArtist");
         String strictArtist = hasStrict ? call.getString("strictArtist", "") : (clearStrictIfMissing ? "" : null);
-        if (rawLangs == null && rawMoods == null && rawArtists == null && strictArtist == null) return;
+        if (rawLangs == null && rawMoods == null && rawArtists == null && strictArtist == null)
+            return;
         NativeQueueService.updateTasteProfile(
                 getContext(),
                 rawLangs != null ? parseStringList(rawLangs) : null,
                 rawMoods != null ? parseStringList(rawMoods) : null,
                 rawArtists != null ? parseStringList(rawArtists) : null,
-                strictArtist
-        );
+                strictArtist);
     }
 
     @PluginMethod
@@ -565,8 +591,7 @@ public class NativeQueuePlugin extends Plugin {
                 parseStringList(call.getArray("preferredLanguages")),
                 parseStringList(call.getArray("preferredMoods")),
                 parseStringList(call.getArray("followedArtists")),
-                strictArtist
-        );
+                strictArtist);
         call.resolve();
     }
 
@@ -747,7 +772,7 @@ public class NativeQueuePlugin extends Plugin {
             } else if (resumeAtSec > 0) {
                 mc.seekTo((long) (resumeAtSec * 1000.0));
             }
-            if (mc.getPlaybackState() == Player.STATE_IDLE) {
+            if (mc.getPlaybackState() == Player.STATE_IDLE || mc.getPlayerError() != null) {
                 mc.prepare();
             }
             mc.play();
@@ -780,7 +805,8 @@ public class NativeQueuePlugin extends Plugin {
                 }
             }
             NativeQueueService.setScrubbingModeEnabled(false);
-            call.resolve(new JSObject().put("ok", true).put("position", clampedMs / 1000.0).put("duration", durMs / 1000.0));
+            call.resolve(
+                    new JSObject().put("ok", true).put("position", clampedMs / 1000.0).put("duration", durMs / 1000.0));
         });
     }
 
@@ -843,15 +869,21 @@ public class NativeQueuePlugin extends Plugin {
             int pState = mc.getPlaybackState();
             String stateName = pState == Player.STATE_BUFFERING ? "BUFFERING"
                     : pState == Player.STATE_READY ? "READY"
-                    : pState == Player.STATE_ENDED ? "ENDED" : "IDLE";
+                            : pState == Player.STATE_ENDED ? "ENDED" : "IDLE";
             MediaItem cur = mc.getCurrentMediaItem();
             JSObject res = new JSObject();
             res.put("index", mc.getCurrentMediaItemIndex());
             res.put("trackId", cur != null ? cur.mediaId : "");
-            res.put("title", (cur != null && cur.mediaMetadata.title != null) ? cur.mediaMetadata.title.toString() : "");
-            res.put("artist", (cur != null && cur.mediaMetadata.artist != null) ? cur.mediaMetadata.artist.toString() : "");
-            res.put("album", (cur != null && cur.mediaMetadata.albumTitle != null) ? cur.mediaMetadata.albumTitle.toString() : "");
-            res.put("artworkUrl", (cur != null && cur.mediaMetadata.artworkUri != null) ? cur.mediaMetadata.artworkUri.toString() : "");
+            res.put("title",
+                    (cur != null && cur.mediaMetadata.title != null) ? cur.mediaMetadata.title.toString() : "");
+            res.put("artist",
+                    (cur != null && cur.mediaMetadata.artist != null) ? cur.mediaMetadata.artist.toString() : "");
+            res.put("album",
+                    (cur != null && cur.mediaMetadata.albumTitle != null) ? cur.mediaMetadata.albumTitle.toString()
+                            : "");
+            res.put("artworkUrl",
+                    (cur != null && cur.mediaMetadata.artworkUri != null) ? cur.mediaMetadata.artworkUri.toString()
+                            : "");
             res.put("currentTime", posMs / 1000.0);
             res.put("bufferedSec", bufferedMs / 1000.0);
             res.put("bufferAheadSec", Math.max(0.0, (bufferedMs - posMs) / 1000.0));
@@ -879,7 +911,8 @@ public class NativeQueuePlugin extends Plugin {
         call.resolve(res);
     }
 
-    @SuppressLint("BatteryLife") // Direct APK distribution: 1-tap Unrestricted Battery dialog for uninterrupted lock-screen playback
+    @SuppressLint("BatteryLife") // Direct APK distribution: 1-tap Unrestricted Battery dialog for uninterrupted
+                                 // lock-screen playback
     @PluginMethod
     public void requestIgnoreBatteryOptimizations(PluginCall call) {
         PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
@@ -893,13 +926,15 @@ public class NativeQueuePlugin extends Plugin {
         try {
             Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
             intent.setData(Uri.parse("package:" + pkg));
-            if (act == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (act == null)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             launchCtx.startActivity(intent);
             call.resolve(new JSObject().put("opened", true));
         } catch (Throwable err) {
             try {
                 Intent fallback = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
-                if (act == null) fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (act == null)
+                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 launchCtx.startActivity(fallback);
                 call.resolve(new JSObject().put("opened", true).put("fallback", true));
             } catch (Throwable err2) {
@@ -930,13 +965,15 @@ public class NativeQueuePlugin extends Plugin {
         try {
             Intent intent = new Intent(Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS);
             intent.setData(Uri.parse("package:" + getContext().getPackageName()));
-            if (act == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (act == null)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             launchCtx.startActivity(intent);
             call.resolve(new JSObject().put("opened", true));
         } catch (Throwable err) {
             try {
                 Intent fallback = new Intent(Settings.ACTION_WIRELESS_SETTINGS);
-                if (act == null) fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (act == null)
+                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 launchCtx.startActivity(fallback);
                 call.resolve(new JSObject().put("opened", true).put("fallback", true));
             } catch (Throwable err2) {
@@ -1025,15 +1062,15 @@ public class NativeQueuePlugin extends Plugin {
                             call.reject(message);
                         });
                     }
-                }
-        );
+                });
     }
 
     @PluginMethod
     public void getOfflineTracks(PluginCall call) {
         try {
             org.json.JSONArray arr = OfflineAudioStore.listOfflineTracks(getContext());
-            // Use JSArray(String) constructor directly; JSArray.from(Object) invokes JSONArray(Object) which rejects String
+            // Use JSArray(String) constructor directly; JSArray.from(Object) invokes
+            // JSONArray(Object) which rejects String
             JSArray jsArr = new JSArray(arr.toString());
             JSObject res = new JSObject();
             res.put("tracks", jsArr);
@@ -1071,7 +1108,8 @@ public class NativeQueuePlugin extends Plugin {
 
     @ActivityCallback
     private void handleVoiceSearchResult(PluginCall call, ActivityResult result) {
-        if (call == null) return;
+        if (call == null)
+            return;
         if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
             ArrayList<String> matches = result.getData().getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
             String query = (matches != null && !matches.isEmpty()) ? matches.get(0) : "";
