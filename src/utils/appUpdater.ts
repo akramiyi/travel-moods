@@ -8,16 +8,20 @@ export interface InstalledAppInfo {
   packageName: string;
   isDebugBuild: boolean;
   canRequestPackageInstalls: boolean;
+  nativeSignature?: string;
 }
 
 export interface ApkUpdateStatus {
   updateAvailable: boolean;
+  nativeUpdateRequired?: boolean;
   installedVersionCode: number;
   installedVersionName: string;
+  installedNativeSignature?: string;
   isDebugBuild: boolean;
   remoteVersionCode: number;
   remoteVersionName: string;
   remoteSignedMode: string;
+  nativeSignature?: string;
   minOtaVersionCode: number;
   requiresReinstall: boolean;
   canInstall: boolean;
@@ -74,8 +78,8 @@ const OTA_MANIFEST_URLS = Array.from(
   new Set([
     `${PRIMARY_OTA_ORIGIN}/updates/manifest.json`,
     'https://travelmoods.sbs/updates/manifest.json',
-    'https://travel-moods.pages.dev/updates/manifest.json',
     'https://github.com/akramiyi/travel-moods/releases/download/latest/ota-manifest.json',
+    'https://travel-moods.pages.dev/updates/manifest.json',
   ])
 );
 
@@ -147,11 +151,16 @@ export async function getCurrentWebBundleMeta(): Promise<{
   return { activeBundleId, bundledId, commitSha, minNativeVersionCode };
 }
 
-async function fetchLatestOtaManifest(): Promise<OtaManifest | null> {
+export async function fetchLatestOtaManifest(): Promise<OtaManifest | null> {
   for (const baseUrl of OTA_MANIFEST_URLS) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 4500) : null;
     try {
       const sep = baseUrl.includes('?') ? '&' : '?';
-      const res = await fetch(`${baseUrl}${sep}t=${Date.now()}`, { cache: 'no-store' });
+      const res = await fetch(`${baseUrl}${sep}t=${Date.now()}`, {
+        cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {}),
+      });
       if (!res.ok) continue;
       const data = await res.json();
       if (data?.bundleId && data?.zipUrl) {
@@ -159,22 +168,28 @@ async function fetchLatestOtaManifest(): Promise<OtaManifest | null> {
       }
     } catch {
       // Try next mirror URL
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
   return null;
 }
 
 export async function checkAndDownloadOtaUpdate(
-  onProgress?: (pct: number) => void
+  onProgress?: (pct: number) => void,
+  prefetched?: {
+    appInfo?: InstalledAppInfo | null;
+    manifest?: OtaManifest | null;
+  }
 ): Promise<OtaCheckResult> {
   if (!isAndroidNativeApp()) {
     return { status: 'skipped', currentBundleId: 'web', message: 'OTA applies only to Android APK' };
   }
 
   const [appInfo, localMeta, manifest] = await Promise.all([
-    getInstalledAppInfo(),
+    prefetched && 'appInfo' in prefetched ? Promise.resolve(prefetched.appInfo ?? null) : getInstalledAppInfo(),
     getCurrentWebBundleMeta(),
-    fetchLatestOtaManifest(),
+    prefetched && 'manifest' in prefetched ? Promise.resolve(prefetched.manifest ?? null) : fetchLatestOtaManifest(),
   ]);
 
   const installedCode = appInfo?.versionCode || 1;
@@ -243,6 +258,7 @@ export async function checkAndDownloadOtaUpdate(
   let listener: PluginListenerHandle | null = null;
   if (!downloadedList.includes(manifest.bundleId)) {
     try {
+      onProgress?.(0);
       listener = await LiveUpdate.addListener('downloadBundleProgress', (ev) => {
         if (ev.bundleId === manifest.bundleId && typeof ev.progress === 'number') {
           onProgress?.(Math.max(0, Math.min(100, Math.round(ev.progress * 100))));

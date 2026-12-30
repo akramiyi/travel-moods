@@ -52,12 +52,12 @@ jobs:
           cp dist/updates/bundle.zip ota-bundle.zip
           cp dist/updates/manifest.json ota-manifest.json
 
-      - name: Sync Capacitor Android (without redundant updates zip)
+      - name: Sync Capacitor Android (without redundant updates zip or CDN wallpapers)
         env:
           CAPACITOR_SERVER_URL: ${{ vars.VITE_APP_URL || 'https://travelmoods.sbs' }}
         run: |
           npx cap sync android
-          rm -rf android/app/src/main/assets/public/updates
+          rm -rf android/app/src/main/assets/public/updates android/app/src/main/assets/public/wallpapers
           test -f android/app/src/main/assets/capacitor.config.json && cat android/app/src/main/assets/capacitor.config.json
           test -f android/app/src/main/assets/capacitor.plugins.json && cat android/app/src/main/assets/capacitor.plugins.json
 
@@ -114,12 +114,18 @@ jobs:
             cp android/app/build/outputs/apk/debug/app-debug.apk travel-moods.apk
           fi
           MIN_NATIVE=$(node -e "const fs=require('fs'); try{console.log(JSON.parse(fs.readFileSync('ota-config.json','utf8')).minNativeVersionCode||1)}catch{console.log(1)}")
+          NATIVE_SIG=$(grep -m1 'NATIVE_SIGNATURE' android/app/build/generated/source/buildConfig/*/com/travelmoods/app/BuildConfig.java | sed -E 's/.*"([^"]+)".*/\1/' || true)
+          APK_BYTES=$(stat -c%s travel-moods.apk 2>/dev/null || wc -c < travel-moods.apk)
+          PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           cat <<EOF > apk-manifest.json
           {
             "versionCode": ${{ steps.build_meta.outputs.version_code }},
             "versionName": "${{ steps.build_meta.outputs.version_name }}",
             "signedMode": "${{ steps.build_meta.outputs.signed_mode }}",
             "minNativeVersionCode": ${MIN_NATIVE},
+            "nativeSignature": "${NATIVE_SIG}",
+            "sizeBytes": ${APK_BYTES},
+            "publishedAt": "${PUBLISHED_AT}",
             "commit": "${{ github.sha }}",
             "downloadUrl": "https://github.com/akramiyi/travel-moods/releases/download/latest/travel-moods.apk"
           }

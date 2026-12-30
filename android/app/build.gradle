@@ -18,6 +18,38 @@ def tmKeyAlias = System.getenv("TM_KEY_ALIAS") ?: (project.hasProperty("TM_KEY_A
 def tmKeyPassword = System.getenv("TM_KEY_PASSWORD") ?: (project.hasProperty("TM_KEY_PASSWORD") ? project.property("TM_KEY_PASSWORD").toString() : "")
 def hasReleaseSigning = tmKeystorePath && file(tmKeystorePath).exists() && tmKeystorePassword && tmKeyAlias && tmKeyPassword
 
+def computeNativeSignature = {
+    def md = java.security.MessageDigest.getInstance("SHA-256")
+    def updateFromTree = { File base, List<String> includes ->
+        if (!base.exists()) return
+        fileTree(dir: base, includes: includes).files.sort { it.absolutePath }.each { File f ->
+            if (f.isFile()) {
+                md.update(f.name.getBytes("UTF-8"))
+                md.update(f.bytes)
+            }
+        }
+    }
+    updateFromTree(file("${projectDir}/src/main"), ["java/**", "res/**", "AndroidManifest.xml"])
+    def pkgFile = file("${rootDir}/../package.json")
+    if (pkgFile.exists()) {
+        def parsed = new groovy.json.JsonSlurper().parse(pkgFile)
+        if (parsed?.dependencies instanceof Map) {
+            parsed.dependencies.sort().each { k, v ->
+                md.update("${k}:${v}".getBytes("UTF-8"))
+            }
+        }
+    }
+    [file("${projectDir}/build.gradle"), file("${rootDir}/build.gradle"), file("${rootDir}/../capacitor.config.ts")].each { File f ->
+        if (f.exists()) {
+            md.update(f.name.getBytes("UTF-8"))
+            md.update(f.bytes)
+        }
+    }
+    updateFromTree(file("${rootDir}/../patches"), ["**"])
+    md.digest().encodeHex().toString().substring(0, 12)
+}
+def tmNativeSignature = System.getenv("TM_NATIVE_SIGNATURE") ?: computeNativeSignature()
+
 android {
     namespace = "com.travelmoods.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -29,11 +61,12 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         versionCode tmVersionCode
         versionName tmVersionName
+        buildConfigField "String", "NATIVE_SIGNATURE", "\"${tmNativeSignature}\""
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
-             // Also exclude public/updates (Cloudflare Pages OTA zip) so it is never duplicated inside the APK.
-            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:updates'
+             // Also exclude public/updates (Cloudflare Pages OTA zip) & wallpapers so they never bloat the APK.
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:updates:wallpapers'
         }
     }
     signingConfigs {
@@ -89,6 +122,10 @@ tasks.matching { it.name == 'preBuild' }.configureEach {
         def otaUpdatesDir = file("${projectDir}/src/main/assets/public/updates")
         if (otaUpdatesDir.exists()) {
             otaUpdatesDir.deleteDir()
+        }
+        def wallpapersDir = file("${projectDir}/src/main/assets/public/wallpapers")
+        if (wallpapersDir.exists()) {
+            wallpapersDir.deleteDir()
         }
     }
 }

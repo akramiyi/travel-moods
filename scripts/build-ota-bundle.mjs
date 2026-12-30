@@ -54,9 +54,20 @@ function collectFiles(dir, baseDir = dir) {
     if (
       rel === 'updates' ||
       rel.startsWith('updates/') ||
+      rel === 'wallpapers' ||
+      rel.startsWith('wallpapers/') ||
       rel === 'ota-bundle.json' ||
       rel === '_headers' ||
-      rel === '_redirects'
+      rel === '_redirects' ||
+      rel === '_routes.json' ||
+      rel === 'pwa-192x192.png' ||
+      rel === 'pwa-512x512.png' ||
+      rel === 'manifest.webmanifest' ||
+      rel === 'sw.js' ||
+      rel === 'robots.txt' ||
+      rel === 'sitemap.xml' ||
+      /^workbox-.*\.js$/.test(rel) ||
+      /^google.*\.html$/.test(rel)
     ) {
       continue;
     }
@@ -94,7 +105,7 @@ function createZipBuffer(files) {
 
   for (const file of files) {
     const raw = fs.readFileSync(file.full);
-    const compressed = zlib.deflateRawSync(raw, { level: 6 });
+    const compressed = zlib.deflateRawSync(raw, { level: 9 });
     const useDeflate = compressed.length < raw.length;
     const payload = useDeflate ? compressed : raw;
     const method = useDeflate ? 8 : 0;
@@ -197,15 +208,18 @@ function main() {
   const zipChecksum = crypto.createHash('sha256').update(zipBuf).digest('hex');
 
   fs.mkdirSync(UPDATES_DIR, { recursive: true });
-  const zipPath = path.join(UPDATES_DIR, 'bundle.zip');
+  const versionedZipName = `bundle-${bundleId}.zip`;
+  const zipPath = path.join(UPDATES_DIR, versionedZipName);
   fs.writeFileSync(zipPath, zipBuf);
+  // Keep legacy unversioned alias for older APK clients
+  fs.writeFileSync(path.join(UPDATES_DIR, 'bundle.zip'), zipBuf);
 
   const manifest = {
     bundleId,
     commitSha,
     channel: config.channel,
     minNativeVersionCode: config.minNativeVersionCode,
-    zipUrl: `${APP_ORIGIN}/updates/bundle.zip`,
+    zipUrl: `${APP_ORIGIN}/updates/${versionedZipName}`,
     fallbackZipUrl: 'https://github.com/akramiyi/travel-moods/releases/download/latest/ota-bundle.zip',
     checksum: zipChecksum,
     sizeBytes: zipBuf.length,

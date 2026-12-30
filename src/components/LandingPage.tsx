@@ -1,6 +1,12 @@
 import React from 'react';
+import { Capacitor } from '@capacitor/core';
 import { Radio, Music2, Sparkles, ArrowRight, Headphones, Compass } from 'lucide-react';
-import travelHeroImage from '../assets/images/travel_jeep_mountain_1786438872225.jpg';
+import fallbackHeroImage from '../assets/images/mobile_bg_4.jpg';
+import { DEFAULT_APP_ORIGIN } from '../utils/capacitorAudio';
+
+const HERO_WALLPAPER_URL = Capacitor.isNativePlatform()
+  ? `${DEFAULT_APP_ORIGIN.replace(/\/+$/, '')}/wallpapers/travel_jeep_mountain_1786438872225.jpg`
+  : '/wallpapers/travel_jeep_mountain_1786438872225.jpg';
 
 interface LandingPageProps {
   onSelectMode: (mode: 'moods' | 'music') => void;
@@ -12,7 +18,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSelectMode }) => {
       {/* Cinematic Backdrop */}
       <div className="fixed inset-0 z-0 pointer-events-none">
         <img
-          src={travelHeroImage}
+          src={HERO_WALLPAPER_URL}
+          onError={(e) => {
+            const img = e.currentTarget;
+            if (img.dataset.fallbackApplied) return;
+            img.dataset.fallbackApplied = '1';
+            img.src = fallbackHeroImage;
+          }}
           alt="Travel Moods Road Trip Backdrop"
           className="w-full h-full object-cover object-center scale-105 filter brightness-50 blur-[2px]"
         />

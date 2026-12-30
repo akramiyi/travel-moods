@@ -8,6 +8,7 @@ import { MusicPage } from './components/MusicPage';
 import { InstallPrompt } from './components/InstallPrompt';
 import { AuthModal } from './components/AuthModal';
 import {
+  DEFAULT_APP_ORIGIN,
   GITHUB_REPO_URL,
   isNativeCapacitor,
   isNativeQueueAvailable,
@@ -16,6 +17,8 @@ import {
 import {
   isAndroidNativeApp,
   notifyOtaReadyOnBoot,
+  getInstalledAppInfo,
+  fetchLatestOtaManifest,
   checkAndDownloadOtaUpdate,
   applyOtaUpdateRestart,
   checkForNativeApkUpdate,
@@ -36,38 +39,28 @@ import {
 } from './utils/supabaseClient';
 import { Track } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import travelHeroImage from './assets/images/travel_jeep_mountain_1786438872225.jpg';
-import mobileBg1 from './assets/images/mobile_bg_1.jpg';
-import mobileBg2 from './assets/images/mobile_bg_2.jpg';
-import mobileBg3 from './assets/images/mobile_bg_3.jpg';
 import mobileBg4 from './assets/images/mobile_bg_4.jpg';
-import mobileBg5 from './assets/images/mobile_bg_5.jpg';
-import mobileBg6 from './assets/images/mobile_bg_6.jpg';
-import mobileBg7 from './assets/images/mobile_bg_7.jpg';
-import mobileBg8 from './assets/images/mobile_bg_8.jpg';
-import mobileBg9 from './assets/images/mobile_bg_9.jpg';
-import mobileBg10 from './assets/images/mobile_bg_10.jpg';
-import mobileBg11 from './assets/images/mobile_bg_11.jpg';
-import mobileBg12 from './assets/images/mobile_bg_12.jpg';
-import mobileBg13 from './assets/images/mobile_bg_13.jpg';
-import mobileBg14 from './assets/images/mobile_bg_14.jpg';
-import mobileBg15 from './assets/images/mobile_bg_15.jpg';
-import mobileBg16 from './assets/images/mobile_bg_16.jpg';
-import mobileBg17 from './assets/images/mobile_bg_17.jpg';
-import mobileBg18 from './assets/images/mobile_bg_18.jpg';
-import mobileBg19 from './assets/images/mobile_bg_19.jpg';
-import mobileBg20 from './assets/images/mobile_bg_20.jpg';
 
 // Pinterest Board URL for dynamic aesthetic wallpapers
 const PINTEREST_BOARD_URL = 'https://in.pinterest.com/meakramiyi/travel-moods/';
 
-// Fallback images (local aesthetic travel wallpapers so the app never breaks)
+const WALLPAPER_ORIGIN = Capacitor.isNativePlatform()
+  ? DEFAULT_APP_ORIGIN.replace(/\/+$/, '')
+  : '';
+
+const CDN_WALLPAPER_FILES = [
+  'travel_jeep_mountain_1786438872225.jpg',
+  'mobile_bg_1.jpg', 'mobile_bg_2.jpg', 'mobile_bg_3.jpg', 'mobile_bg_5.jpg',
+  'mobile_bg_6.jpg', 'mobile_bg_7.jpg', 'mobile_bg_8.jpg', 'mobile_bg_9.jpg',
+  'mobile_bg_10.jpg', 'mobile_bg_11.jpg', 'mobile_bg_12.jpg', 'mobile_bg_13.jpg',
+  'mobile_bg_14.jpg', 'mobile_bg_15.jpg', 'mobile_bg_16.jpg', 'mobile_bg_17.jpg',
+  'mobile_bg_18.jpg', 'mobile_bg_19.jpg', 'mobile_bg_20.jpg',
+];
+
+// Fallback images (instant offline bundled default + CDN travel wallpapers so OTA/APK updates stay small & fast)
 const FALLBACK_WALLPAPERS: string[] = [
-  travelHeroImage,
-  mobileBg1, mobileBg2, mobileBg3, mobileBg4, mobileBg5,
-  mobileBg6, mobileBg7, mobileBg8, mobileBg9, mobileBg10,
-  mobileBg11, mobileBg12, mobileBg13, mobileBg14, mobileBg15,
-  mobileBg16, mobileBg17, mobileBg18, mobileBg19, mobileBg20,
+  mobileBg4,
+  ...CDN_WALLPAPER_FILES.map((name) => `${WALLPAPER_ORIGIN}/wallpapers/${name}`),
 ];
 
 function getTabFromPath(): 'moods' | 'music' {
@@ -119,6 +112,7 @@ function AppContent() {
     nonce: number;
   } | null>(null);
   const [otaBannerManifest, setOtaBannerManifest] = useState<OtaManifest | null>(null);
+  const [otaDownloadProgress, setOtaDownloadProgress] = useState<number | null>(null);
   const [apkBannerInfo, setApkBannerInfo] = useState<ApkUpdateStatus | null>(null);
   const [apkInstallProgress, setApkInstallProgress] = useState<number | null>(null);
   const [updateBannerMsg, setUpdateBannerMsg] = useState<string | null>(null);
@@ -135,19 +129,41 @@ function AppContent() {
     if (!isAndroidNativeApp()) return;
     let cancelled = false;
     const runBootUpdateCheck = async () => {
-      await notifyOtaReadyOnBoot();
-      const apkStatus = await checkForNativeApkUpdate();
-      if (!cancelled && apkStatus?.updateAvailable) {
+      // Check boot readiness, APK manifest, and OTA manifest in parallel so nothing blocks behind GitHub latency
+      const [, appInfo, apkStatus, otaManifest] = await Promise.all([
+        notifyOtaReadyOnBoot(),
+        getInstalledAppInfo(),
+        checkForNativeApkUpdate(),
+        fetchLatestOtaManifest(),
+      ]);
+      if (cancelled) return;
+
+      const needsNativeApk = Boolean(
+        apkStatus?.updateAvailable && apkStatus.nativeUpdateRequired !== false
+      );
+      if (needsNativeApk && apkStatus) {
         setApkBannerInfo(apkStatus);
+        // Do not download OTA in background when a full APK install is already required
+        return;
       }
-      const otaRes = await checkAndDownloadOtaUpdate();
-      if (!cancelled && otaRes.status === 'ready' && otaRes.manifest) {
-        setOtaBannerManifest(otaRes.manifest);
+
+      if (!otaManifest) return;
+      const otaRes = await checkAndDownloadOtaUpdate(
+        (pct) => {
+          if (!cancelled) setOtaDownloadProgress(pct);
+        },
+        { appInfo, manifest: otaManifest }
+      );
+      if (!cancelled) {
+        setOtaDownloadProgress(null);
+        if (otaRes.status === 'ready' && otaRes.manifest) {
+          setOtaBannerManifest(otaRes.manifest);
+        }
       }
     };
     const timer = window.setTimeout(() => {
       void runBootUpdateCheck();
-    }, 2500);
+    }, 800);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
@@ -663,14 +679,14 @@ function AppContent() {
     };
   }, [activeTab]);
 
-  // Preload next wallpaper for instant, zero-flicker crossfade transitions
+  // Preload next wallpaper only while Moods tab is active
   useEffect(() => {
-    if (wallpapers.length <= 1) return;
+    if (activeTab !== 'moods' || wallpapers.length <= 1) return;
     const nextIdx = (currentBgIndex + 1) % wallpapers.length;
     const preloadImg = new Image();
     preloadImg.referrerPolicy = 'no-referrer';
     preloadImg.src = wallpapers[nextIdx];
-  }, [currentBgIndex, wallpapers]);
+  }, [activeTab, currentBgIndex, wallpapers]);
 
   // changeBackgroundImage called on song end, track skip, or background tap
   const changeBackgroundImage = useCallback(() => {
@@ -763,7 +779,10 @@ function AppContent() {
             alt="Aesthetic Travel Moods Atmosphere"
             referrerPolicy="no-referrer"
             onError={(e) => {
-              (e.target as HTMLImageElement).src = travelHeroImage;
+              const img = e.currentTarget;
+              if (img.dataset.fallbackApplied) return;
+              img.dataset.fallbackApplied = '1';
+              img.src = mobileBg4;
             }}
             className={`absolute inset-0 w-full h-full object-center filter brightness-95 animate-fade-in transition-all duration-700 ${
               isContainMode ? 'object-contain p-3 sm:p-10 drop-shadow-2xl' : 'object-cover'
@@ -905,7 +924,8 @@ function AppContent() {
       </div>
 
       {/* In-App APK / OTA Update Top Banner (Android APK Only) */}
-      {!updateBannerDismissed && (apkBannerInfo?.updateAvailable || otaBannerManifest) && (
+      {!updateBannerDismissed &&
+        (apkBannerInfo?.updateAvailable || otaBannerManifest || otaDownloadProgress !== null) && (
         <div className="fixed top-[max(0.5rem,var(--tm-safe-top))] left-1/2 -translate-x-1/2 z-[115] w-[calc(100%-1.5rem)] max-w-md rounded-xl bg-[#181818]/95 backdrop-blur-md border border-[#1ed760]/45 px-3.5 py-2.5 shadow-2xl flex items-center justify-between gap-2.5 text-white">
           <div className="min-w-0 flex-1">
             {apkBannerInfo?.updateAvailable ? (
@@ -922,7 +942,7 @@ function AppContent() {
                       : 'Tap Install to update directly without uninstalling')}
                 </p>
               </>
-            ) : (
+            ) : otaBannerManifest ? (
               <>
                 <p className="text-xs font-bold text-white truncate">
                   Web Update Ready ({otaBannerManifest?.commitSha || otaBannerManifest?.bundleId})
@@ -930,6 +950,18 @@ function AppContent() {
                 <p className="text-[11px] text-[#b3b3b3] truncate">
                   Restart app to apply latest fixes &amp; UI
                 </p>
+              </>
+            ) : (
+              <>
+                <p className="text-xs font-bold text-white truncate">
+                  Downloading app update... {otaDownloadProgress}%
+                </p>
+                <div className="mt-1 h-1 w-full rounded-full bg-white/15 overflow-hidden">
+                  <div
+                    className="h-full bg-[#1ed760] transition-all duration-150"
+                    style={{ width: `${Math.max(4, otaDownloadProgress || 0)}%` }}
+                  />
+                </div>
               </>
             )}
           </div>
@@ -967,7 +999,7 @@ function AppContent() {
               >
                 {apkInstallProgress !== null ? `${apkInstallProgress}%` : 'Install'}
               </button>
-            ) : (
+            ) : otaBannerManifest ? (
               <button
                 type="button"
                 onClick={() => void applyOtaUpdateRestart()}
@@ -975,7 +1007,7 @@ function AppContent() {
               >
                 Restart
               </button>
-            )}
+            ) : null}
             <button
               type="button"
               aria-label="Dismiss update banner"
