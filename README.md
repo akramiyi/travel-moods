@@ -495,13 +495,13 @@ travel-moods/
   ```bash
   npm run test:circuit
   ```
-- **Backend Load Test** ([scripts/load-test.js](scripts/load-test.js)): k6 workload mix (40% search, 30% resolve, 20% tracks, 10% recommendations; default 100 VUs × 5m, p95 < 1500 ms, error rate < 1%, cache hit rate report). Requires [k6](https://k6.io/):
+- **Backend Load Test** ([scripts/load-test.js](scripts/load-test.js)) & **Circuit Load Probe** ([scripts/circuit-test.js](scripts/circuit-test.js)): k6 workload mix (40% search, 30% resolve, 20% tracks, 10% recommendations; default 100 VUs × 5m, p95 < 1500 ms, error rate < 1%, cache hit rate report). Supports both `TARGET_URL` and `K6_TARGET`, plus `K6_VUS` / `K6_DURATION`. Requires [k6](https://k6.io/):
   ```bash
   npm run test:load
-  # Smoke run (lower quota / custom target):
-  K6_VUS=10 K6_DURATION=30s TARGET_URL=http://127.0.0.1:8788 npm run test:load
-  # Separate circuit breaker overload probe:
-  SCENARIO=circuit MOCK_TARGET_URL=http://127.0.0.1:8788 npm run test:load
+  # Smoke run (supports either TARGET_URL or K6_TARGET):
+  $env:TARGET_URL="https://travelmoods.sbs"; $env:K6_VUS="10"; $env:K6_DURATION="30s"; npm run test:load
+  # Separate circuit breaker overload probe (against failing-upstream mock server):
+  $env:MOCK_TARGET_URL="http://127.0.0.1:8788"; npm run test:load:circuit
   ```
 - **Playwright E2E User Journey** ([tests/e2e/user-journey.spec.ts](tests/e2e/user-journey.spec.ts)): signup + 3-step onboarding, search -> play -> seek -> next, like -> playlist + toast, and offline mode:
   ```bash

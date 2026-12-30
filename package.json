@@ -11,6 +11,7 @@
     "lint": "tsc --noEmit",
     "test:security": "tsx scripts/security-test.ts",
     "test:load": "k6 run scripts/load-test.js",
+    "test:load:circuit": "k6 run scripts/circuit-test.js",
     "test:circuit": "tsx verify_circuit_breaker.ts",
     "test:e2e": "playwright test tests/e2e/user-journey.spec.ts",
     "postinstall": "patch-package"
