@@ -243,32 +243,38 @@ async function run() {
     );
   }
 
-  // 8. Rate limit test: 50 rapid requests / <10s from same IP -> 429 or WAF Block (403)
+  // 8. Rate limit test: 65 rapid requests via 10 pooled workers (<10s) -> 429 or WAF Block (403)
+  // Using 10 keep-alive workers rather than 50 cold parallel sockets avoids ISP/Anycast PoP splits staying under 40/colo.
   if (SKIP_RATE_LIMIT) {
-    record('8', 'WAF Rate Limit (50 req / 10s)', true, 'SKIPPED', 'SKIP_RATE_LIMIT=1');
+    record('8', 'WAF Rate Limit (65 req / 10s)', true, 'SKIPPED', 'SKIP_RATE_LIMIT=1');
   } else {
     const counts: Record<number, number> = {};
-    const batchSizes = [25, 25];
-    for (const batchCount of batchSizes) {
-      const resList = await Promise.all(
-        Array.from({ length: batchCount }, (_, idx) =>
-          fetch(`${TARGET_URL}/api/health?rl=${Date.now()}-${idx}`).then((r) => r.status)
-        )
-      );
-      for (const st of resList) {
-        counts[st] = (counts[st] || 0) + 1;
-      }
-    }
+    const totalBurst = 65;
+    let cursor = 0;
+    const burstStamp = Date.now();
+    await Promise.all(
+      Array.from({ length: 10 }, async () => {
+        while (cursor < totalBurst) {
+          const idx = cursor++;
+          try {
+            const r = await fetch(`${TARGET_URL}/api/health?rl=${burstStamp}-${idx}`);
+            counts[r.status] = (counts[r.status] || 0) + 1;
+          } catch {
+            // Keep counting completed status responses
+          }
+        }
+      })
+    );
     const blockedCount = (counts[429] || 0) + (counts[403] || 0);
     const passed = blockedCount > 0;
     record(
       '8',
-      'WAF Rate Limit (50 req / 10s)',
+      'WAF Rate Limit (65 req / 10s)',
       passed,
       JSON.stringify(counts),
       passed
         ? `Rate limit enforced (${blockedCount} requests blocked with 429/403)`
-        : `No 429/403 triggered across 50 requests (${JSON.stringify(counts)})`
+        : `No 429/403 triggered across ${totalBurst} requests (${JSON.stringify(counts)})`
     );
   }
 

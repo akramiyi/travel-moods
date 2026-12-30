@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Loader2, Plus, Search, Sparkles, X } from 'lucide-react';
 import {
   CURATED_ONBOARDING_ARTISTS,
@@ -47,9 +47,15 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const [searchingArtists, setSearchingArtists] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     setStep(1);
     setArtistQuery('');
     setSearchedArtists([]);

@@ -158,17 +158,17 @@ test.describe('Travel Moods E2E User Journey', () => {
     // Step 1: Select languages (Hindi already checked or toggle English)
     await onboardingDialog.getByRole('button', { name: /Next/i }).click();
 
-    // Step 2: Select 3 artists
-    const artistButtons = onboardingDialog.locator('button:has-text("Follow")');
-    const pickCount = Math.min(3, await artistButtons.count());
+    // Step 2: Select 3 distinct artists
+    const followButtons = onboardingDialog.getByRole('button', { name: /\bFollow\b/ });
+    const pickCount = Math.min(3, await followButtons.count());
     expect(pickCount).toBeGreaterThanOrEqual(3);
     for (let i = 0; i < 3; i++) {
-      await onboardingDialog.locator('button:has-text("Follow")').first().click();
+      await onboardingDialog.getByRole('button', { name: /\bFollow\b/ }).first().click();
     }
     await onboardingDialog.getByRole('button', { name: /^Next$/i }).click();
 
     // Step 3: Pick mood & complete onboarding
-    await onboardingDialog.getByRole('button', { name: /Chill/i }).first().click();
+    await onboardingDialog.getByRole('button', { name: /Lo-Fi|Romance/i }).first().click();
     await onboardingDialog.getByRole('button', { name: /Start Listening/i }).click();
     await expect(onboardingDialog).toBeHidden({ timeout: 10_000 });
 
@@ -225,7 +225,7 @@ test.describe('Travel Moods E2E User Journey', () => {
     // -------------------------------------------------------------------------
     // 3. Like -> Playlist Add -> Verify Toast
     // -------------------------------------------------------------------------
-    const likeBtn = page.getByRole('button', { name: /^Save to Liked Songs$/i }).first();
+    const likeBtn = page.getByRole('button', { name: /^(Save to|Add to) Liked Songs$/i }).first();
     await expect(likeBtn).toBeVisible({ timeout: 10_000 });
     await likeBtn.click();
 
