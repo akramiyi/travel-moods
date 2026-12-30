@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Track } from '../types';
 import { resolveApiUrl } from '../utils/capacitorAudio';
+import { supabase } from '../utils/supabaseClient';
 import { Sparkles, Loader2, CloudRain, Sunrise, Moon, Flame, AlertCircle, X, Shuffle } from 'lucide-react';
 import { TRACK_LIST } from '../data/cyberData';
 import { xaliPlaylist } from '../data/xaliPlaylist';
@@ -76,10 +77,21 @@ export const MoodMixSelector: React.FC<MoodMixSelectorProps> = ({ onPlaylistGene
     setErrorMsg(null);
 
     try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData?.session?.access_token;
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+      } catch {
+        // Optional session header
+      }
       const response = await fetch(resolveApiUrl('/api/mood-playlist'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mood: moodLabel, place: place.trim() }),
+        headers,
+        body: JSON.stringify({
+          mood: moodLabel.slice(0, 40),
+          place: place.trim().slice(0, 80),
+        }),
       });
 
       if (!response.ok) {

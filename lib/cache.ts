@@ -385,7 +385,7 @@ export class LRUCache<T = unknown> {
   }
 }
 
-export const serverLruCache = new LRUCache<unknown>(300);
+export const serverLruCache = new LRUCache<unknown>(500);
 
 // Tracks Edge Cache API URLs per tag so surgical tag purging can delete matching L2 entries too.
 const edgeUrlsByTag = new Map<string, Set<string>>();

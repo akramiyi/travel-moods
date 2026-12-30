@@ -11,7 +11,9 @@ import {
   getSuggestionsDirect,
   searchPlaylistsDirect,
   getPlaylistByIdDirect,
+  fetchJioSaavnSongDetailsDirect,
 } from '../_lib/jiosaavnDirect.js';
+import { logEdgeError } from '../../lib/validation.js';
 
 export type RecommendationChannel = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 
@@ -97,14 +99,6 @@ const GENERIC_ARTIST_TOKENS = new Set([
   'unknown',
   'na',
 ]);
-
-const JIOSAAVN_API = 'https://www.jiosaavn.com/api.php';
-const COMMON_HEADERS = {
-  'User-Agent':
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-  Referer: 'https://www.jiosaavn.com/',
-  Accept: 'application/json',
-};
 
 export function normalizeBaseTitle(title: string): string {
   return decodeHtml(title || '')
@@ -233,56 +227,44 @@ async function hydrateSeedMetadata(
   if (!isRealJioSaavnId(trackId)) return base;
 
   try {
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
-    try {
-      const url = `${JIOSAAVN_API}?__call=song.getDetails&pids=${encodeURIComponent(
-        trackId
-      )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
-      const res = await fetch(url, {
-        headers: COMMON_HEADERS,
-        ...(controller ? { signal: controller.signal } : {}),
-      });
-      if (!res.ok) return base;
-      const data: any = await res.json();
-      const item = Array.isArray(data?.songs) ? data.songs[0] : data?.[trackId];
-      if (!item) return base;
+    const data = await fetchJioSaavnSongDetailsDirect<any>(trackId, 3500);
+    if (!data) return base;
+    const item = Array.isArray(data?.songs) ? data.songs[0] : data?.[trackId];
+    if (!item) return base;
 
-      const mi = item.more_info || {};
-      const artistList: any[] = Array.isArray(mi?.artistMap?.artists) ? mi.artistMap.artists : [];
-      const singers = artistList
-        .filter((a) => String(a?.role || '').toLowerCase() === 'singer' && a?.name)
-        .map((a) => decodeHtml(a.name))
-        .filter(Boolean);
-      const featured = Array.isArray(mi?.artistMap?.featured_artists)
-        ? mi.artistMap.featured_artists.map((a: any) => decodeHtml(a?.name)).filter(Boolean)
-        : [];
-      const primaryNames: string[] = Array.isArray(mi?.artistMap?.primary_artists)
-        ? mi.artistMap.primary_artists.map((a: any) => decodeHtml(a?.name)).filter(Boolean)
-        : [];
+    const mi = item.more_info || {};
+    const artistList: any[] = Array.isArray(mi?.artistMap?.artists) ? mi.artistMap.artists : [];
+    const singers = artistList
+      .filter((a) => String(a?.role || '').toLowerCase() === 'singer' && a?.name)
+      .map((a) => decodeHtml(a.name))
+      .filter(Boolean);
+    const featured = Array.isArray(mi?.artistMap?.featured_artists)
+      ? mi.artistMap.featured_artists.map((a: any) => decodeHtml(a?.name)).filter(Boolean)
+      : [];
+    const primaryNames: string[] = Array.isArray(mi?.artistMap?.primary_artists)
+      ? mi.artistMap.primary_artists.map((a: any) => decodeHtml(a?.name)).filter(Boolean)
+      : [];
 
-      const pickedTitle = decodeHtml(item?.title || item?.song || '') || base.title;
-      const pickedArtist = primaryNames.join(', ') || singers.join(', ') || base.artist;
-      const pickedLanguage = String(item?.language || mi?.language || base.language || 'hindi')
-        .trim()
-        .toLowerCase();
-      const pickedYear = String(item?.year || mi?.year || base.year || '').trim();
-      const pickedAlbum = decodeHtml(mi?.album || item?.album || '') || base.album;
-      const collabSet = new Set<string>([...singers, ...featured, ...primaryNames]);
+    const pickedTitle = decodeHtml(item?.title || item?.song || '') || base.title;
+    const pickedArtist = primaryNames.join(', ') || singers.join(', ') || base.artist;
+    const pickedLanguage = String(item?.language || mi?.language || base.language || 'hindi')
+      .trim()
+      .toLowerCase();
+    const pickedYear = String(item?.year || mi?.year || base.year || '').trim();
+    const pickedAlbum = decodeHtml(mi?.album || item?.album || '') || base.album;
+    const collabSet = new Set<string>([...singers, ...featured, ...primaryNames]);
 
-      return {
-        title: pickedTitle,
-        artist: pickedArtist,
-        singers: singers.length > 0 ? singers : primaryNames,
-        collabArtists: Array.from(collabSet),
-        album: pickedAlbum,
-        year: pickedYear,
-        language: pickedLanguage || 'hindi',
-      };
-    } finally {
-      if (timer !== null) clearTimeout(timer);
-    }
-  } catch {
+    return {
+      title: pickedTitle,
+      artist: pickedArtist,
+      singers: singers.length > 0 ? singers : primaryNames,
+      collabArtists: Array.from(collabSet),
+      album: pickedAlbum,
+      year: pickedYear,
+      language: pickedLanguage || 'hindi',
+    };
+  } catch (err) {
+    logEdgeError('recommendationEngine', 'hydrateSeedMetadata', err, { trackId });
     return base;
   }
 }

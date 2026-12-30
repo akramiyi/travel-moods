@@ -1,0 +1,119 @@
+// lib/validation.ts
+// Zero-dependency request schema validation, bounded JSON body reader, and structured edge logging.
+
+export class RequestValidationError extends Error {
+  readonly status = 400;
+  constructor(message: string) {
+    super(message);
+    this.name = 'RequestValidationError';
+  }
+}
+
+export function logEdgeError(
+  endpoint: string,
+  stage: string,
+  err: unknown,
+  extra?: Record<string, unknown>
+): void {
+  const message = err instanceof Error ? err.message : String(err || 'Unknown error');
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      endpoint,
+      stage,
+      err: message.slice(0, 240),
+      ...(extra || {}),
+      ts: new Date().toISOString(),
+    })
+  );
+}
+
+export function validateTextParam(
+  raw: unknown,
+  opts: { field: string; required?: boolean; maxLen?: number }
+): string {
+  if (raw !== undefined && raw !== null && typeof raw !== 'string') {
+    throw new RequestValidationError(`Parameter "${opts.field}" must be a string.`);
+  }
+  const clean = String(raw || '')
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .trim();
+  const maxLen = opts.maxLen ?? 120;
+  if (opts.required && !clean) {
+    throw new RequestValidationError(`Missing required "${opts.field}" parameter.`);
+  }
+  if (clean.length > maxLen) {
+    throw new RequestValidationError(
+      `Parameter "${opts.field}" must be at most ${maxLen} characters (got ${clean.length}).`
+    );
+  }
+  return clean;
+}
+
+export function validateClampedInt(
+  raw: unknown,
+  opts: { field: string; min: number; max: number; fallback: number; rejectAbove?: number }
+): number {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return opts.fallback;
+  }
+  const num = Number(String(raw).trim());
+  if (!Number.isFinite(num) || !Number.isInteger(num)) {
+    throw new RequestValidationError(`Parameter "${opts.field}" must be a valid integer.`);
+  }
+  const hardCeiling = opts.rejectAbove ?? opts.max;
+  if (num < opts.min || num > hardCeiling) {
+    throw new RequestValidationError(
+      `Parameter "${opts.field}" must be between ${opts.min} and ${opts.max}.`
+    );
+  }
+  return Math.min(opts.max, Math.max(opts.min, num));
+}
+
+export function validateStringArray(
+  raw: unknown,
+  field: string,
+  maxItems = 30,
+  itemMaxLen = 120
+): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) {
+    throw new RequestValidationError(`Field "${field}" must be an array.`);
+  }
+  if (raw.length > maxItems) {
+    throw new RequestValidationError(`Field "${field}" cannot exceed ${maxItems} items.`);
+  }
+  return raw
+    .map((entry) =>
+      String(entry ?? '')
+        .replace(/[\u0000-\u001F\u007F]/g, ' ')
+        .trim()
+        .slice(0, itemMaxLen)
+    )
+    .filter(Boolean);
+}
+
+export async function readBoundedJsonBody(
+  req: Request,
+  maxBytes = 32_768
+): Promise<Record<string, any>> {
+  const cl = Number(req.headers.get('content-length') || 0);
+  if (Number.isFinite(cl) && cl > maxBytes) {
+    throw new RequestValidationError(`Request payload too large (max ${maxBytes} bytes).`);
+  }
+  const text = await req.text();
+  if (!text.trim()) return {};
+  if (text.length > maxBytes) {
+    throw new RequestValidationError(`Request payload too large (max ${maxBytes} bytes).`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new RequestValidationError('Invalid JSON request body.');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new RequestValidationError('Request body must be a JSON object.');
+  }
+  return parsed as Record<string, any>;
+}

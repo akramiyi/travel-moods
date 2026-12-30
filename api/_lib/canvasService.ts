@@ -8,53 +8,36 @@ import {
   extractMobile720UrlFromHtml,
   lookupItunesMusicVideoDetailed,
 } from './canvasMatcher.js';
-
-const JIOSAAVN_API = 'https://www.jiosaavn.com/api.php';
-const COMMON_HEADERS = {
-  'User-Agent':
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-  Referer: 'https://www.jiosaavn.com/',
-  Accept: 'application/json',
-};
+import { serverLruCache } from '../../lib/cache.js';
+import { sharedSingleflight } from '../../lib/singleflight.js';
+import { logEdgeError } from '../../lib/validation.js';
+import { fetchJioSaavnSongDetailsDirect } from './jiosaavnDirect.js';
 
 export interface CanvasResolveResult {
   canvasUrl: string | null;
   source: string | null;
 }
 
-interface CacheEntry {
-  data: CanvasResolveResult;
-  expiry: number;
-}
-
-const MAX_CACHE_ENTRIES = 200;
 const HIT_TTL_MS = 10 * 60 * 1000;
 const MISS_TTL_MS = 2 * 60 * 1000;
-
-const canvasCache = new Map<string, CacheEntry>();
-const inFlightRequests = new Map<string, Promise<CanvasResolveResult>>();
+const CANVAS_CACHE_PREFIX = 'tm:v1:svc:canvas:';
 
 function getCached(key: string): CanvasResolveResult | undefined {
-  const hit = canvasCache.get(key);
-  if (!hit) return undefined;
-  if (Date.now() > hit.expiry) {
-    canvasCache.delete(key);
-    return undefined;
+  const hit = serverLruCache.getEntry(`${CANVAS_CACHE_PREFIX}${key}`);
+  if (hit && hit.state === 'FRESH') {
+    return hit.entry.value as CanvasResolveResult;
   }
-  canvasCache.delete(key);
-  canvasCache.set(key, hit);
-  return hit.data;
+  return undefined;
 }
 
 function setCached(key: string, data: CanvasResolveResult) {
-  const ttl = data.canvasUrl ? HIT_TTL_MS : MISS_TTL_MS;
-  if (canvasCache.has(key)) canvasCache.delete(key);
-  while (canvasCache.size >= MAX_CACHE_ENTRIES) {
-    const oldestKey = canvasCache.keys().next().value;
-    if (oldestKey === undefined) break;
-    canvasCache.delete(oldestKey);
-  }
-  canvasCache.set(key, { data, expiry: Date.now() + ttl });
+  const ttlMs = data.canvasUrl ? HIT_TTL_MS : MISS_TTL_MS;
+  serverLruCache.set(`${CANVAS_CACHE_PREFIX}${key}`, data, {
+    ttlMs,
+    staleTtlMs: ttlMs * 2,
+    endpoint: 'service-canvas',
+    tags: ['canvas'],
+  });
 }
 
 async function resolveFromJioSaavnMoreInfo(trackId: string): Promise<string | null> {
@@ -69,18 +52,9 @@ async function resolveFromJioSaavnMoreInfo(trackId: string): Promise<string | nu
   ) {
     return null;
   }
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 2200) : null;
   try {
-    const url = `${JIOSAAVN_API}?__call=song.getDetails&pids=${encodeURIComponent(
-      id
-    )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
-    const res = await fetch(url, {
-      headers: COMMON_HEADERS,
-      ...(controller ? { signal: controller.signal } : {}),
-    });
-    if (!res.ok) return null;
-    const data: any = await res.json();
+    const data = await fetchJioSaavnSongDetailsDirect<any>(id, 2200);
+    if (!data) return null;
     const item = Array.isArray(data?.songs) ? data.songs[0] : data?.[id];
     if (!item) return null;
 
@@ -105,10 +79,8 @@ async function resolveFromJioSaavnMoreInfo(trackId: string): Promise<string | nu
         if (nested) return nested;
       }
     }
-  } catch {
-    // Non-fatal fallback
-  } finally {
-    if (timer !== null) clearTimeout(timer);
+  } catch (err) {
+    logEdgeError('canvasService', 'resolveFromJioSaavnMoreInfo', err);
   }
   return null;
 }
@@ -153,8 +125,8 @@ async function resolveFromCanvasApiBase(
       const valid = isValidHttpsVideoUrl(cand, false);
       if (valid) return valid;
     }
-  } catch {
-    // Non-fatal fallback
+  } catch (err) {
+    logEdgeError('canvasService', 'resolveFromCanvasApiBase', err);
   } finally {
     if (timer !== null) clearTimeout(timer);
   }
@@ -178,7 +150,8 @@ export async function resolveMobile720FromApplePage(trackViewUrl?: string): Prom
     if (!res.ok) return null;
     const html = await res.text();
     return extractMobile720UrlFromHtml(html);
-  } catch {
+  } catch (err) {
+    logEdgeError('canvasService', 'resolveMobile720FromApplePage', err);
     return null;
   } finally {
     if (timer !== null) clearTimeout(timer);
@@ -206,10 +179,10 @@ export async function resolveCanvasVideo(options: {
   const cached = getCached(key);
   if (cached) return cached;
 
-  const existing = inFlightRequests.get(key);
-  if (existing) return existing;
+  return sharedSingleflight.run(`svc:canvas:${key}`, async () => {
+    const cachedAgain = getCached(key);
+    if (cachedAgain) return cachedAgain;
 
-  const task = (async (): Promise<CanvasResolveResult> => {
     if (trackViewUrl) {
       const mobile720 = await resolveMobile720FromApplePage(trackViewUrl);
       if (mobile720) {
@@ -255,10 +228,5 @@ export async function resolveCanvasVideo(options: {
     const empty = { canvasUrl: null, source: null };
     setCached(key, empty);
     return empty;
-  })().finally(() => {
-    inFlightRequests.delete(key);
   });
-
-  inFlightRequests.set(key, task);
-  return task;
 }

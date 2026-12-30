@@ -35,6 +35,7 @@ import {
   rehydrateUserDataFromSupabase,
 } from './utils/supabaseClient';
 import { Track } from './types';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import travelHeroImage from './assets/images/travel_jeep_mountain_1786438872225.jpg';
 import mobileBg1 from './assets/images/mobile_bg_1.jpg';
 import mobileBg2 from './assets/images/mobile_bg_2.jpg';
@@ -76,7 +77,7 @@ function getTabFromPath(): 'moods' | 'music' {
   return 'music';
 }
 
-export default function App() {
+function AppContent() {
   const [activeTab, setActiveTab] = useState<'moods' | 'music'>(getTabFromPath);
   const [wallpapers, setWallpapers] = useState<string[]>(FALLBACK_WALLPAPERS);
   const wallpapersRef = useRef<string[]>(wallpapers);
@@ -995,5 +996,13 @@ export default function App() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppContent />
+    </ErrorBoundary>
   );
 }

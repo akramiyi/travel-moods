@@ -3,6 +3,7 @@
 // Keeps recommendation lookups <100ms while preserving distinct caches for Home, Track Radio, and Strict Artist.
 
 import { serverLruCache } from '../../lib/cache.js';
+import { logEdgeError } from '../../lib/validation.js';
 
 export interface D1PreparedStatementLike {
   bind(...values: unknown[]): D1PreparedStatementLike;
@@ -369,8 +370,8 @@ export async function lookupRecoSnapshot(
         matchedKey: key,
       };
     }
-  } catch {
-    // Non-fatal fallback to live computation
+  } catch (err) {
+    logEdgeError('d1RecoStore', 'lookupRecoSnapshot', err, { cacheKey: params.cacheKey });
   }
   return null;
 }
@@ -476,6 +477,7 @@ export async function upsertRecoSnapshot(
     }
     return { d1State: 'written' };
   } catch (err: any) {
+    logEdgeError('d1RecoStore', 'upsertRecoSnapshot', err, { cacheKey: params.cacheKey });
     return { d1State: `write-err:${String(err?.message || 'unknown').slice(0, 100)}` };
   }
 }

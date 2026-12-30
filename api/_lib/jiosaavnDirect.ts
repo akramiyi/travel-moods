@@ -1,6 +1,11 @@
 // api/_lib/jiosaavnDirect.ts
 // Zero-dependency Web-Standard JioSaavn client for Cloudflare Workers/Pages, Vercel Edge, and Node.
 
+import { jiosaavnCircuitBreaker } from '../../lib/circuitBreaker.js';
+import { logEdgeError } from '../../lib/validation.js';
+
+export { jiosaavnCircuitBreaker };
+
 const JIOSAAVN_API = 'https://www.jiosaavn.com/api.php';
 const COMMON_HEADERS = {
   'User-Agent':
@@ -67,16 +72,16 @@ export async function generateDirectAudioUrl(encryptedMediaUrl?: string, is320?:
       const url = `${JIOSAAVN_API}?__call=song.generateAuthToken&url=${encodeURIComponent(
         encryptedMediaUrl
       )}&bitrate=${br}&api_version=4&_format=json&ctx=web6dot0&_marker=0`;
-      const res = await fetchJioSaavnRaw(url);
-      if (!res.ok) continue;
-      const data: any = await res.json();
-      const authUrl = String(data?.auth_url || '');
+      const result = await fetchJioSaavnJson<any>(url, { stage: 'generateAuthToken' });
+      if (result.circuitOpen) return null;
+      if (!result.ok || !result.data) continue;
+      const authUrl = String(result.data?.auth_url || '');
       if (authUrl.startsWith('http')) {
         const parsed = new URL(authUrl);
         return `https://aac.saavncdn.com${parsed.pathname}`;
       }
-    } catch {
-      // Try next bitrate
+    } catch (err) {
+      logEdgeError('jiosaavn', 'generateDirectAudioUrl', err);
     }
   }
   return null;
@@ -133,10 +138,9 @@ export async function searchSongsDirect(query: string, limit = 20, page = 1) {
   const url = `${JIOSAAVN_API}?__call=search.getResults&p=${safePage}&q=${encodeURIComponent(
     query
   )}&n=${perPage}&_format=json&_marker=0&ctx=web6dot0&api_version=4`;
-  const res = await fetchJioSaavnRaw(url);
-  if (!res.ok) return [];
-  const data: any = await res.json();
-  const list = Array.isArray(data?.results) ? data.results : [];
+  const result = await fetchJioSaavnJson<any>(url, { stage: 'searchSongsDirect' });
+  if (!result.ok || !result.data) return [];
+  const list = Array.isArray(result.data?.results) ? result.data.results : [];
   return list.map((item: any) => mapDirectSong(item));
 }
 
@@ -144,10 +148,9 @@ export async function searchArtistsDirect(query: string, limit = 4) {
   const url = `${JIOSAAVN_API}?__call=search.getArtistResults&q=${encodeURIComponent(
     query
   )}&n=${Math.max(limit * 2, 8)}&_format=json&_marker=0&ctx=web6dot0&api_version=4`;
-  const res = await fetchJioSaavnRaw(url);
-  if (!res.ok) return [];
-  const data: any = await res.json();
-  const list = Array.isArray(data?.results) ? data.results : [];
+  const result = await fetchJioSaavnJson<any>(url, { stage: 'searchArtistsDirect' });
+  if (!result.ok || !result.data) return [];
+  const list = Array.isArray(result.data?.results) ? result.data.results : [];
   return list
     .filter((a: any) => a?.id && a?.name && !String(a?.image || '').includes('artist-default-'))
     .slice(0, limit)
@@ -163,10 +166,9 @@ export async function searchAlbumsDirect(query: string, limit = 12) {
   const url = `${JIOSAAVN_API}?__call=search.getAlbumResults&q=${encodeURIComponent(
     query
   )}&n=${limit}&_format=json&_marker=0&ctx=web6dot0&api_version=4`;
-  const res = await fetchJioSaavnRaw(url);
-  if (!res.ok) return [];
-  const data: any = await res.json();
-  const list = Array.isArray(data?.results) ? data.results : [];
+  const result = await fetchJioSaavnJson<any>(url, { stage: 'searchAlbumsDirect' });
+  if (!result.ok || !result.data) return [];
+  const list = Array.isArray(result.data?.results) ? result.data.results : [];
   return list.map((a: any) => ({
     id: String(a?.id || ''),
     name: decodeHtml(a?.title || a?.name || 'Unknown Album'),
@@ -180,10 +182,9 @@ export async function searchPlaylistsDirect(query: string, limit = 12) {
   const url = `${JIOSAAVN_API}?__call=search.getPlaylistResults&q=${encodeURIComponent(
     query
   )}&n=${limit}&_format=json&_marker=0&ctx=web6dot0&api_version=4`;
-  const res = await fetchJioSaavnRaw(url);
-  if (!res.ok) return [];
-  const data: any = await res.json();
-  const list = Array.isArray(data?.results) ? data.results : [];
+  const result = await fetchJioSaavnJson<any>(url, { stage: 'searchPlaylistsDirect' });
+  if (!result.ok || !result.data) return [];
+  const list = Array.isArray(result.data?.results) ? result.data.results : [];
   return list.map((p: any) => ({
     id: String(p?.id || ''),
     name: decodeHtml(p?.title || p?.name || 'Playlist'),
@@ -193,12 +194,8 @@ export async function searchPlaylistsDirect(query: string, limit = 12) {
 }
 
 export async function resolveSongByIdDirect(id: string, fallbackTitle?: string, fallbackArtist?: string) {
-  const url = `${JIOSAAVN_API}?__call=song.getDetails&pids=${encodeURIComponent(
-    id
-  )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
-  const res = await fetchJioSaavnRaw(url);
-  if (!res.ok) return null;
-  const data: any = await res.json();
+  const data = await fetchJioSaavnSongDetailsDirect(id, 4200);
+  if (!data) return null;
   const item = Array.isArray(data?.songs) ? data.songs[0] : data?.[id];
   if (!item) return null;
   const enc = item?.more_info?.encrypted_media_url || item?.encrypted_media_url;
@@ -221,9 +218,9 @@ export async function getAlbumByIdDirect(id: string) {
   const url = `${JIOSAAVN_API}?__call=content.getAlbumDetails&albumid=${encodeURIComponent(
     id
   )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
-  const res = await fetchJioSaavnRaw(url);
-  if (!res.ok) return null;
-  const data: any = await res.json();
+  const result = await fetchJioSaavnJson<any>(url, { stage: 'getAlbumByIdDirect' });
+  if (!result.ok || !result.data) return null;
+  const data = result.data;
   const rawSongs = Array.isArray(data?.list) ? data.list : [];
   return {
     details: {
@@ -242,9 +239,9 @@ export async function getPlaylistByIdDirect(id: string) {
   const url = `${JIOSAAVN_API}?__call=playlist.getDetails&listid=${encodeURIComponent(
     id
   )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
-  const res = await fetchJioSaavnRaw(url);
-  if (!res.ok) return null;
-  const data: any = await res.json();
+  const result = await fetchJioSaavnJson<any>(url, { stage: 'getPlaylistByIdDirect' });
+  if (!result.ok || !result.data) return null;
+  const data = result.data;
   const rawSongs = Array.isArray(data?.list) ? data.list : [];
   return {
     details: {
@@ -259,8 +256,22 @@ export async function getPlaylistByIdDirect(id: string) {
   };
 }
 
-async function fetchJioSaavnRaw(url: string, timeoutMs = 4500, retries = 1): Promise<Response> {
-  for (let attempt = 0; attempt <= retries; attempt++) {
+export async function fetchJioSaavnJson<T = any>(
+  url: string,
+  opts: { timeoutMs?: number; retries?: number; stage?: string } = {}
+): Promise<{ ok: boolean; data: T | null; status: number; circuitOpen: boolean }> {
+  const timeoutMs = opts.timeoutMs ?? 4200;
+  const maxRetries = opts.retries ?? 1;
+  const stage = opts.stage || 'fetch';
+
+  if (!jiosaavnCircuitBreaker.canExecute()) {
+    return { ok: false, data: null, status: 503, circuitOpen: true };
+  }
+
+  // Strictly run a single probe in HALF_OPEN mode (no retry loops when probing recovery)
+  const effectiveRetries = jiosaavnCircuitBreaker.getState() === 'HALF_OPEN' ? 0 : maxRetries;
+
+  for (let attempt = 0; attempt <= effectiveRetries; attempt++) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
@@ -268,18 +279,58 @@ async function fetchJioSaavnRaw(url: string, timeoutMs = 4500, retries = 1): Pro
         headers: COMMON_HEADERS,
         ...(controller ? { signal: controller.signal } : {}),
       });
-      if (res.ok || (res.status < 500 && res.status !== 429) || attempt === retries) {
-        return res;
+
+      if (res.status === 429 || res.status >= 500) {
+        jiosaavnCircuitBreaker.recordFailure(`http_${res.status}`);
+        logEdgeError('jiosaavn', stage, `Upstream returned HTTP ${res.status}`, { attempt });
+        if (attempt === effectiveRetries || !jiosaavnCircuitBreaker.canExecute()) {
+          return { ok: false, data: null, status: res.status, circuitOpen: jiosaavnCircuitBreaker.getState() === 'OPEN' };
+        }
+        continue;
       }
-    } catch {
-      if (attempt === retries) {
-        return new Response(null, { status: 504, statusText: 'Upstream timeout' });
+
+      if (!res.ok) {
+        return { ok: false, data: null, status: res.status, circuitOpen: false };
+      }
+
+      const text = await res.text();
+      try {
+        const parsed = JSON.parse(text) as T;
+        jiosaavnCircuitBreaker.recordSuccess();
+        return { ok: true, data: parsed, status: res.status, circuitOpen: false };
+      } catch (parseErr) {
+        jiosaavnCircuitBreaker.recordFailure('invalid_json');
+        logEdgeError('jiosaavn', `${stage}:parse`, parseErr, { preview: text.slice(0, 80) });
+        return { ok: false, data: null, status: 502, circuitOpen: jiosaavnCircuitBreaker.getState() === 'OPEN' };
+      }
+    } catch (err) {
+      jiosaavnCircuitBreaker.recordFailure(err instanceof Error && err.name === 'AbortError' ? 'timeout' : 'network_error');
+      logEdgeError('jiosaavn', stage, err, { attempt });
+      if (attempt === effectiveRetries || !jiosaavnCircuitBreaker.canExecute()) {
+        return { ok: false, data: null, status: 504, circuitOpen: jiosaavnCircuitBreaker.getState() === 'OPEN' };
       }
     } finally {
       if (timer) clearTimeout(timer);
     }
   }
-  return new Response(null, { status: 504, statusText: 'Upstream timeout' });
+  return { ok: false, data: null, status: 504, circuitOpen: jiosaavnCircuitBreaker.getState() === 'OPEN' };
+}
+
+export async function fetchJioSaavnSongDetailsDirect<T = any>(
+  pidsCsv: string,
+  timeoutMs = 3800
+): Promise<T | null> {
+  const cleanPids = String(pidsCsv || '').trim();
+  if (!cleanPids) return null;
+  const url = `${JIOSAAVN_API}?__call=song.getDetails&pids=${encodeURIComponent(
+    cleanPids
+  )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
+  const result = await fetchJioSaavnJson<T>(url, {
+    timeoutMs,
+    retries: 0,
+    stage: 'song.getDetails',
+  });
+  return result.ok ? result.data : null;
 }
 
 export const ALAN_WALKER_TOP_SONGS = [
@@ -910,16 +961,8 @@ async function hydrateArtistSongsAndCoArtists(
 
   if (topIds.length > 0) {
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3800);
-      const sdUrl = `${JIOSAAVN_API}?__call=song.getDetails&pids=${encodeURIComponent(
-        topIds.join(',')
-      )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
-      const sdRes = await fetch(sdUrl, { headers: COMMON_HEADERS, signal: controller.signal }).finally(() =>
-        clearTimeout(timer)
-      );
-      if (sdRes.ok) {
-        const sdData: any = await sdRes.json();
+      const sdData = await fetchJioSaavnSongDetailsDirect<any>(topIds.join(','), 3800);
+      if (sdData) {
         const list = Array.isArray(sdData?.songs) ? sdData.songs : [];
         for (const item of list) {
           const itemId = String(item?.id || '').trim();
@@ -1048,19 +1091,16 @@ export async function getArtistByIdDirect(id: string) {
     };
   }
 
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
   const url = `${JIOSAAVN_API}?__call=artist.getArtistPageDetails&artistId=${encodeURIComponent(
     id
   )}&n_song=50&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
-  const res = await fetch(url, {
-    headers: COMMON_HEADERS,
-    ...(controller ? { signal: controller.signal } : {}),
-  }).finally(() => {
-    if (timer) clearTimeout(timer);
+  const result = await fetchJioSaavnJson<any>(url, {
+    timeoutMs: 5000,
+    retries: 0,
+    stage: 'artist.getArtistPageDetails',
   });
-  if (!res.ok) return null;
-  const data: any = await res.json();
+  if (!result.ok || !result.data) return null;
+  const data = result.data;
   const resolvedArtistId = String(data?.artistId || id);
   const artistName = decodeHtml(data?.name || 'Artist');
   const rawTopSongs = Array.isArray(data?.topSongs) ? data.topSongs : [];
@@ -1158,23 +1198,20 @@ export async function getArtistByIdDirect(id: string) {
 }
 
 export async function getSuggestionsDirect(id: string, limit = 10) {
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 4500) : null;
   try {
     const url = `${JIOSAAVN_API}?__call=reco.getreco&pid=${encodeURIComponent(
       id
     )}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
-    const res = await fetch(url, {
-      headers: COMMON_HEADERS,
-      ...(controller ? { signal: controller.signal } : {}),
+    const result = await fetchJioSaavnJson<any>(url, {
+      timeoutMs: 4500,
+      retries: 0,
+      stage: 'reco.getreco',
     });
-    if (!res.ok) return [];
-    const data: any = await res.json();
-    const list = Array.isArray(data) ? data : [];
+    if (!result.ok || !result.data) return [];
+    const list = Array.isArray(result.data) ? result.data : [];
     return list.slice(0, limit).map((s: any) => mapDirectSong(s));
-  } catch {
+  } catch (err) {
+    logEdgeError('jiosaavn', 'getSuggestionsDirect', err);
     return [];
-  } finally {
-    if (timer) clearTimeout(timer);
   }
 }
