@@ -44,8 +44,10 @@ async function isCustomDomainLiveOnCloudflare(): Promise<boolean> {
 
 function shouldRedirectLegacyPageRequest(req: Request, url: URL): boolean {
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+  // www.travelmoods.sbs canonical 301 is handled at Edge by Cloudflare Zone Redirect Rule.
+  // Keep middleware strictly for travel-moods.pages.dev HTML navigation until Bulk Redirects (B2) is configured.
   const host = url.hostname.toLowerCase();
-  if (host !== 'travel-moods.pages.dev' && host !== 'www.travelmoods.sbs') {
+  if (host !== 'travel-moods.pages.dev') {
     return false;
   }
   if (url.searchParams.get('noredirect') === '1') return false;
@@ -84,13 +86,10 @@ export async function onRequest(context: {
     return context.next();
   }
 
-  const host = url.hostname.toLowerCase();
-  if (host === 'travel-moods.pages.dev') {
-    const forceRedirect = context.env?.FORCE_DOMAIN_REDIRECT === '1';
-    const live = forceRedirect || (await isCustomDomainLiveOnCloudflare());
-    if (!live) {
-      return context.next();
-    }
+  const forceRedirect = context.env?.FORCE_DOMAIN_REDIRECT === '1';
+  const live = forceRedirect || (await isCustomDomainLiveOnCloudflare());
+  if (!live) {
+    return context.next();
   }
 
   const destPath = url.pathname === '/' ? '/music' : url.pathname;
