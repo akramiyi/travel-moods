@@ -107,7 +107,14 @@ export function useDuoSession(opts: {
   const remoteGuardTimerRef = useRef<number | null>(null);
   const clockSamplesRef = useRef<ClockSample[]>([]);
   const clockOffsetMsRef = useRef<number>(0);
-  const lastPlaybackStateRef = useRef<{ isPlaying: boolean; positionMs: number; updatedAtMs: number; trackId: string } | null>(null);
+  const lastPlaybackStateRef = useRef<{
+    isPlaying: boolean;
+    positionMs: number;
+    updatedAtMs: number;
+    trackId: string;
+    origin: 'local' | 'remote';
+  } | null>(null);
+  const lastDriftSeekAtRef = useRef<number>(0);
   const lastChatSentAtRef = useRef<number>(0);
   const lastReactionSentAtRef = useRef<number>(0);
   const lastPersistAtRef = useRef<number>(0);
@@ -342,6 +349,7 @@ export function useDuoSession(opts: {
           positionMs: p.positionMs || 0,
           updatedAtMs: incomingTs,
           trackId: p.track?.id || lastPlaybackStateRef.current?.trackId || '',
+          origin: 'remote',
         };
 
         const actor = p.actorName || 'Partner';
@@ -551,8 +559,10 @@ export function useDuoSession(opts: {
       if (detail.kind === 'position_tick') {
         if (isRemoteApplyingRef.current) return;
         const last = lastPlaybackStateRef.current;
+        // CRITICAL: Never compare your own local clock against partner's clockOffset (causes self-seek loops!)
+        if (!last || last.origin !== 'remote') return;
         const curId = detail.track?.id || activeTrackRef.current?.id || '';
-        if (!last || !last.isPlaying || !detail.isPlaying || !curId || last.trackId !== curId) return;
+        if (!last.isPlaying || !detail.isPlaying || !curId || last.trackId !== curId) return;
         if ((detail.positionMs || 0) <= 0) return;
         if (waitForPartnerRef.current && partnerPresence?.isBuffering) return;
         const estNow = Date.now() + clockOffsetMsRef.current;
@@ -560,6 +570,8 @@ export function useDuoSession(opts: {
         const action = computeDriftAction(detail.positionMs || 0, targetMs);
         setDriftMs(action.deltaMs);
         if (action.kind === 'seek') {
+          if (Date.now() - lastDriftSeekAtRef.current < 10_000) return;
+          lastDriftSeekAtRef.current = Date.now();
           dispatchRemoteCmd({ kind: 'seek', positionMs: action.targetMs });
         } else if (action.kind === 'nudge') {
           dispatchRemoteCmd({ kind: 'rate', rate: action.rate });
@@ -586,6 +598,7 @@ export function useDuoSession(opts: {
         positionMs,
         updatedAtMs,
         trackId: summary?.id || '',
+        origin: 'local',
       };
 
       void ch.send({

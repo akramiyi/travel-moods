@@ -3759,10 +3759,18 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     goToTrack(idx, true);
   };
 
+  const duoSuppressSeekEmitRef = useRef<boolean>(false);
+  const duoSuppressEventsUntilRef = useRef<number>(0);
   const handleSeekSeconds = useCallback(
     (seconds: number) => {
       markSeekingActive();
-      if (Number.isFinite(seconds) && seconds >= 0 && typeof window !== 'undefined') {
+      if (
+        !duoSuppressSeekEmitRef.current &&
+        Date.now() >= duoSuppressEventsUntilRef.current &&
+        Number.isFinite(seconds) &&
+        seconds >= 0 &&
+        typeof window !== 'undefined'
+      ) {
         window.dispatchEvent(
           new CustomEvent('travel-moods-player-duo-event', {
             detail: { kind: 'seek', isPlaying: isPlayingRef.current, positionMs: Math.round(seconds * 1000) },
@@ -4119,6 +4127,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const id = currentTrack?.id || '';
     if (!id || id === 'placeholder' || id === duoPrevTrackIdRef.current) return;
     duoPrevTrackIdRef.current = id;
+    if (Date.now() < duoSuppressEventsUntilRef.current) return;
     window.dispatchEvent(
       new CustomEvent('travel-moods-player-duo-event', {
         detail: {
@@ -4134,6 +4143,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   useEffect(() => {
     if (duoPrevPlayingRef.current === isPlaying) return;
     duoPrevPlayingRef.current = isPlaying;
+    if (Date.now() < duoSuppressEventsUntilRef.current) return;
     window.dispatchEvent(
       new CustomEvent('travel-moods-player-duo-event', {
         detail: {
@@ -4220,12 +4230,21 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       }
 
       if (cmd.kind === 'seek' && typeof cmd.positionMs === 'number') {
-        handleSeekSecondsRef.current(Math.max(0, cmd.positionMs / 1000));
+        duoSuppressSeekEmitRef.current = true;
+        duoSuppressEventsUntilRef.current = Date.now() + 1800;
+        try {
+          handleSeekSecondsRef.current(Math.max(0, cmd.positionMs / 1000));
+        } finally {
+          window.setTimeout(() => {
+            duoSuppressSeekEmitRef.current = false;
+          }, 50);
+        }
         return;
       }
 
       if (cmd.kind === 'play' || cmd.kind === 'pause') {
         const wantPlay = cmd.kind === 'play';
+        duoSuppressEventsUntilRef.current = Date.now() + 1500;
         // Avoid double-triggering playTrackItem while a remote track is still resolving
         if (resolvingTrackIdRef.current) {
           userPausedRef.current = !wantPlay;
@@ -4240,6 +4259,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       }
 
       if (cmd.kind === 'play_track' && cmd.track) {
+        duoSuppressEventsUntilRef.current = Date.now() + 2600;
         const fullTrack: Track = {
           id: cmd.track.id,
           track_id: cmd.track.track_id || cmd.track.id,

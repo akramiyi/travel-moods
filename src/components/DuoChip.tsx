@@ -4,6 +4,7 @@ import { Heart } from 'lucide-react';
 interface DuoChipProps {
   isActive?: boolean;
   isConnected?: boolean;
+  partnerName?: string | null;
   unreadCount?: number;
   variant?: 'mobile' | 'desktop';
   onClick: () => void;
@@ -12,6 +13,7 @@ interface DuoChipProps {
 export const DuoChip: React.FC<DuoChipProps> = ({
   isActive = false,
   isConnected = false,
+  partnerName,
   unreadCount = 0,
   variant = 'mobile',
   onClick,
@@ -23,11 +25,17 @@ export const DuoChip: React.FC<DuoChipProps> = ({
       : 'bg-gradient-to-r from-[#ff4d8d]/25 to-[#1ed760]/25 text-white border border-[#ff4d8d]/55 font-bold'
     : 'bg-[#232323] text-white border border-pink-400/25 hover:bg-[#2c2530] font-semibold';
 
+  const shortPartner = (partnerName || '').trim().split(/\s+/)[0] || '';
+
   return (
     <button
       type="button"
       data-tm-duo-chip="true"
-      aria-label="Boyfriend and Girlfriend Duo Listen Together"
+      aria-label={
+        isActive && partnerName
+          ? `Listening with ${partnerName}`
+          : 'Boyfriend and Girlfriend Duo Listen Together'
+      }
       onClick={onClick}
       className={`${heightCls} rounded-full shrink-0 inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-colors relative [-webkit-tap-highlight-color:transparent] ${idleCls}`}
     >
@@ -37,13 +45,19 @@ export const DuoChip: React.FC<DuoChipProps> = ({
         }`}
         strokeWidth={2.2}
       />
-      <span className="relative h-5 w-[66px] overflow-hidden inline-block text-center leading-5 select-none">
-        <span className="tm-duo-ticker-track">
-          <span className="h-5 leading-5 block whitespace-nowrap">Boyfriend</span>
-          <span className="h-5 leading-5 block whitespace-nowrap text-[#ff8ab4]">Girlfriend</span>
-          <span className="h-5 leading-5 block whitespace-nowrap" aria-hidden="true">Boyfriend</span>
+      {isActive && shortPartner ? (
+        <span className="max-w-[92px] truncate leading-5 whitespace-nowrap">
+          {shortPartner}
         </span>
-      </span>
+      ) : (
+        <span className="relative h-5 w-[66px] overflow-hidden inline-block text-center leading-5 select-none">
+          <span className="tm-duo-ticker-track">
+            <span className="h-5 leading-5 block whitespace-nowrap">Boyfriend</span>
+            <span className="h-5 leading-5 block whitespace-nowrap text-[#ff8ab4]">Girlfriend</span>
+            <span className="h-5 leading-5 block whitespace-nowrap" aria-hidden="true">Boyfriend</span>
+          </span>
+        </span>
+      )}
       {isActive && (
         <span
           aria-hidden="true"

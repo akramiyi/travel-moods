@@ -33,6 +33,7 @@ interface DuoSheetModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentUserId?: string;
+  myDisplayName?: string;
   activeTrack?: Track;
   session: DuoSession | null;
   partnerMember: DuoMember | null;
@@ -75,6 +76,7 @@ export const DuoSheetModal: React.FC<DuoSheetModalProps> = ({
   isOpen,
   onClose,
   currentUserId,
+  myDisplayName,
   activeTrack,
   session,
   partnerMember,
@@ -230,8 +232,14 @@ export const DuoSheetModal: React.FC<DuoSheetModalProps> = ({
                 <Heart className="w-4 h-4 text-[#ff6ea0] fill-[#ff6ea0]" />
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <h2 className="text-[15px] font-bold truncate">Boyfriend ⇅ Girlfriend</h2>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <h2 className="text-[15px] font-bold truncate">
+                    {session && partnerMember?.display_name
+                      ? `${myDisplayName || 'You'} ♥ ${partnerMember.display_name}`
+                      : session
+                        ? `${myDisplayName || 'You'} • Duo Room`
+                        : 'Boyfriend ⇅ Girlfriend'}
+                  </h2>
                   <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#1ed760]/15 text-[#1ed760] text-[10px] font-bold shrink-0">
                     <Lock className="w-2.5 h-2.5" />
                     E2EE

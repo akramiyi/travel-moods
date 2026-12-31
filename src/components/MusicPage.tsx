@@ -5491,6 +5491,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     variant="mobile"
                     isActive={Boolean(duo.session)}
                     isConnected={duo.connectionState === 'connected'}
+                    partnerName={duo.partnerMember?.display_name}
                     unreadCount={duo.unreadCount}
                     onClick={() => setShowDuoSheet(true)}
                   />
@@ -5577,6 +5578,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               variant="desktop"
               isActive={Boolean(duo.session)}
               isConnected={duo.connectionState === 'connected'}
+              partnerName={duo.partnerMember?.display_name}
               unreadCount={duo.unreadCount}
               onClick={() => setShowDuoSheet(true)}
             />
@@ -13549,6 +13551,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             isOpen={showDuoSheet}
             onClose={() => setShowDuoSheet(false)}
             currentUserId={user?.id}
+            myDisplayName={profileDisplayName || username || 'You'}
             activeTrack={activeTrack}
             session={duo.session}
             partnerMember={duo.partnerMember}

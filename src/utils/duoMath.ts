@@ -35,15 +35,15 @@ export function computeClockOffsetMs(samples: ClockSample[]): number {
 
 /**
  * Smooth Spotify Jam-style drift policy:
- * - <= 80ms: ignore (inaudible)
- * - 80..1200ms: pitch-preserving speed nudge (1.015x catch-up / 0.985x slow-down)
- * - > 1200ms: hard seek
+ * - <= 250ms: ignore (inaudible, prevents jitter)
+ * - 250..3000ms: pitch-preserving speed nudge (1.015x catch-up / 0.985x slow-down, never pauses audio)
+ * - > 3000ms: hard seek (with cooldown enforced in caller)
  */
 export function computeDriftAction(localPosMs: number, targetPosMs: number): DriftAction {
   const deltaMs = Math.round(localPosMs - targetPosMs);
   const abs = Math.abs(deltaMs);
-  if (abs <= 80) return { kind: 'ok', deltaMs, rate: 1 };
-  if (abs <= 1200) {
+  if (abs <= 250) return { kind: 'ok', deltaMs, rate: 1 };
+  if (abs <= 3000) {
     return { kind: 'nudge', deltaMs, rate: deltaMs < 0 ? 1.015 : 0.985 };
   }
   return { kind: 'seek', deltaMs, targetMs: Math.max(0, Math.round(targetPosMs)) };
