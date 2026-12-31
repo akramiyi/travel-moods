@@ -12,11 +12,22 @@ export function decodeHtmlEntities(text: unknown): string {
     .replace(/&gt;/g, '>');
 }
 
-export function normalizeCanvasText(value: string): string {
+function stripCanvasTitleNoise(value: string): string {
   return decodeHtmlEntities(value || '')
-    .toLowerCase()
     .replace(/\([^)]*\)/g, ' ')
     .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\s*\|\s*.*$/g, ' ')
+    .replace(
+      /\s+[-–—]\s*(?:from\b|feat\.?|ft\.?|remix|reprise|unplugged|acoustic|lo-?fi|slowed|reverb|trending|version|title track|soundtrack|motion picture|original|official|video|audio|lyrical|full\s+song|female|male|duet).*$/i,
+      ' '
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function normalizeCanvasText(value: string): string {
+  return stripCanvasTitleNoise(value)
+    .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -182,10 +193,7 @@ export async function lookupItunesMusicVideoDetailed(
   artist: string,
   timeoutMs = 4500
 ): Promise<ItunesVideoMatchResult | null> {
-  const cleanTitle = decodeHtmlEntities(title)
-    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const cleanTitle = stripCanvasTitleNoise(title);
   const cleanArtist = decodeHtmlEntities(artist).trim();
   const targetBaseTitle = normalizeCanvasText(title);
   if (!targetBaseTitle) return null;
@@ -193,7 +201,7 @@ export async function lookupItunesMusicVideoDetailed(
   const targetArtists = cleanArtist
     .split(/[,&/]/)
     .map((a) => normalizeCanvasText(a))
-    .filter((a) => a.length >= 3 && a !== 'unknown artist' && a !== 'various artists');
+    .filter((a) => a.length >= 2 && a !== 'unknown artist' && a !== 'various artists');
 
   const artistHint = targetArtists.slice(0, 2).join(' ').trim();
   const hintQuery = `${cleanTitle || targetBaseTitle} ${artistHint}`.trim();

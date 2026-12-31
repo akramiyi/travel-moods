@@ -69,9 +69,14 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
     shouldPlayRef.current = shouldPlay;
   }, [shouldPlay]);
 
+  const lastActiveVideoKeyRef = useRef<string>('');
+  const lastResolvedSrcRef = useRef<string | null>(null);
+
   // Resolve Canvas URL + stream immediately while pre-buffering local MP4 Blob for glitch-free 60fps loops
   useEffect(() => {
     if (!isVisible || !track.id || track.id === 'placeholder') {
+      lastActiveVideoKeyRef.current = '';
+      lastResolvedSrcRef.current = null;
       setCanvasUrl(null);
       setResolvedSrc(null);
       setPendingBlobSrc(null);
@@ -83,11 +88,25 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
       return;
     }
 
+    const activeTrackKey = `${track.id}::${effectiveTrackId || ''}`;
     const syncUrl = getCachedCanvasUrlSync(effectiveTrackId, track.title, track.artist) || null;
     const syncBlob = syncUrl ? getCachedCanvasBlobUrl(syncUrl) : null;
+    const nextImmediateSrc = syncBlob || syncUrl;
+
+    // Prevent metadata updates on the same playing track from wiping the active video back to the poster
+    if (
+      lastActiveVideoKeyRef.current === activeTrackKey &&
+      lastResolvedSrcRef.current &&
+      (!nextImmediateSrc || nextImmediateSrc === lastResolvedSrcRef.current)
+    ) {
+      return;
+    }
+
+    lastActiveVideoKeyRef.current = activeTrackKey;
+    lastResolvedSrcRef.current = nextImmediateSrc;
 
     setCanvasUrl(syncUrl);
-    setResolvedSrc(syncBlob || syncUrl);
+    setResolvedSrc(nextImmediateSrc);
     setPendingBlobSrc(null);
     setIsBlobBacked(Boolean(syncBlob));
     setUsedProxy(false);
@@ -103,6 +122,7 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
 
       const immediateBlob = getCachedCanvasBlobUrl(resolved);
       if (immediateBlob) {
+        lastResolvedSrcRef.current = immediateBlob;
         setResolvedSrc(immediateBlob);
         setPendingBlobSrc(null);
         setIsBlobBacked(true);
@@ -112,26 +132,27 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
       const persistedBlob = await readPersistentCanvasBlobUrl(resolved);
       if (!active) return;
       if (persistedBlob) {
+        lastResolvedSrcRef.current = persistedBlob;
         setResolvedSrc(persistedBlob);
         setPendingBlobSrc(null);
         setIsBlobBacked(true);
         return;
       }
 
-      // Stream remote MP4 immediately (0ms wait — no static poster delay!) while warming local RAM Blob in background
+      // Stream remote MP4 immediately with 100% uncontested bandwidth; warm Cache API silently after 6.5s
+      // for offline/next-open playback without swapping <video src> mid-clip.
+      lastResolvedSrcRef.current = resolved;
       setResolvedSrc(resolved);
       setIsBlobBacked(false);
 
-      const media = await fetchCanvasBlobUrl(resolved, { delayUncachedMs: 120 });
+      const media = await fetchCanvasBlobUrl(resolved, { delayUncachedMs: 6500 });
       if (!active || !media.src || !media.isBlob) return;
       if (!framePaintedRef.current) {
         // First remote frame not painted yet -> upgrade source directly to local Blob
+        lastResolvedSrcRef.current = media.src;
         setResolvedSrc(media.src);
         setPendingBlobSrc(null);
         setIsBlobBacked(true);
-      } else {
-        // Already playing smoothly -> upgrade cleanly at the loop seam onEnded without restarting mid-clip
-        setPendingBlobSrc(media.src);
       }
     };
 
@@ -314,26 +335,19 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
             if (el) markReadyAfterFrame(el);
           }}
           onWaiting={() => {
-            // If progressive remote fallback ever stalls mid-playback, upgrade immediately if Blob is ready else show poster
-            if (!isBlobBacked) {
-              if (pendingBlobSrc) {
-                setResolvedSrc(pendingBlobSrc);
-                setPendingBlobSrc(null);
-                setIsBlobBacked(true);
-              } else {
-                setVideoReady(false);
-              }
-            }
+            // Keep the last painted video frame visible during transient buffering or loop seeks;
+            // never flip videoReady back to false and flash the static poster mid-playback.
           }}
           onError={() => {
-            setVideoReady(false);
             if (!usedProxy && canvasUrl) {
               const proxied = buildProxyStreamUrl(canvasUrl);
               if (proxied && proxied !== activeVideoSrc) {
+                lastResolvedSrcRef.current = proxied;
                 setUsedProxy(true);
                 return;
               }
             }
+            setVideoReady(false);
             setVideoFailed(true);
           }}
           className={`pointer-events-none absolute inset-0 ${className} transition-opacity duration-200 ${

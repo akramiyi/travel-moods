@@ -350,7 +350,7 @@ export function fetchCanvasCached(
       try {
         const res = await fetchWithResilience(url, undefined, {
           retries: 0,
-          timeoutMs: 4500,
+          timeoutMs: 5200,
           trackLatency: false,
         });
         if (res.ok) {
@@ -366,7 +366,7 @@ export function fetchCanvasCached(
     })();
 
     const clientItunesPromise = cleanTitle
-      ? lookupItunesMusicVideoDetailed(cleanTitle, cleanArtist, 3500)
+      ? lookupItunesMusicVideoDetailed(cleanTitle, cleanArtist, 4000)
       : Promise.resolve(null);
 
     // Wait for first non-null URL quickly without stalling behind whichever source returns null
@@ -391,12 +391,12 @@ export function fetchCanvasCached(
           doneOne(null);
           return;
         }
-        // Try fast 720w upgrade within 700ms; if slower, return previewUrl right away so video starts fast
+        // Try fast 720w upgrade within 1800ms; if slower, return previewUrl right away so video starts fast
         if (hit.trackViewUrl) {
           const mobile720Promise = resolve720FromTrackView(hit.trackViewUrl);
           const bounded720 = await Promise.race([
             mobile720Promise,
-            new Promise<null>((r) => window.setTimeout(() => r(null), 700)),
+            new Promise<null>((r) => window.setTimeout(() => r(null), 1800)),
           ]);
           if (bounded720) {
             doneOne(bounded720);
@@ -426,9 +426,12 @@ export function fetchCanvasCached(
 
     canvasUrl = racedUrl;
 
-    setCachedUrl(key, canvasUrl);
+    if (canvasUrl) {
+      setCachedUrl(key, canvasUrl);
+    }
     const now = Date.now();
-    const ttlMs = canvasUrl ? 24 * 60 * 60 * 1000 : MISS_TTL_MS;
+    // Do not poison in-memory or IndexedDB caches with transient null misses.
+    const ttlMs = canvasUrl ? 24 * 60 * 60 * 1000 : 1;
     void idbSet({
       key: idbKey,
       value: canvasUrl,

@@ -198,7 +198,7 @@ export async function resolveCanvasVideo(options: {
       canvasApiBase
         ? resolveFromCanvasApiBase(canvasApiBase, trackId, title, artist)
         : Promise.resolve(null),
-      title ? lookupItunesMusicVideoDetailed(title, artist, 2200) : Promise.resolve(null),
+      title ? lookupItunesMusicVideoDetailed(title, artist, 3000) : Promise.resolve(null),
     ]);
 
     if (jioRes) {
@@ -217,7 +217,7 @@ export async function resolveCanvasVideo(options: {
       const mobile720 = itunesRes.trackViewUrl
         ? await Promise.race([
             resolveMobile720FromApplePage(itunesRes.trackViewUrl),
-            new Promise<null>((resolve) => setTimeout(() => resolve(null), 1100)),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 1800)),
           ])
         : null;
       const result = {
@@ -228,8 +228,7 @@ export async function resolveCanvasVideo(options: {
       return result;
     }
 
-    const empty = { canvasUrl: null, source: null };
-    setCached(key, empty);
-    return empty;
+    // Do not poison L1 cache with transient { canvasUrl: null } misses
+    return { canvasUrl: null, source: null };
   });
 }

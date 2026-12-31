@@ -1336,8 +1336,8 @@ export async function handleCanvasRequest(
       baseTtlSec: config.ttlCanvasSec,
       queryHint: `${title} ${artist}`.trim(),
       tags: ['canvas', ...(trackId ? [`canvas:${trackId}`] : [])],
-      shouldCache: () => true,
-      getTtlOverrideSec: (p: any, defaultTtl) => (p?.canvasUrl ? defaultTtl : 120),
+      // Never cache negative { canvasUrl: null } misses in L1/L2 edge caches
+      shouldCache: (p: any) => Boolean(p?.canvasUrl && typeof p.canvasUrl === 'string'),
       fetcher: async () =>
         Promise.race([
           resolveCanvasVideo({
@@ -1348,7 +1348,7 @@ export async function handleCanvasRequest(
             canvasApiBase: getEnv(env, 'CANVAS_API_BASE'),
           }),
           new Promise<{ canvasUrl: null; source: null }>((resolve) =>
-            setTimeout(() => resolve({ canvasUrl: null, source: null }), 4500)
+            setTimeout(() => resolve({ canvasUrl: null, source: null }), 4800)
           ),
         ]),
     });
