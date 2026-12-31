@@ -144,6 +144,8 @@ export function computeTasteSignature(input: {
   likedGenres?: string[];
   likeCountsByArtist?: Record<string, number>;
   skipCountsByArtist?: Record<string, number>;
+  moodAffinityByName?: Record<string, number>;
+  channelBandit?: Partial<Record<string, { alpha?: number; beta?: number } | undefined>>;
   language?: string;
   mood?: string;
 }): string {
@@ -181,7 +183,37 @@ export function computeTasteSignature(input: {
     .filter(Boolean)
     .sort();
 
-  const canonical = JSON.stringify({ langs, moods, artists, genres, likeTop, skipTop });
+  const moodTop = Object.entries(input.moodAffinityByName || {})
+    .filter(([, v]) => Math.abs(Number(v) || 0) >= 0.8)
+    .sort((a, b) => Math.abs(Number(b[1]) || 0) - Math.abs(Number(a[1]) || 0))
+    .slice(0, 4)
+    .map(([k, v]) => `${k.trim().toLowerCase()}:${Number(v) > 0 ? '+' : '-'}`)
+    .sort();
+
+  let dominantBandit = '';
+  let bestMean = 0;
+  for (const [ch, arm] of Object.entries(input.channelBandit || {})) {
+    const a = Number(arm?.alpha || 0);
+    const b = Number(arm?.beta || 0);
+    if (a + b <= 0) continue;
+    const mean = a / (a + b);
+    if (mean > bestMean) {
+      bestMean = mean;
+      dominantBandit = ch;
+    }
+  }
+
+  const canonical = JSON.stringify({
+    v: 'v2',
+    langs,
+    moods,
+    artists,
+    genres,
+    likeTop,
+    skipTop,
+    moodTop,
+    dominantBandit,
+  });
   return fnv1aHex(canonical);
 }
 
