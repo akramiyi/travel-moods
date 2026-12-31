@@ -57,6 +57,7 @@ import { ArtistLinks } from './ArtistLinks';
 import { MiniMarqueeText } from './MiniMarqueeText';
 import { useCoverPalette } from '../utils/coverColor';
 import { AudioOutputIcon } from './AudioOutputSheet';
+import { SleepTimerSheet } from './SleepTimerSheet';
 import type { AudioOutputDeviceInfo } from '../utils/audioOutput';
 import { triggerHaptic } from '../utils/haptics';
 
@@ -146,6 +147,7 @@ interface NowPlayingModalProps {
   onSetSleepTimer: (minutes: number) => void;
   onToggleLike: (track: Track) => void;
   onOpenQueue: () => void;
+  onOpenSleepTimer?: () => void;
   audioOutput?: AudioOutputDeviceInfo;
   onOpenAudioOutput?: () => void;
 }
@@ -186,6 +188,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   onSetSleepTimer,
   onToggleLike,
   onOpenQueue,
+  onOpenSleepTimer,
   audioOutput = { name: 'This phone', type: 'speaker', isExternal: false },
   onOpenAudioOutput,
 }) => {
@@ -265,8 +268,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   });
   const [showMoreSheet, setShowMoreSheet] = useState(false);
   const [showSleepOptions, setShowSleepOptions] = useState(false);
-  const [sleepSheetDragY, setSleepSheetDragY] = useState(0);
-  const sleepTouchStartYRef = useRef<number | null>(null);
   const [showEqOptions, setShowEqOptions] = useState(false);
   const [showShareOptions, setShowShareOptions] = useState(false);
   const [showAllCredits, setShowAllCredits] = useState(false);
@@ -1291,7 +1292,14 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setShowSleepOptions((p) => !p)}
+                onClick={() => {
+                  triggerHaptic('light');
+                  if (onOpenSleepTimer) {
+                    onOpenSleepTimer();
+                  } else {
+                    setShowSleepOptions((p) => !p);
+                  }
+                }}
                 aria-label="Sleep Timer"
                 className={`relative p-2 rounded-full cursor-pointer transition-colors ${
                   sleepTimerDisplay ? 'text-[#1ed760]' : 'text-white/85 hover:text-white'
@@ -1369,7 +1377,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    onClose();
+                    triggerHaptic('light');
                     onOpenQueue();
                   }}
                   aria-label="Open Queue"
@@ -2034,100 +2042,14 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         </div>
       )}
 
-      {/* Spotify-Style Slide-Up Sleep Timer Bottom Sheet (Pic 2) */}
-      {showSleepOptions && (
-        <div
-          data-no-sheet-drag
-          data-tm-sleep-sheet-backdrop="true"
-          onClick={() => {
-            setShowSleepOptions(false);
-            setSleepSheetDragY(0);
-          }}
-          className="fixed inset-0 z-[95] bg-black/65 flex flex-col justify-end items-center animate-tm-backdrop-fade"
-        >
-          <div
-            data-tm-sleep-sheet="true"
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              transform: sleepSheetDragY > 0 ? `translate3d(0, ${sleepSheetDragY}px, 0)` : undefined,
-              transition: sleepSheetDragY > 0 ? 'none' : undefined,
-            }}
-            className="w-full max-w-lg rounded-t-2xl bg-[#1f1f1f] text-white shadow-2xl overflow-hidden pb-[max(1.25rem,var(--tm-safe-bottom))] animate-tm-saved-sheet-up"
-          >
-            {/* Drag handle pill (drag down to dismiss) */}
-            <div
-              onTouchStart={(e) => {
-                sleepTouchStartYRef.current = e.touches[0]?.clientY ?? null;
-              }}
-              onTouchMove={(e) => {
-                if (sleepTouchStartYRef.current === null) return;
-                const dy = (e.touches[0]?.clientY ?? sleepTouchStartYRef.current) - sleepTouchStartYRef.current;
-                if (dy > 0) setSleepSheetDragY(Math.min(240, dy));
-              }}
-              onTouchEnd={() => {
-                if (sleepSheetDragY > 65) {
-                  setShowSleepOptions(false);
-                }
-                setSleepSheetDragY(0);
-                sleepTouchStartYRef.current = null;
-              }}
-              className="w-full pt-2.5 pb-1 flex justify-center touch-none cursor-grab active:cursor-grabbing"
-            >
-              <span className="w-9 h-1 rounded-full bg-white/30" />
-            </div>
-
-            <div className="px-5 pt-2 pb-3.5 border-b border-white/[0.08]">
-              <h3 className="text-[15px] font-bold text-white text-center">Sleep timer</h3>
-            </div>
-
-            <div className="py-1.5">
-              {[
-                { label: '5 minutes', mins: 5 },
-                { label: '10 minutes', mins: 10 },
-                { label: '15 minutes', mins: 15 },
-                { label: '30 minutes', mins: 30 },
-                { label: '45 minutes', mins: 45 },
-                { label: '1 hour', mins: 60 },
-                { label: 'End of track', mins: -1 },
-              ].map((opt) => {
-                const isEndSelected = opt.mins === -1 && sleepTimerDisplay === 'End';
-                return (
-                  <button
-                    key={opt.label}
-                    type="button"
-                    onClick={() => {
-                      triggerHaptic('light');
-                      onSetSleepTimer(opt.mins);
-                      setShowSleepOptions(false);
-                      setSleepSheetDragY(0);
-                    }}
-                    className={`w-full px-5 py-3.5 text-left text-[15px] font-medium flex items-center justify-between hover:bg-white/[0.07] active:bg-white/10 transition-colors cursor-pointer ${
-                      isEndSelected ? 'text-[#1ed760]' : 'text-white'
-                    }`}
-                  >
-                    <span>{opt.label}</span>
-                    {isEndSelected && <Check className="w-4 h-4 text-[#1ed760]" />}
-                  </button>
-                );
-              })}
-
-              {Boolean(sleepTimerDisplay) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic('light');
-                    onSetSleepTimer(0);
-                    setShowSleepOptions(false);
-                    setSleepSheetDragY(0);
-                  }}
-                  className="w-full px-5 py-3.5 text-left text-[15px] font-semibold text-[#1ed760] hover:bg-white/[0.07] active:bg-white/10 transition-colors cursor-pointer border-t border-white/[0.06] mt-1"
-                >
-                  Turn off timer ({sleepTimerDisplay === 'End' ? 'End of track' : sleepTimerDisplay})
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+      {/* Spotify-Style Slide-Up Sleep Timer Bottom Sheet (fallback if parent doesn't supply shared SleepTimerSheet) */}
+      {!onOpenSleepTimer && (
+        <SleepTimerSheet
+          isOpen={showSleepOptions}
+          onClose={() => setShowSleepOptions(false)}
+          sleepTimerDisplay={sleepTimerDisplay}
+          onSelectTimer={onSetSleepTimer}
+        />
       )}
     </div>
   );

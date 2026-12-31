@@ -1,12 +1,16 @@
-import React from 'react';
-import { Headphones, Smartphone, Bluetooth, Settings, Volume2, VolumeX, X } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Headphones, Smartphone, Bluetooth, Volume2, VolumeX } from 'lucide-react';
+import { Track } from '../types';
 import { isNativeQueueAvailable } from '../utils/capacitorAudio';
 import { openSystemAudioOutputPicker, type AudioOutputDeviceInfo } from '../utils/audioOutput';
+import { triggerHaptic } from '../utils/haptics';
 
 interface AudioOutputSheetProps {
   isOpen: boolean;
   onClose: () => void;
   device: AudioOutputDeviceInfo;
+  currentTrack?: Track;
+  eqPresetLabel?: string;
   volume: number;
   isMuted: boolean;
   onChangeVolume: (val: number) => void;
@@ -43,88 +47,139 @@ export const AudioOutputSheet: React.FC<AudioOutputSheetProps> = ({
   isOpen,
   onClose,
   device,
+  currentTrack,
+  eqPresetLabel,
   volume,
   isMuted,
   onChangeVolume,
   onToggleMute,
 }) => {
+  const [dragY, setDragY] = useState(0);
+  const startYRef = useRef<number | null>(null);
+  const [webBtHint, setWebBtHint] = useState<string | null>(null);
+
   if (!isOpen) return null;
+
+  const dismiss = () => {
+    setDragY(0);
+    setWebBtHint(null);
+    startYRef.current = null;
+    onClose();
+  };
+
+  const badgeText = !eqPresetLabel || eqPresetLabel.toLowerCase() === 'flat' ? 'Normal' : eqPresetLabel;
+  const activeSubtitle =
+    currentTrack && currentTrack.id !== 'placeholder'
+      ? `${currentTrack.title} \u2013 ${currentTrack.artist}`
+      : device.isExternal
+      ? `Connected to ${device.name}`
+      : 'Ready to play';
+
+  const handleFindBluetooth = async () => {
+    triggerHaptic('light');
+    if (isNativeQueueAvailable()) {
+      await openSystemAudioOutputPicker();
+      dismiss();
+      return;
+    }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.mediaDevices?.enumerateDevices) {
+        await navigator.mediaDevices.enumerateDevices();
+      }
+    } catch {
+      // Ignore permission restriction
+    }
+    setWebBtHint('Connect Bluetooth headphones in your device settings to switch output.');
+  };
 
   return (
     <div
-      className="fixed inset-0 z-[220] bg-black/70 flex items-end md:items-center justify-center p-0 md:p-4"
-      onClick={onClose}
+      data-no-sheet-drag
+      data-tm-connect-backdrop="true"
+      onClick={dismiss}
+      className="fixed inset-0 z-[220] bg-black/65 flex flex-col justify-end md:justify-center items-center animate-tm-backdrop-fade"
     >
       <div
+        data-tm-connect-sheet="true"
         onClick={(e) => e.stopPropagation()}
-        className="w-full md:max-w-sm bg-[#1f1f1f] text-white rounded-t-2xl md:rounded-2xl border border-white/10 shadow-2xl overflow-hidden animate-tm-saved-sheet-up"
+        style={{
+          transform: dragY > 0 ? `translate3d(0, ${dragY}px, 0)` : undefined,
+          transition: dragY > 0 ? 'none' : undefined,
+        }}
+        className="w-full max-w-lg md:max-w-sm min-h-[58vh] md:min-h-[400px] bg-[#191919] text-white rounded-t-[20px] md:rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-tm-saved-sheet-up pb-[max(1.25rem,var(--tm-safe-bottom))]"
       >
-        <div className="md:hidden w-full pt-2.5 pb-1 flex justify-center">
-          <span className="w-10 h-1 rounded-full bg-white/30" />
+        {/* Drag handle pill */}
+        <div
+          onTouchStart={(e) => {
+            startYRef.current = e.touches[0]?.clientY ?? null;
+          }}
+          onTouchMove={(e) => {
+            if (startYRef.current === null) return;
+            const dy = (e.touches[0]?.clientY ?? startYRef.current) - startYRef.current;
+            if (dy > 0) setDragY(Math.min(260, dy));
+          }}
+          onTouchEnd={() => {
+            if (dragY > 65) dismiss();
+            else {
+              setDragY(0);
+              startYRef.current = null;
+            }
+          }}
+          className="md:hidden w-full pt-2.5 pb-1 flex justify-center shrink-0 touch-none cursor-grab active:cursor-grabbing"
+        >
+          <span className="w-9 h-1 rounded-full bg-white/30" />
         </div>
 
-        <div className="px-5 pt-3 pb-3.5 flex items-center justify-between border-b border-white/10">
-          <div className="flex items-center gap-2.5">
-            {device.isExternal ? (
-              <Headphones className="w-5 h-5 text-[#1ed760]" />
-            ) : (
-              <Smartphone className="w-5 h-5 text-[#1ed760]" />
-            )}
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-white/60">
-                Current output
-              </p>
-              <h3 className="text-base font-bold text-[#1ed760] leading-tight">
-                {device.name}
-              </h3>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close audio output sheet"
-            className="p-1.5 rounded-full text-white/70 hover:text-white hover:bg-white/10 cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+        {/* Connect Title (Exact Spotify Pic 4) */}
+        <div className="px-5 pt-2 pb-3.5 shrink-0">
+          <h3 className="text-[21px] font-bold text-white tracking-tight">Connect</h3>
         </div>
 
-        <div className="p-5 space-y-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-          <div className="rounded-xl bg-white/[0.06] border border-white/10 px-4 py-3 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              {device.type === 'bluetooth' ? (
-                <Bluetooth className="w-5 h-5 text-[#1ed760] shrink-0" />
-              ) : device.type === 'wired' ? (
-                <Headphones className="w-5 h-5 text-[#1ed760] shrink-0" />
-              ) : (
-                <Smartphone className="w-5 h-5 text-[#1ed760] shrink-0" />
-              )}
-              <div className="min-w-0">
-                <p className="text-sm font-bold text-white truncate">{device.name}</p>
-                <p className="text-xs text-[#1ed760]">
-                  {device.type === 'bluetooth'
-                    ? 'Listening via Bluetooth'
-                    : device.type === 'wired'
-                    ? 'Listening via wired headphones'
-                    : 'Playing on device speaker'}
-                </p>
+        {/* Active Output Card (Exact Spotify Pic 4) */}
+        <div className="px-4 flex-1 flex flex-col">
+          <div className="rounded-xl bg-[#282828] px-4 py-4 flex items-center justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <span className="text-[20px] font-bold text-white leading-tight truncate">
+                  {device.name}
+                </span>
+                <span className="px-2 py-0.5 rounded bg-white/10 text-[11px] font-semibold text-white/85 shrink-0">
+                  {badgeText}
+                </span>
               </div>
+              <p className="text-[13px] font-medium text-[#1ed760] truncate mt-1.5">
+                {activeSubtitle}
+              </p>
             </div>
-            <span className="w-2.5 h-2.5 rounded-full bg-[#1ed760] shadow-[0_0_8px_#1ed760] shrink-0" />
+
+            <div className="shrink-0 text-[#1ed760]">
+              {device.isExternal ? (
+                <Headphones className="w-7 h-7" strokeWidth={2.1} aria-hidden="true" />
+              ) : (
+                <Smartphone className="w-7 h-7" strokeWidth={2.1} aria-hidden="true" />
+              )}
+            </div>
           </div>
 
-          <div className="flex items-center gap-3 px-1">
+          <p className="px-1 mt-3.5 text-[13px] text-[#b3b3b3]">
+            {device.isExternal
+              ? `Connected via ${device.type === 'bluetooth' ? 'Bluetooth audio' : 'Wired audio'}`
+              : 'No devices found on this network'}
+          </p>
+
+          {webBtHint && (
+            <p className="px-1 mt-2 text-[12px] text-[#1ed760]">{webBtHint}</p>
+          )}
+
+          {/* Desktop web volume slider kept neatly hidden on mobile UI */}
+          <div className="hidden md:flex items-center gap-3 px-1 mt-auto pt-4">
             <button
               type="button"
               onClick={onToggleMute}
               aria-label={isMuted ? 'Unmute' : 'Mute'}
               className="text-white/80 hover:text-white cursor-pointer"
             >
-              {isMuted || volume === 0 ? (
-                <VolumeX className="w-5 h-5" />
-              ) : (
-                <Volume2 className="w-5 h-5" />
-              )}
+              {isMuted || volume === 0 ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
             </button>
             <input
               type="range"
@@ -137,20 +192,21 @@ export const AudioOutputSheet: React.FC<AudioOutputSheetProps> = ({
               className="w-full accent-[#1ed760] h-1.5 cursor-pointer"
             />
           </div>
+        </div>
 
-          {isNativeQueueAvailable() && (
-            <button
-              type="button"
-              onClick={() => {
-                void openSystemAudioOutputPicker();
-                onClose();
-              }}
-              className="w-full py-2.5 px-4 rounded-full bg-white text-black font-bold text-sm flex items-center justify-center gap-2 hover:brightness-95 active:scale-[0.98] transition-all cursor-pointer"
-            >
-              <Settings className="w-4 h-4" />
-              Switch Bluetooth / Audio Device
-            </button>
-          )}
+        {/* Bottom Pinned Find Bluetooth Devices Card (Exact Spotify Pic 4) */}
+        <div className="px-4 pt-4 shrink-0">
+          <button
+            type="button"
+            data-tm-connect-find-bt="true"
+            onClick={() => {
+              void handleFindBluetooth();
+            }}
+            className="w-full rounded-xl bg-[#282828] hover:bg-[#323232] active:scale-[0.99] transition-all py-3.5 flex flex-col items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Bluetooth className="w-5 h-5 text-white" strokeWidth={2.1} />
+            <span className="text-[12px] font-semibold text-white">Find Bluetooth devices</span>
+          </button>
         </div>
       </div>
     </div>

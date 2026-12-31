@@ -24,6 +24,8 @@ import {
   getUserTasteFromStorage,
 } from '../utils/recommendationFeedback';
 import { AudioOutputSheet, AudioOutputIcon } from './AudioOutputSheet';
+import { QueueBottomSheet } from './QueueBottomSheet';
+import { SleepTimerSheet } from './SleepTimerSheet';
 import { useAudioOutputDevice } from '../utils/audioOutput';
 import { triggerHaptic } from '../utils/haptics';
 import {
@@ -374,6 +376,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   } | null>(null);
   const [savePickerTrack, setSavePickerTrack] = useState<Track | null>(null);
   const [showAudioOutputSheet, setShowAudioOutputSheet] = useState(false);
+  const [showSpotifyQueue, setShowSpotifyQueue] = useState(false);
+  const [showSleepSheet, setShowSleepSheet] = useState(false);
   const audioOutput = useAudioOutputDevice();
   const [showRecoBanner, setShowRecoBanner] = useState(false);
   const recoBannerTimerRef = useRef<number | null>(null);
@@ -1789,6 +1793,38 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       void enqueueNextTracksIncrementally(idx, nativeQueueSessionTokenRef.current, true);
     }
   }, [enqueueNextTracksIncrementally]);
+
+  const handleMoveQueueTrack = useCallback(
+    (fromIdx: number, toIdx: number) => {
+      const list = [...(currentPlaylistRef.current || [])];
+      if (
+        fromIdx < 0 ||
+        toIdx < 0 ||
+        fromIdx >= list.length ||
+        toIdx >= list.length ||
+        fromIdx === toIdx
+      ) {
+        return;
+      }
+      const activeIdx = currentTrackIndexRef.current;
+      if (fromIdx === activeIdx || toIdx === activeIdx) return;
+      const [moved] = list.splice(fromIdx, 1);
+      list.splice(toIdx, 0, moved);
+      let nextActiveIdx = activeIdx;
+      if (fromIdx < activeIdx && toIdx >= activeIdx) nextActiveIdx -= 1;
+      else if (fromIdx > activeIdx && toIdx <= activeIdx) nextActiveIdx += 1;
+
+      currentPlaylistRef.current = list;
+      setCurrentPlaylist(list);
+      currentTrackIndexRef.current = nextActiveIdx;
+      setCurrentTrackIndex(nextActiveIdx);
+
+      if (nativeQueueActiveRef.current) {
+        void enqueueNextTracksIncrementally(nextActiveIdx, nativeQueueSessionTokenRef.current, true);
+      }
+    },
+    [enqueueNextTracksIncrementally]
+  );
 
   useEffect(() => {
     reRankUpcomingQueueRef.current = reRankUpcomingQueue;
@@ -5676,9 +5712,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             <button
               type="button"
               aria-label="Toggle queue"
-              onClick={() => setShowTracklist((prev) => !prev)}
+              onClick={() => {
+                if (isMusicPage) {
+                  setShowSpotifyQueue((prev) => !prev);
+                } else {
+                  setShowTracklist((prev) => !prev);
+                }
+              }}
               className={`p-2 rounded-full cursor-pointer transition-colors ${
-                showTracklist ? 'text-[#1ed760]' : 'text-[#b3b3b3] hover:text-white'
+                (isMusicPage ? showSpotifyQueue : showTracklist)
+                  ? 'text-[#1ed760]'
+                  : 'text-[#b3b3b3] hover:text-white'
               }`}
               title="Queue"
             >
@@ -5687,7 +5731,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             <button
               type="button"
               aria-label="Sleep timer"
-              onClick={() => setShowSleepMenu((prev) => !prev)}
+              onClick={() => {
+                if (isMusicPage) {
+                  setShowSleepSheet((prev) => !prev);
+                } else {
+                  setShowSleepMenu((prev) => !prev);
+                }
+              }}
               className={`p-2 rounded-full cursor-pointer transition-colors ${
                 sleepTimer ? 'text-[#1ed760]' : 'text-[#b3b3b3] hover:text-white'
               }`}
@@ -6178,14 +6228,42 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         }}
       />
 
+      <QueueBottomSheet
+        isOpen={showSpotifyQueue}
+        onClose={() => setShowSpotifyQueue(false)}
+        currentTrack={currentTrack}
+        playlist={currentPlaylist}
+        currentTrackIndex={currentTrackIndex}
+        playlistName={currentPlaylistName}
+        isPlaying={isPlaying}
+        isBuffering={isBuffering}
+        isShuffle={isShuffle}
+        repeatMode={repeatMode}
+        sleepTimerDisplay={sleepTimerDisplay}
+        onTogglePlay={() => handlePlayPause()}
+        onSelectTrack={(idx) => handleSelectTrack(idx)}
+        onMoveTrack={handleMoveQueueTrack}
+        onToggleShuffle={() => setIsShuffle((p) => !p)}
+        onOpenSleepTimer={() => setShowSleepSheet(true)}
+      />
+
       <AudioOutputSheet
         isOpen={showAudioOutputSheet}
         onClose={() => setShowAudioOutputSheet(false)}
         device={audioOutput}
+        currentTrack={currentTrack}
+        eqPresetLabel={EQ_PRESETS[eqPreset]?.label}
         volume={volume}
         isMuted={isMuted}
         onChangeVolume={(val) => applyVolume(val, val <= 0)}
         onToggleMute={() => applyVolume(volume > 0 ? volume : 1, !isMuted)}
+      />
+
+      <SleepTimerSheet
+        isOpen={showSleepSheet}
+        onClose={() => setShowSleepSheet(false)}
+        sleepTimerDisplay={sleepTimerDisplay}
+        onSelectTimer={(mins) => startSleepTimer(mins)}
       />
 
       <NowPlayingModal
@@ -6265,9 +6343,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         onSetSleepTimer={(mins) => startSleepTimer(mins)}
         onToggleLike={toggleLikeTrack}
         onOpenQueue={() => {
-          setShowTracklist(true);
-          setShowMyQueue(true);
+          const list = currentPlaylistRef.current || [];
+          const idx = currentTrackIndexRef.current;
+          const active = activeAudioOverride || list[idx];
+          if (list.length - idx <= 3 && active?.track_id) {
+            void fetchAndAppendRecommendations(active, 10);
+          }
+          setShowSpotifyQueue(true);
         }}
+        onOpenSleepTimer={() => setShowSleepSheet(true)}
         audioOutput={audioOutput}
         onOpenAudioOutput={() => setShowAudioOutputSheet(true)}
       />
