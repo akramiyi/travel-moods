@@ -4123,17 +4123,22 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const duoPrevPlayingRef = useRef<boolean | null>(null);
   const duoPrevBufRef = useRef<boolean>(false);
 
+  const duoLastRemoteTrackIdRef = useRef<string>('');
   useEffect(() => {
     const id = currentTrack?.id || '';
     if (!id || id === 'placeholder' || id === duoPrevTrackIdRef.current) return;
     duoPrevTrackIdRef.current = id;
-    if (Date.now() < duoSuppressEventsUntilRef.current) return;
+    if (duoLastRemoteTrackIdRef.current === id && Date.now() < duoSuppressEventsUntilRef.current) {
+      return;
+    }
+    duoLastRemoteTrackIdRef.current = '';
+    const intendedPlaying = !userPausedRef.current;
     window.dispatchEvent(
       new CustomEvent('travel-moods-player-duo-event', {
         detail: {
           kind: 'track',
           track: currentTrack,
-          isPlaying: isPlayingRef.current,
+          isPlaying: intendedPlaying,
           positionMs: Math.round((currentTimeRef.current || 0) * 1000),
         },
       })
@@ -4245,12 +4250,24 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (cmd.kind === 'play' || cmd.kind === 'pause') {
         const wantPlay = cmd.kind === 'play';
         duoSuppressEventsUntilRef.current = Date.now() + 1500;
-        // Avoid double-triggering playTrackItem while a remote track is still resolving
+        userPausedRef.current = !wantPlay;
+        userPlayIntentRef.current = { intent: wantPlay ? 'playing' : 'paused', setAt: Date.now() };
+        // Ensure native/HTML5 audio explicitly matches desired play/pause even right after a paused track load
         if (resolvingTrackIdRef.current) {
-          userPausedRef.current = !wantPlay;
-          userPlayIntentRef.current = { intent: wantPlay ? 'playing' : 'paused', setAt: Date.now() };
           setPlayingStateSynced(wantPlay);
           return;
+        }
+        if (wantPlay) {
+          if (nativeQueueActiveRef.current && lastAudioUrlRef.current) {
+            nativeQueuePlay();
+            setPlayingStateSynced(true);
+            return;
+          }
+          if (nativeAudioRef.current && nativeAudioRef.current.src && nativeAudioRef.current.paused) {
+            nativeAudioRef.current.play().catch(() => {});
+            setPlayingStateSynced(true);
+            return;
+          }
         }
         if (isPlayingRef.current !== wantPlay) {
           handleTogglePlayRef.current();
@@ -4260,6 +4277,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       if (cmd.kind === 'play_track' && cmd.track) {
         duoSuppressEventsUntilRef.current = Date.now() + 2600;
+        duoLastRemoteTrackIdRef.current = cmd.track.id;
         const fullTrack: Track = {
           id: cmd.track.id,
           track_id: cmd.track.track_id || cmd.track.id,
