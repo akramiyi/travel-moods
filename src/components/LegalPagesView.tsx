@@ -9,7 +9,8 @@ interface LegalPagesViewProps {
   onBackToApp: () => void;
 }
 
-const CONTACT_EMAIL = 'meakramiyi@gmail.com';
+const CONTACT_EMAIL = 'zyanbhaiiyi@gmail.com';
+const DEVELOPER_NAME = 'Akram Ansari';
 const EFFECTIVE_DATE = 'December 31, 2026';
 
 export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
@@ -93,7 +94,7 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
                 Travel Moods Privacy Policy
               </h1>
               <p className="text-xs text-[#a7a7a7]">
-                Effective Date: {EFFECTIVE_DATE} • Domain: https://travelmoods.sbs
+                Effective Date: {EFFECTIVE_DATE} • Developer: {DEVELOPER_NAME} • Domain: https://travelmoods.sbs
               </p>
             </div>
 
@@ -159,7 +160,7 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
                 Travel Moods Terms of Service
               </h1>
               <p className="text-xs text-[#a7a7a7]">
-                Effective Date: {EFFECTIVE_DATE} • Service: https://travelmoods.sbs
+                Effective Date: {EFFECTIVE_DATE} • Developer: {DEVELOPER_NAME} • Service: https://travelmoods.sbs
               </p>
             </div>
 
@@ -208,7 +209,7 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
                 DMCA &amp; Copyright Takedown Policy
               </h1>
               <p className="text-xs text-[#a7a7a7]">
-                Effective Date: {EFFECTIVE_DATE} • Agent Contact: {CONTACT_EMAIL}
+                Effective Date: {EFFECTIVE_DATE} • Developer &amp; Agent: {DEVELOPER_NAME} ({CONTACT_EMAIL})
               </p>
             </div>
 
@@ -253,7 +254,7 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
         )}
 
         <footer className="pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs text-[#9c9c9c]">
-          <span>© 2026 Travel Moods • https://travelmoods.sbs</span>
+          <span>© 2026 Travel Moods by {DEVELOPER_NAME} • https://travelmoods.sbs</span>
           <div className="flex flex-wrap items-center gap-4">
             <a
               href="/privacy"
