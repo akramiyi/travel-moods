@@ -527,6 +527,33 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     }, 220);
   }, [onClose, sheetAnimState]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onCloseSubModal = (e: Event) => {
+      if (showShareOptions) {
+        setShowShareOptions(false);
+        e.preventDefault();
+        return;
+      }
+      if (showMoreSheet) {
+        setShowMoreSheet(false);
+        e.preventDefault();
+        return;
+      }
+      if (showSleepOptions) {
+        setShowSleepOptions(false);
+        e.preventDefault();
+        return;
+      }
+      if (showFullLyrics) {
+        setShowFullLyrics(false);
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('travel-moods-close-np-submodal', onCloseSubModal);
+    return () => window.removeEventListener('travel-moods-close-np-submodal', onCloseSubModal);
+  }, [isOpen, showShareOptions, showMoreSheet, showSleepOptions, showFullLyrics]);
+
   // Native non-passive touch gestures: Pull-down dismiss + smooth 3-slide poster swipe
   useEffect(() => {
     const el = sheetRef.current;

@@ -635,6 +635,21 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         e.preventDefault();
         return;
       }
+      if (showSleepSheet) {
+        setShowSleepSheet(false);
+        e.preventDefault();
+        return;
+      }
+      if (showAudioOutputSheet) {
+        setShowAudioOutputSheet(false);
+        e.preventDefault();
+        return;
+      }
+      if (showSpotifyQueue) {
+        setShowSpotifyQueue(false);
+        e.preventDefault();
+        return;
+      }
       if (showSleepMenu) {
         setShowSleepMenu(false);
         e.preventDefault();
@@ -656,13 +671,27 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         return;
       }
       if (showNowPlaying) {
-        setShowNowPlaying(false);
+        const subEv = new CustomEvent('travel-moods-close-np-submodal', { cancelable: true });
+        window.dispatchEvent(subEv);
+        if (!subEv.defaultPrevented) {
+          setShowNowPlaying(false);
+        }
         e.preventDefault();
       }
     };
     window.addEventListener('travel-moods-close-top-modal', onCloseTopModal);
     return () => window.removeEventListener('travel-moods-close-top-modal', onCloseTopModal);
-  }, [savePickerTrack, showSleepMenu, showEqMenu, showBgInfo, showLyrics, showNowPlaying]);
+  }, [
+    savePickerTrack,
+    showSleepSheet,
+    showAudioOutputSheet,
+    showSpotifyQueue,
+    showSleepMenu,
+    showEqMenu,
+    showBgInfo,
+    showLyrics,
+    showNowPlaying,
+  ]);
   const [volume, setVolume] = useState<number>(1);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const volumeRef = useRef<number>(1);
