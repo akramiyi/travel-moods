@@ -96,6 +96,9 @@ export const MoodMixSelector: React.FC<MoodMixSelectorProps> = ({ onPlaylistGene
 
       if (!response.ok) {
         const errBody = await response.json().catch(() => ({}));
+        if (response.status === 401) {
+          throw new Error('SIGN_IN_REQUIRED');
+        }
         throw new Error(errBody.error || `Server error (${response.status})`);
       }
 
@@ -111,9 +114,12 @@ export const MoodMixSelector: React.FC<MoodMixSelectorProps> = ({ onPlaylistGene
       // Do NOT keep the failed mood highlighted as active and do NOT interrupt current music
       setActiveMood(null);
       setFailedMood({ id: moodId, label: moodLabel });
-      const msg = err?.message?.includes('Missing API keys')
-        ? 'AI Mood Mix requires server API keys. Your current song is still playing.'
-        : 'AI Mood Mix is temporarily unavailable. Your current song is still playing.';
+      const msg =
+        err?.message === 'SIGN_IN_REQUIRED'
+          ? 'Sign in to generate AI Mood Mixes, or tap the curated mix below.'
+          : err?.message?.includes('Missing API keys')
+            ? 'AI Mood Mix requires server API keys. Your current song is still playing.'
+            : 'AI Mood Mix is temporarily unavailable. Your current song is still playing.';
       setErrorMsg(msg);
     } finally {
       setIsLoading(false);

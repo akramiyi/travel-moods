@@ -80,7 +80,60 @@ const CORS_HEADERS: Record<string, string> = {
 
 const MOOD_RATE_WINDOW_MS = 5 * 60 * 1000;
 const MOOD_RATE_MAX_REQ = 15;
+const MOOD_USER_RATE_MAX_REQ = 8;
+const ADMIN_RATE_WINDOW_MS = 60 * 1000;
+const ADMIN_RATE_MAX_REQ = 10;
 const moodRateBuckets = new Map<string, { count: number; resetAt: number }>();
+const moodUserRateBuckets = new Map<string, { count: number; resetAt: number }>();
+const adminRateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function getClientIp(req: Request): string {
+  return (
+    req.headers.get('cf-connecting-ip') ||
+    req.headers.get('x-forwarded-for')?.split(',')[0] ||
+    'unknown'
+  ).trim();
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  const len = Math.max(ab.length, bb.length);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+function checkBucketRateLimit(
+  buckets: Map<string, { count: number; resetAt: number }>,
+  key: string,
+  maxReq: number,
+  windowMs: number,
+  now = Date.now()
+): boolean {
+  for (const [k, v] of buckets.entries()) {
+    if (now > v.resetAt) buckets.delete(k);
+  }
+  while (buckets.size > 400) {
+    const oldest = buckets.keys().next().value;
+    if (!oldest) break;
+    buckets.delete(oldest);
+  }
+  const bucket = buckets.get(key);
+  if (!bucket || now > bucket.resetAt) {
+    buckets.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (bucket.count >= maxReq) {
+    return false;
+  }
+  bucket.count += 1;
+  return true;
+}
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -162,28 +215,24 @@ function applyScopedCors(res: Response, req: Request, env: EdgeEnv): Response {
   });
 }
 
-function checkMoodPlaylistRateLimit(req: Request, now = Date.now()): boolean {
-  const ip =
-    (req.headers.get('cf-connecting-ip') ||
-      req.headers.get('x-forwarded-for')?.split(',')[0] ||
-      'unknown').trim();
-  for (const [k, v] of moodRateBuckets.entries()) {
-    if (now > v.resetAt) moodRateBuckets.delete(k);
+function checkMoodPlaylistRateLimit(req: Request, userId?: string, now = Date.now()): boolean {
+  const ipOk = checkBucketRateLimit(
+    moodRateBuckets,
+    getClientIp(req),
+    MOOD_RATE_MAX_REQ,
+    MOOD_RATE_WINDOW_MS,
+    now
+  );
+  if (!ipOk) return false;
+  if (userId) {
+    return checkBucketRateLimit(
+      moodUserRateBuckets,
+      `u:${userId}`,
+      MOOD_USER_RATE_MAX_REQ,
+      MOOD_RATE_WINDOW_MS,
+      now
+    );
   }
-  while (moodRateBuckets.size > 400) {
-    const oldest = moodRateBuckets.keys().next().value;
-    if (!oldest) break;
-    moodRateBuckets.delete(oldest);
-  }
-  const bucket = moodRateBuckets.get(ip);
-  if (!bucket || now > bucket.resetAt) {
-    moodRateBuckets.set(ip, { count: 1, resetAt: now + MOOD_RATE_WINDOW_MS });
-    return true;
-  }
-  if (bucket.count >= MOOD_RATE_MAX_REQ) {
-    return false;
-  }
-  bucket.count += 1;
   return true;
 }
 
@@ -404,9 +453,9 @@ async function serveCachedGet<T>(opts: CachedGetOptions<T>): Promise<Response> {
 async function verifySupabaseJwtUser(
   bearer: string,
   env: EdgeEnv
-): Promise<{ ok: boolean; email: string }> {
+): Promise<{ ok: boolean; email: string; id: string }> {
   if (!bearer || bearer.split('.').length !== 3) {
-    return { ok: false, email: '' };
+    return { ok: false, email: '', id: '' };
   }
   const sbUrl = (
     getEnv(env, 'SUPABASE_URL') ||
@@ -423,25 +472,37 @@ async function verifySupabaseJwtUser(
     });
     if (res.ok) {
       const user: any = await res.json();
+      const id = String(user?.id || '').trim();
       const email = String(user?.email || '').trim().toLowerCase();
-      return { ok: true, email };
+      return { ok: Boolean(id || email), email, id };
     }
   } catch (err) {
     logEdgeError('auth', 'verifySupabaseJwtUser', err);
   }
-  return { ok: false, email: '' };
+  return { ok: false, email: '', id: '' };
 }
 
 async function verifyAdminRequest(
   req: Request,
   env: EdgeEnv
 ): Promise<{ ok: boolean; via?: 'token' | 'supabase-jwt'; status: number; reason: string }> {
+  if (!checkBucketRateLimit(adminRateBuckets, getClientIp(req), ADMIN_RATE_MAX_REQ, ADMIN_RATE_WINDOW_MS)) {
+    return {
+      ok: false,
+      status: 429,
+      reason: 'Too many admin requests. Please retry after 60 seconds.',
+    };
+  }
   const config = getCacheConfig(env);
   const adminTokenHeader = (req.headers.get('x-admin-token') || '').trim();
   const authHeader = (req.headers.get('authorization') || '').trim();
   const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
 
-  if (config.adminToken && (adminTokenHeader === config.adminToken || bearer === config.adminToken)) {
+  if (
+    config.adminToken &&
+    (constantTimeEqual(adminTokenHeader, config.adminToken) ||
+      constantTimeEqual(bearer, config.adminToken))
+  ) {
     return { ok: true, via: 'token', status: 200, reason: 'ok' };
   }
 
@@ -1738,10 +1799,20 @@ export async function handleMoodPlaylistRequest(req: Request, env: EdgeEnv = {})
   const config = getCacheConfig(env);
   const adminTokenHeader = (req.headers.get('x-admin-token') || '').trim();
   const isAdminBypass = Boolean(
-    config.adminToken && (adminTokenHeader === config.adminToken || bearer === config.adminToken)
+    config.adminToken &&
+      (constantTimeEqual(adminTokenHeader, config.adminToken) ||
+        constantTimeEqual(bearer, config.adminToken))
   );
 
-  let verifiedUser = { ok: false, email: '' };
+  // Reject untrusted origins before reading body or invoking Supabase/Gemini
+  if (!allowedOrigin && !isAdminBypass) {
+    return jsonResponse({ error: 'Origin not allowed for mood playlist generation' }, 403);
+  }
+
+  // Enforce bounded JSON payload size (413) before upstream auth/AI calls
+  const body = await readBoundedJsonBody(req, 2048);
+
+  let verifiedUser = { ok: false, email: '', id: '' };
   if (bearer && !isAdminBypass) {
     verifiedUser = await verifySupabaseJwtUser(bearer, env);
     if (!verifiedUser.ok) {
@@ -1749,19 +1820,19 @@ export async function handleMoodPlaylistRequest(req: Request, env: EdgeEnv = {})
     }
   }
 
-  if (getEnv(env, 'MOOD_PLAYLIST_REQUIRE_AUTH') === 'true' && !verifiedUser.ok && !isAdminBypass) {
-    return jsonResponse({ error: 'Authentication required for AI mood playlists' }, 401);
+  const requireAuth = getEnv(env, 'MOOD_PLAYLIST_REQUIRE_AUTH') !== 'false';
+  if (requireAuth && !verifiedUser.ok && !isAdminBypass) {
+    return jsonResponse({ error: 'Sign in required to generate AI mood playlists' }, 401);
   }
 
-  if (!allowedOrigin && !verifiedUser.ok && !isAdminBypass) {
-    return jsonResponse({ error: 'Origin not allowed for mood playlist generation' }, 403);
+  if (!isAdminBypass && !checkMoodPlaylistRateLimit(req, verifiedUser.id || undefined)) {
+    return jsonResponse(
+      { error: 'Too many mood requests. Please wait a moment.' },
+      429,
+      { 'Retry-After': '300' }
+    );
   }
 
-  if (!isAdminBypass && !checkMoodPlaylistRateLimit(req)) {
-    return jsonResponse({ error: 'Too many mood requests. Please wait a moment.' }, 429);
-  }
-
-  const body = await readBoundedJsonBody(req, 2048);
   const mood = validateTextParam(body?.mood, { field: 'mood', required: true, maxLen: 40 });
   const place = validateTextParam(body?.place, { field: 'place', maxLen: 80 });
 
@@ -1862,7 +1933,13 @@ export async function handleCacheStatsRequest(
 ): Promise<Response> {
   if (req.method !== 'GET') return jsonResponse({ error: 'Method Not Allowed' }, 405);
   const auth = await verifyAdminRequest(req, env);
-  if (!auth.ok) return jsonResponse({ error: auth.reason }, auth.status);
+  if (!auth.ok) {
+    return jsonResponse(
+      { error: auth.reason },
+      auth.status,
+      auth.status === 429 ? { 'Retry-After': '60' } : undefined
+    );
+  }
 
   const config = getCacheConfig(env);
   return jsonResponse(
@@ -1894,7 +1971,13 @@ export async function handleCacheInvalidateRequest(
     return jsonResponse({ error: 'Method Not Allowed' }, 405);
   }
   const auth = await verifyAdminRequest(req, env);
-  if (!auth.ok) return jsonResponse({ error: auth.reason }, auth.status);
+  if (!auth.ok) {
+    return jsonResponse(
+      { error: auth.reason },
+      auth.status,
+      auth.status === 429 ? { 'Retry-After': '60' } : undefined
+    );
+  }
 
   const url = new URL(req.url);
   const tagsParam = url.searchParams.get('tags') || '';
