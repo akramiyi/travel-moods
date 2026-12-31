@@ -17,7 +17,8 @@ import { warmCanvasMedia } from '../utils/canvasCache';
 import { fetchWithResilience } from '../utils/networkManager';
 import {
   recordArtistLike,
-  recordArtistSkip,
+  recordExplicitLikeFeedback,
+  recordPlaybackOutcome,
   recordRecentPlayback,
   reRankPendingTracks,
   getUserTasteFromStorage,
@@ -576,10 +577,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       setLikedSongs((prev) => {
         const exists = prev.some((t) => isMatch(t, track));
         const next = exists ? prev.filter((t) => !isMatch(t, track)) : [track, ...prev];
-        if (exists) removeLikedSongFromDb(user.id, track.id);
-        else {
+        if (exists) {
+          removeLikedSongFromDb(user.id, track.id);
+          recordExplicitLikeFeedback(track, false);
+        } else {
           upsertLikedSongInDb(user.id, track);
-          recordArtistLike(track);
+          recordExplicitLikeFeedback(track, true);
         }
         try {
           localStorage.setItem('travel_moods_liked_songs', JSON.stringify(next));
@@ -732,6 +735,55 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   }, []);
   const pausedWhileHiddenRef = useRef(false);
   const trackSwitchTimeRef = useRef<number>(0);
+  const playSessionSeqRef = useRef<number>(1);
+  const flushedSessionSeqRef = useRef<number>(0);
+  const activeTelemetryTrackRef = useRef<Track | null>(null);
+  const parseTelemetryDurationSec = (raw?: string | number): number => {
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+    const s = String(raw || '').trim();
+    if (!s) return 0;
+    if (s.includes(':')) {
+      const p = s.split(':').map((n) => Number(n));
+      if (p.length === 2 && p.every(Number.isFinite)) return p[0] * 60 + p[1];
+    }
+    return Number(s) || 0;
+  };
+  const flushActiveTrackOutcome = useCallback((naturalEnd: boolean, explicitTrack?: Track) => {
+    const seq = playSessionSeqRef.current;
+    if (seq <= flushedSessionSeqRef.current) return null;
+    const trk =
+      explicitTrack ||
+      activeTelemetryTrackRef.current ||
+      currentPlaylistRef.current?.[currentTrackIndexRef.current];
+    if (!trk || trk.id === 'placeholder') return null;
+
+    const rawPos = Number(currentTimeRef.current) || 0;
+    const wallElapsed =
+      trackSwitchTimeRef.current > 0
+        ? Math.max(0, (Date.now() - trackSwitchTimeRef.current) / 1000)
+        : 0;
+    if (!naturalEnd && rawPos <= 0 && trackSwitchTimeRef.current <= 0) {
+      return null;
+    }
+    const durationSec = Math.max(
+      Number(durationRef.current) || 0,
+      parseTelemetryDurationSec(trk.duration)
+    );
+    const listenedSec = naturalEnd
+      ? Math.max(rawPos, durationSec || wallElapsed, 1)
+      : rawPos > 0
+      ? rawPos
+      : Math.min(7, wallElapsed);
+
+    flushedSessionSeqRef.current = seq;
+    return recordPlaybackOutcome({
+      track: trk,
+      listenedSec,
+      durationSec,
+      naturalEnd,
+      sessionKey: `${trk.track_id || trk.id}:${seq}`,
+    });
+  }, []);
   const resolveTokenRef = useRef<number>(0);
   const retryCountRef = useRef<number>(0);
   const streamExpiredRetriedRef = useRef<boolean>(false);
@@ -1216,6 +1268,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   useEffect(() => {
     if (isPlaying && currentTrack && currentTrack.id !== 'placeholder') {
+      if (!activeTelemetryTrackRef.current) {
+        activeTelemetryTrackRef.current = currentTrack;
+      }
+      if (trackSwitchTimeRef.current <= 0) {
+        trackSwitchTimeRef.current = Date.now();
+      }
       const tid = currentTrack.track_id || currentTrack.id;
       if (lastRecordedRecentIdRef.current !== tid) {
         lastRecordedRecentIdRef.current = tid;
@@ -1792,6 +1850,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         if (curItem && (curItem.track_id === ev.trackId || curItem.id === ev.trackId)) {
           return;
         }
+        const outgoingTrack = curItem || activeTelemetryTrackRef.current || undefined;
+        const isNaturalNativeEnd = ev.reason === 1 || ev.reason === 0;
+        const nativeOutcome = flushActiveTrackOutcome(isNaturalNativeEnd, outgoingTrack);
+
         const matchedIdx = syncOrAppendNativeTrackToJs({
           trackId: ev.trackId,
           title: ev.title,
@@ -1816,7 +1878,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           setDuration(parsedMatchedDur);
           setCurrentTime(0);
           setProgress(0);
+          playSessionSeqRef.current += 1;
+          activeTelemetryTrackRef.current = matched;
           trackSwitchTimeRef.current = Date.now();
+          if (ev.reason === 2 && nativeOutcome?.outcome === 'quick_skip') {
+            reRankUpcomingQueue();
+          }
           const cached = matched.track_id ? resolvedUrlCacheRef.current.get(matched.track_id) : undefined;
           if (cached?.audioUrl) {
             setActiveAudioOverride({
@@ -2610,6 +2677,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   const goToTrack = useCallback(
     (direction: 'next' | 'prev' | number, autoplay: boolean = true) => {
+      flushActiveTrackOutcome(false);
       pendingResumeRef.current = null;
       currentTimeRef.current = 0;
       durationRef.current = 0;
@@ -2667,6 +2735,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       currentTrackIndexRef.current = nextIdx;
 
       const nextTrack = playlist[nextIdx];
+      playSessionSeqRef.current += 1;
+      activeTelemetryTrackRef.current = nextTrack || null;
       beginNativeTrackIntent(nextTrack?.track_id || nextTrack?.id);
       userPausedRef.current = !autoplay;
       userPlayIntentRef.current = { intent: autoplay ? 'playing' : 'paused', setAt: Date.now() };
@@ -2683,7 +2753,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         goToTrack('next', true);
       });
     },
-    [playTrackItem, fetchAndAppendRecommendations]
+    [playTrackItem, fetchAndAppendRecommendations, flushActiveTrackOutcome]
   );
 
   const preResolveUpcomingTrack = useCallback(async () => {
@@ -2782,9 +2852,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     syncSilentKeepAlive(isIOSBrowser() && !isNativeAudioPluginAvailable() && !isNativeQueueAvailable());
     if (repeatModeRef.current === 'one') {
       const repeatedTrack = activeAudioOverride || currentPlaylistRef.current?.[currentTrackIndexRef.current];
-      if (repeatedTrack && repeatedTrack.id !== 'placeholder') {
-        recordArtistLike(repeatedTrack);
-      }
+      flushActiveTrackOutcome(true, repeatedTrack);
+      playSessionSeqRef.current += 1;
+      activeTelemetryTrackRef.current = repeatedTrack || null;
       if (nativeQueueActiveRef.current) {
         userPausedRef.current = false;
         trackSwitchTimeRef.current = now;
@@ -2838,6 +2908,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
 
     // Strict rule: keep playbackState = 'playing' & never pause during track transition on ended
+    flushActiveTrackOutcome(
+      true,
+      activeAudioOverride || currentPlaylistRef.current?.[currentTrackIndexRef.current]
+    );
     userPausedRef.current = false;
     userPlayIntentRef.current = { intent: 'playing', setAt: Date.now() };
     trackSwitchTimeRef.current = Date.now();
@@ -3354,6 +3428,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     startIdx: number = 0,
     artistScope?: string
   ) => {
+    flushActiveTrackOutcome(
+      false,
+      activeAudioOverride || currentPlaylistRef.current?.[currentTrackIndexRef.current]
+    );
     activateMediaSessionOnUserGesture();
     artistScopeRef.current = artistScope ? artistScope.trim() : null;
     artistQueuePageRef.current = 0;
@@ -3367,6 +3445,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     setDuration(0);
     userPausedRef.current = false;
     userPlayIntentRef.current = { intent: 'playing', setAt: Date.now() };
+    playSessionSeqRef.current += 1;
     trackSwitchTimeRef.current = Date.now();
 
     const targetList = customTracks
@@ -3388,6 +3467,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     currentTrackIndexRef.current = startIdx;
 
     const first = targetList[startIdx];
+    activeTelemetryTrackRef.current = first || null;
     beginNativeTrackIntent(first?.track_id || first?.id);
     const isRecommendedPlaylist = /\b(recommended|made for you|discover|radio|autoplay|similar)\b/i.test(playlistName || '');
     for (const item of targetList) {
@@ -3533,13 +3613,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       const list = currentPlaylistRef.current || [];
       const idx = currentTrackIndexRef.current;
       const active = activeAudioOverride || list[idx];
-      if (
-        active &&
-        active.id !== 'placeholder' &&
-        (currentTimeRef.current < 10 ||
-          (trackSwitchTimeRef.current > 0 && Date.now() - trackSwitchTimeRef.current < 10000))
-      ) {
-        recordArtistSkip(active);
+      const nextOutcome = flushActiveTrackOutcome(false, active);
+      if (nextOutcome?.outcome === 'quick_skip') {
         reRankUpcomingQueue();
       }
 
@@ -3566,6 +3641,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       fetchAndAppendRecommendations,
       activeAudioOverride,
       reRankUpcomingQueue,
+      flushActiveTrackOutcome,
     ]
   );
 
@@ -3573,6 +3649,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     async (e?: React.MouseEvent) => {
       if (e) e.stopPropagation();
       if (!isNativeQueueAvailable()) retroAudio.playKeyClick();
+      const list = currentPlaylistRef.current || [];
+      const idx = currentTrackIndexRef.current;
+      const active = activeAudioOverride || list[idx];
+      flushActiveTrackOutcome(false, active);
       activateMediaSessionOnUserGesture();
       if (!isNativeAudioTrack || isIOSBrowser()) syncSilentKeepAlive(true);
       if (nativeQueueActiveRef.current) {
@@ -3582,7 +3662,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       }
       goToTrack('prev', true);
     },
-    [goToTrack, syncSilentKeepAlive, isNativeAudioTrack, activateMediaSessionOnUserGesture]
+    [goToTrack, syncSilentKeepAlive, isNativeAudioTrack, activateMediaSessionOnUserGesture, activeAudioOverride, flushActiveTrackOutcome]
   );
 
   const handleSelectTrack = (idx: number, e?: React.MouseEvent) => {

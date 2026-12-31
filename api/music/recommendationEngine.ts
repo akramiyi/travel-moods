@@ -14,8 +14,20 @@ import {
   fetchJioSaavnSongDetailsDirect,
 } from '../_lib/jiosaavnDirect.js';
 import { logEdgeError } from '../../lib/validation.js';
+import {
+  type BanditArmState,
+  type RecoChannel,
+  buildDynamicRoundRobinSequence,
+  clampNumber,
+  computeTransitionMomentumBoost,
+  getDurationBucket,
+  getYearBucket,
+  inferTrackMoodShared,
+  sampleChannelWeights,
+  selectWithMmrAndClusters,
+} from '../../lib/recoMath.js';
 
-export type RecommendationChannel = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+export type RecommendationChannel = RecoChannel;
 
 export interface RecommendationTrack {
   id: string;
@@ -33,6 +45,8 @@ export interface RecommendationTrack {
   lyricsSnippet: string;
   playCount?: number;
   language?: string;
+  sourceChannel?: RecommendationChannel;
+  sourceMood?: string;
 }
 
 export interface FeedbackEntryInput {
@@ -54,6 +68,11 @@ export interface RecommendationRequestInput {
   recentTitles?: string[];
   likeCountsByArtist?: Record<string, number | FeedbackEntryInput>;
   skipCountsByArtist?: Record<string, number | FeedbackEntryInput>;
+  channelBandit?: Partial<Record<RecommendationChannel, Partial<BanditArmState>>>;
+  trackAffinityById?: Record<string, number>;
+  moodAffinityByName?: Record<string, number>;
+  moodTransitions?: Record<string, number>;
+  recentMoods?: string[];
   likedGenres?: string[];
   likedArtists?: string[];
   followedArtists?: string[];
@@ -67,6 +86,7 @@ export interface RecommendationResponsePayload {
   tracks: Array<Omit<RecommendationTrack, 'playCount'>>;
   meta: {
     channels: Record<RecommendationChannel, number>;
+    channelWeights?: Record<RecommendationChannel, number>;
     language: string;
     year: string;
     mood: string;
@@ -75,7 +95,7 @@ export interface RecommendationResponsePayload {
   };
 }
 
-const CHANNEL_WEIGHTS: Record<RecommendationChannel, number> = {
+const DEFAULT_CHANNEL_WEIGHTS: Record<RecommendationChannel, number> = {
   A: 0.4, // Same Artist
   B: 0.25, // Co-occurrence / Similar tracks
   C: 0.2, // Genre / Mood / Context Language
@@ -85,9 +105,6 @@ const CHANNEL_WEIGHTS: Record<RecommendationChannel, number> = {
 };
 
 const CHANNEL_ORDER: RecommendationChannel[] = ['A', 'B', 'C', 'D', 'E', 'F'];
-const WEIGHTED_ROUND_ROBIN_SEQUENCE: RecommendationChannel[] = [
-  'A', 'B', 'C', 'A', 'B', 'D', 'C', 'F', 'E',
-];
 
 const VARIANT_BLOCKLIST_RE =
   /(?:\b(?:remix|re[\s-]?mix|lofi|lo[\s-]?fi|slowed(?:\s*\+\s*reverb)?|reverb|unplugged|version|female[\s-]?version|male[\s-]?version|mashup|cover|instrumental|sped[\s-]?up|8d|dj[\s-]?mix|karaoke|tribute|ringtone|reprise|background\s*score|bgm|theme)\b|-\s*(?:female|male)\s*$|\(\s*(?:female|male)\s*\))/i;
@@ -158,28 +175,7 @@ export function getContextMoodForHour(hourInput?: number): string {
 }
 
 export function inferTrackMood(title: string, artist: string, album = '', explicitMood = ''): string {
-  const explicit = (explicitMood || '').trim().toLowerCase();
-  if (explicit) return explicit;
-  const text = `${title} ${artist} ${album}`.toLowerCase();
-  if (/\b(kesariya|tum|pyar|ishq|dil|mohabbat|apna|raabta|shayad|satranga|tujh|rab|kalank|love|romance|humsafar)\b/.test(text)) {
-    return 'romantic';
-  }
-  if (/\b(channa|mereya|judai|bewafa|tanhai|dard|aansu|agar tum|sad|tadap|hamdard)\b/.test(text)) {
-    return 'sad';
-  }
-  if (/\b(kun|faya|sufi|qalandar|maula|noor|mangal|qawwali|devotional|ramayana)\b/.test(text)) {
-    return 'soulful';
-  }
-  if (/\b(ilahi|roobaroo|safar|rahi|drive|highway|yeh jawaani|travel|road|patakha)\b/.test(text)) {
-    return 'road trip';
-  }
-  if (/\b(party|nach|dance|dj|club|patola|badtameez|hookah|kar gayi|workout|energy)\b/.test(text)) {
-    return 'party';
-  }
-  if (/\b(faded|spectre|darkside|ignite|alone|walker|edm|electronic|on my way)\b/.test(text)) {
-    return 'electronic';
-  }
-  return 'popular';
+  return inferTrackMoodShared(title, artist, album, explicitMood);
 }
 
 function isRealJioSaavnId(trackId: string): boolean {
@@ -274,6 +270,10 @@ interface CandidateRecord {
   baseTitle: string;
   albumKey: string;
   primaryArtistKey: string;
+  languageKey: string;
+  inferredMood: string;
+  yearBucket: string;
+  durBucket: string;
   channels: Set<RecommendationChannel>;
   bestChannel: RecommendationChannel;
   bestChannelWeight: number;
@@ -369,7 +369,11 @@ export async function generateRecommendations(
       if (!base || recentTitleSet.has(base) || seenStrictTitles.has(base)) continue;
       seenStrictIds.add(item.id);
       seenStrictTitles.add(base);
-      strictTracks.push(item);
+      strictTracks.push({
+        ...item,
+        sourceChannel: 'A',
+        sourceMood: inferTrackMood(item.title, item.artist, item.album),
+      });
       if (strictTracks.length >= limit) break;
     }
     if (strictTracks.length > 0) {
@@ -377,6 +381,7 @@ export async function generateRecommendations(
         tracks: strictTracks.map(({ playCount: _pc, ...clean }) => clean),
         meta: {
           channels: { A: strictTracks.length, B: 0, C: 0, D: 0, E: 0, F: 0 },
+          channelWeights: { ...DEFAULT_CHANNEL_WEIGHTS },
           language: 'artist',
           year: '',
           mood: 'artist',
@@ -665,9 +670,16 @@ export async function generateRecommendations(
   const seenIds = new Set<string>();
   let filteredOutCount = 0;
 
+  // Dynamic Thompson Sampling channel weights & interleaving sequence (fallback cleanly to default priors)
+  const activeChannelWeights =
+    input.channelBandit && Object.keys(input.channelBandit).length > 0
+      ? sampleChannelWeights(input.channelBandit)
+      : { ...DEFAULT_CHANNEL_WEIGHTS };
+  const dynamicInterleaveSeq = buildDynamicRoundRobinSequence(activeChannelWeights);
+
   for (const ch of CHANNEL_ORDER) {
     const items = rawByChannel[ch];
-    const chWeight = CHANNEL_WEIGHTS[ch];
+    const chWeight = activeChannelWeights[ch] ?? DEFAULT_CHANNEL_WEIGHTS[ch];
 
     for (let rankIdx = 0; rankIdx < items.length; rankIdx++) {
       const item = items[rankIdx];
@@ -711,6 +723,7 @@ export async function generateRecommendations(
 
       const primaryArt = getPrimaryArtistKey(item.artist);
       const albumKey = normalizeBaseTitle(item.album || 'single') || 'single';
+      const inferredMood = inferTrackMood(item.title, item.artist, item.album);
       const dedupKey = `${baseTitle}::${primaryArt}`;
       const posScore = chWeight * Math.max(0.55, 1 - rankIdx * 0.025);
 
@@ -722,6 +735,7 @@ export async function generateRecommendations(
           if (chWeight > existing.bestChannelWeight) {
             existing.bestChannel = ch;
             existing.bestChannelWeight = chWeight;
+            existing.track.sourceChannel = ch;
           }
         }
         continue;
@@ -736,10 +750,16 @@ export async function generateRecommendations(
           id: item.id,
           track_id: item.track_id || item.id,
           youtubeId: item.youtubeId || item.id,
+          sourceChannel: ch,
+          sourceMood: inferredMood,
         },
         baseTitle,
         albumKey,
         primaryArtistKey: primaryArt,
+        languageKey: String(item.language || language || 'hindi').trim().toLowerCase() || 'hindi',
+        inferredMood,
+        yearBucket: getYearBucket(item.year),
+        durBucket: getDurationBucket(durSec),
         channels: new Set<RecommendationChannel>([ch]),
         bestChannel: ch,
         bestChannelWeight: chWeight,
@@ -758,13 +778,34 @@ export async function generateRecommendations(
     F: [],
   };
   const negativeTail: CandidateRecord[] = [];
+  const trackAffinityMap =
+    input.trackAffinityById && typeof input.trackAffinityById === 'object' ? input.trackAffinityById : {};
+  const moodAffinityMap =
+    input.moodAffinityByName && typeof input.moodAffinityByName === 'object' ? input.moodAffinityByName : {};
+  const recentMoodList =
+    Array.isArray(input.recentMoods) && input.recentMoods.length > 0
+      ? input.recentMoods
+      : mood
+      ? [mood]
+      : [];
 
   for (const cand of candidatesByBaseKey.values()) {
     const feedbackDelta = getFeedbackDelta(cand.track.artist, normalizedLikeMap, normalizedSkipMap);
-    let score = cand.weightedScore + feedbackDelta;
+    const tid = cand.track.track_id || cand.track.id;
+    const rawTrackAff = Number(trackAffinityMap[tid] || trackAffinityMap[cand.track.id] || 0) || 0;
+    const trackAffDelta = clampNumber(rawTrackAff * 0.25, -0.55, 0.45);
+    const rawMoodAff = Number(moodAffinityMap[cand.inferredMood] || 0) || 0;
+    const moodAffDelta = clampNumber(rawMoodAff * 0.14, -0.25, 0.25);
+    const transitionDelta = computeTransitionMomentumBoost(
+      recentMoodList,
+      cand.inferredMood,
+      input.moodTransitions
+    );
 
-    const candLang = (cand.track.language || '').toLowerCase();
-    const candMood = inferTrackMood(cand.track.title, cand.track.artist, cand.track.album);
+    let score = cand.weightedScore + feedbackDelta + trackAffDelta + moodAffDelta + transitionDelta;
+
+    const candLang = cand.languageKey;
+    const candMood = cand.inferredMood;
     const candArtists = splitArtists(cand.track.artist || '');
 
     // Channel A / User Taste boost: +0.2 bonus for followed artists
@@ -795,7 +836,7 @@ export async function generateRecommendations(
     }
 
     cand.finalScore = score;
-    if (cand.finalScore < 0 || feedbackDelta < 0) {
+    if (cand.finalScore < 0 || feedbackDelta < 0 || trackAffDelta <= -0.25) {
       negativeTail.push(cand);
     } else {
       positiveBuckets[cand.bestChannel].push(cand);
@@ -807,82 +848,64 @@ export async function generateRecommendations(
   }
   negativeTail.sort((a, b) => b.finalScore - a.finalScore);
 
-  const finalOrdered: CandidateRecord[] = [];
-  const emittedTitles = new Set<string>();
-  const emittedAlbums = new Set<string>();
-  const deferred: CandidateRecord[] = [];
-
-  const tryEmit = (cand: CandidateRecord, enforceAlbumCap = true): boolean => {
-    if (emittedTitles.has(cand.baseTitle)) return false;
-    if (
-      enforceAlbumCap &&
-      cand.albumKey !== 'single' &&
-      cand.albumKey.length >= 3 &&
-      emittedAlbums.has(cand.albumKey)
-    ) {
-      return false;
-    }
-    const len = finalOrdered.length;
-    if (
-      len >= 2 &&
-      finalOrdered[len - 1].primaryArtistKey === cand.primaryArtistKey &&
-      finalOrdered[len - 2].primaryArtistKey === cand.primaryArtistKey
-    ) {
-      return false;
-    }
-    finalOrdered.push(cand);
-    emittedTitles.add(cand.baseTitle);
-    if (cand.albumKey !== 'single') emittedAlbums.add(cand.albumKey);
-    return true;
-  };
-
+  // First stage: dynamic Bandit round-robin selects a rich diverse candidate pool across channels (~1.6x limit),
+  // preserving proportional channel exploration while avoiding bucket starvation.
+  const prePoolLimit = Math.min(candidatesByBaseKey.size, Math.max(limit * 2, limit + 12));
+  const interleavedPool: CandidateRecord[] = [];
   const cursors: Record<RecommendationChannel, number> = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 };
+  const preSeen = new Set<string>();
   let safetyIterations = 0;
 
-  while (finalOrdered.length < limit && safetyIterations < 90) {
+  while (interleavedPool.length < prePoolLimit && safetyIterations < 90) {
     safetyIterations++;
     let progressed = false;
-
-    for (let i = 0; i < deferred.length; ) {
-      if (tryEmit(deferred[i], true)) {
-        deferred.splice(i, 1);
-        progressed = true;
-        if (finalOrdered.length >= limit) break;
-      } else {
-        i++;
-      }
-    }
-    if (finalOrdered.length >= limit) break;
-
-    for (const ch of WEIGHTED_ROUND_ROBIN_SEQUENCE) {
+    for (const ch of dynamicInterleaveSeq) {
       const bucket = positiveBuckets[ch];
       while (cursors[ch] < bucket.length) {
         const cand = bucket[cursors[ch]++];
-        if (tryEmit(cand, true)) {
-          progressed = true;
-          break;
-        } else if (!emittedTitles.has(cand.baseTitle)) {
-          deferred.push(cand);
-        }
+        const key = `${cand.baseTitle}::${cand.primaryArtistKey}`;
+        if (preSeen.has(key)) continue;
+        preSeen.add(key);
+        interleavedPool.push(cand);
+        progressed = true;
+        break;
       }
-      if (finalOrdered.length >= limit) break;
+      if (interleavedPool.length >= prePoolLimit) break;
     }
-
     if (!progressed && CHANNEL_ORDER.every((ch) => cursors[ch] >= positiveBuckets[ch].length)) {
       break;
     }
   }
 
-  for (const cand of [...deferred, ...negativeTail]) {
-    if (finalOrdered.length >= limit) break;
-    tryEmit(cand, true);
-  }
-  if (finalOrdered.length < limit) {
-    for (const cand of [...deferred, ...negativeTail]) {
-      if (finalOrdered.length >= limit) break;
-      tryEmit(cand, false);
+  for (const cand of negativeTail) {
+    if (interleavedPool.length >= prePoolLimit + 6) break;
+    const key = `${cand.baseTitle}::${cand.primaryArtistKey}`;
+    if (!preSeen.has(key)) {
+      preSeen.add(key);
+      interleavedPool.push(cand);
     }
   }
+
+  // Second stage (Phase 2): Multi-Cluster Taste Guard + MMR Diversity ordering over interleaved pool
+  const finalOrdered = selectWithMmrAndClusters(
+    interleavedPool.map((cand, poolIdx) => ({
+      item: cand,
+      // Combine Bandit rank position lightly with relevance score so dynamic channel quotas still steer top slots
+      baseScore: cand.finalScore + Math.max(0, (prePoolLimit - poolIdx) * 0.008),
+      clusterKey: `${cand.languageKey}:${cand.inferredMood}`,
+      features: {
+        baseTitle: cand.baseTitle,
+        primaryArtist: cand.primaryArtistKey,
+        albumKey: cand.albumKey,
+        language: cand.languageKey,
+        mood: cand.inferredMood,
+        yearBucket: cand.yearBucket,
+        durBucket: cand.durBucket,
+      },
+    })),
+    limit,
+    { mmrLambda: 0.72, enforceUniqueAlbum: true }
+  );
 
   return {
     tracks: finalOrdered.slice(0, limit).map(({ track: { playCount: _pc, ...clean } }) => clean),
@@ -895,6 +918,7 @@ export async function generateRecommendations(
         E: rawByChannel.E.length,
         F: rawByChannel.F.length,
       },
+      channelWeights: activeChannelWeights,
       language,
       year: validYear,
       mood,
@@ -951,6 +975,21 @@ export default async function handler(req: any, res: any) {
         body.skipCountsByArtist && typeof body.skipCountsByArtist === 'object'
           ? body.skipCountsByArtist
           : {},
+      channelBandit:
+        body.channelBandit && typeof body.channelBandit === 'object' ? body.channelBandit : undefined,
+      trackAffinityById:
+        body.trackAffinityById && typeof body.trackAffinityById === 'object'
+          ? body.trackAffinityById
+          : undefined,
+      moodAffinityByName:
+        body.moodAffinityByName && typeof body.moodAffinityByName === 'object'
+          ? body.moodAffinityByName
+          : undefined,
+      moodTransitions:
+        body.moodTransitions && typeof body.moodTransitions === 'object'
+          ? body.moodTransitions
+          : undefined,
+      recentMoods: Array.isArray(body.recentMoods) ? body.recentMoods : parseCsv(q.recentMoods),
       likedGenres: Array.isArray(body.likedGenres) ? body.likedGenres : parseCsv(q.likedGenres),
       likedArtists: Array.isArray(body.likedArtists) ? body.likedArtists : parseCsv(q.likedArtists),
       followedArtists: Array.isArray(body.followedArtists)

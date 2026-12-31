@@ -16,11 +16,13 @@ import {
 } from './clientCache';
 import {
   getArtistFeedbackMaps,
+  getBanditAndAffinityPayload,
   getCachedRecommendations,
   getLikedArtistsFromLibrary,
   getLikedGenresFromLibrary,
   getRecentHistory,
   getUserTasteFromStorage,
+  reRankRecommendations,
   setCachedRecommendations,
 } from './recommendationFeedback';
 
@@ -673,7 +675,11 @@ export async function fetchSongSuggestions(
         return !recentIdSet.has(tid) && !recentTitleSet.has(normalizeBaseTitle(t.title));
       });
       if (filtered.length > 0) {
-        return filtered.slice(0, limit);
+        return reRankRecommendations(filtered, {
+          anchorLanguage: metadata?.language,
+          limit,
+          mmrLambda: 0.72,
+        }).slice(0, limit);
       }
     }
 
@@ -690,6 +696,7 @@ export async function fetchSongSuggestions(
     const likedGenres = getLikedGenresFromLibrary();
     const likedArtists = getLikedArtistsFromLibrary();
     const { followedArtists, preferredLanguages, preferredMoods } = getUserTasteFromStorage();
+    const banditPayload = getBanditAndAffinityPayload();
 
     // Primary: 6-channel hybrid recommendation engine v2 API
     try {
@@ -711,6 +718,7 @@ export async function fetchSongSuggestions(
             recentTitles: recentTitles.slice(0, 30),
             likeCountsByArtist,
             skipCountsByArtist,
+            ...banditPayload,
             likedGenres: likedGenres.slice(0, 30),
             likedArtists: likedArtists.slice(0, 30),
             followedArtists: followedArtists.slice(0, 30),
@@ -727,7 +735,11 @@ export async function fetchSongSuggestions(
         const engineTracks: Track[] = Array.isArray(data?.tracks) ? data.tracks : [];
         if (engineTracks.length > 0) {
           if (cacheKey) setCachedRecommendations(cacheKey, engineTracks);
-          return engineTracks;
+          return reRankRecommendations(engineTracks, {
+            anchorLanguage: metadata?.language,
+            limit: desiredLimit,
+            mmrLambda: 0.72,
+          });
         }
       }
     } catch {
@@ -792,8 +804,14 @@ export async function fetchPersonalizedRecommendations(params: {
       ? params.preferredMoods
       : fallbackTaste.preferredMoods;
   const limit = params.limit || 12;
+  const overlayOpts = {
+    anchorMood: preferredMoods[0] || '',
+    anchorLanguage: preferredLanguages[0] || 'hindi',
+    limit,
+    mmrLambda: 0.72,
+  };
 
-  return cacheFetch<Track[]>({
+  const rawTracks = await cacheFetch<Track[]>({
     endpoint: 'recommendations',
     params: {
       uid: effectiveUserId,
@@ -806,10 +824,13 @@ export async function fetchPersonalizedRecommendations(params: {
     staleTtlMs: 12 * 60 * 60 * 1000, // 12h IndexedDB offline/SWR retention aligned with D1 TTL
     tags: ['recommendations:personalized', 'taste:personalized'],
     forceFresh: params.forceFresh,
-    onRevalidate: params.onRevalidate,
+    onRevalidate: params.onRevalidate
+      ? (freshTracks) => params.onRevalidate?.(reRankRecommendations(freshTracks, overlayOpts))
+      : undefined,
     shouldCache: (tracks) => Array.isArray(tracks) && tracks.length > 0,
     fetcher: async () => {
       try {
+        const banditPayload = getBanditAndAffinityPayload();
         const res = await fetchWithResilience(
           resolveApiUrl('/api/music/recommendations'),
           {
@@ -824,6 +845,7 @@ export async function fetchPersonalizedRecommendations(params: {
               recentTitles: recentTitles.slice(0, 30),
               likeCountsByArtist,
               skipCountsByArtist,
+              ...banditPayload,
               likedGenres: likedGenres.slice(0, 30),
               likedArtists: likedArtists.slice(0, 30),
               followedArtists: followedArtists.slice(0, 30),
@@ -844,6 +866,8 @@ export async function fetchPersonalizedRecommendations(params: {
       }
     },
   });
+
+  return reRankRecommendations(rawTracks, overlayOpts);
 }
 
 let recoRefreshDebounceTimer: number | null = null;
@@ -863,7 +887,9 @@ let recoEventsWired = false;
 if (typeof window !== 'undefined' && !recoEventsWired) {
   recoEventsWired = true;
   window.addEventListener('travel-moods-feedback-updated', () => {
-    scheduleBackgroundD1RecoRefresh(3200);
+    // Client overlay (reRankRecommendations) applies Bandit + skip/like penalties in <1ms;
+    // coalesce D1 background snapshot refreshes cleanly to preserve Worker quota.
+    scheduleBackgroundD1RecoRefresh(12000);
   });
   window.addEventListener('travel-moods-onboarding-updated', () => {
     scheduleBackgroundD1RecoRefresh(600);

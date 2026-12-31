@@ -1456,6 +1456,26 @@ export async function handleRecommendationsRequest(
         body?.skipCountsByArtist && typeof body.skipCountsByArtist === 'object'
           ? body.skipCountsByArtist
           : {},
+      channelBandit:
+        body?.channelBandit && typeof body.channelBandit === 'object'
+          ? body.channelBandit
+          : undefined,
+      trackAffinityById:
+        body?.trackAffinityById && typeof body.trackAffinityById === 'object'
+          ? body.trackAffinityById
+          : undefined,
+      moodAffinityByName:
+        body?.moodAffinityByName && typeof body.moodAffinityByName === 'object'
+          ? body.moodAffinityByName
+          : undefined,
+      moodTransitions:
+        body?.moodTransitions && typeof body.moodTransitions === 'object'
+          ? body.moodTransitions
+          : undefined,
+      recentMoods:
+        body?.recentMoods !== undefined
+          ? validateStringArray(body.recentMoods, 'recentMoods', 12, 40)
+          : parseCsv(url.searchParams.get('recentMoods')),
       likedGenres:
         body?.likedGenres !== undefined
           ? validateStringArray(body.likedGenres, 'likedGenres', 30, 40)

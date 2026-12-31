@@ -1,9 +1,64 @@
 import { Track } from '../types';
+import {
+  RECO_CHANNELS,
+  applyBoundedBanditReward,
+  classifyPlaybackOutcome,
+  computeTransitionMomentumBoost,
+  decayBanditArm,
+  getDurationBucket,
+  getYearBucket,
+  inferTrackMoodShared,
+  sampleChannelWeights,
+  selectWithMmrAndClusters,
+  type BanditArmState,
+  type ChannelBanditMap,
+  type PlaybackOutcomeKind,
+  type RecoChannel,
+} from '../../lib/recoMath';
 
 export const SKIP_COUNT_KEY = 'user_skip_count_by_artist';
 export const LIKE_COUNT_KEY = 'user_like_count_by_artist';
 const RECENT_TRACKS_KEY = 'travel_moods_recent_tracks';
 const FEEDBACK_VERSION_KEY = 'tm_reco_feedback_version';
+const BANDIT_STORAGE_KEY = 'tm_reco_bandit_v1';
+const TRACK_AFFINITY_KEY = 'tm_track_affinity_v1';
+const MOOD_AFFINITY_KEY = 'tm_mood_affinity_v1';
+const MOOD_TRANSITIONS_KEY = 'tm_mood_transitions_v1';
+const RECENT_MOODS_KEY = 'tm_recent_moods_v1';
+
+const MAX_TRACK_AFFINITY_ENTRIES = 250;
+const MAX_MOOD_TRANSITION_ENTRIES = 64;
+const MAX_RECENT_MOODS = 30;
+const AFFINITY_HALF_LIFE_MS = 21 * 24 * 60 * 60 * 1000;
+
+export interface TrackAffinityEntry {
+  score: number;
+  repeats: number;
+  quickSkips: number;
+  completes: number;
+  updatedAt: number;
+}
+
+export interface MoodAffinityEntry {
+  score: number;
+  updatedAt: number;
+}
+
+export interface MoodTransitionEntry {
+  score: number;
+  updatedAt: number;
+}
+
+export interface PlaybackOutcomeInput {
+  track: Track;
+  listenedSec: number;
+  durationSec: number;
+  naturalEnd?: boolean;
+  sessionKey?: string;
+}
+
+const sessionRepeatCounts = new Map<string, number>();
+let lastRecordedPlayKey = '';
 const CACHE_KEY_PREFIX = 'tm_reco_cache_';
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const DECAY_HALF_SCALE_DAYS = 30;
@@ -88,7 +143,25 @@ function bumpFeedbackVersion(): number {
   return next;
 }
 
-function incrementArtistCount(storageKey: string, track?: Track): void {
+function emitFeedbackUpdated(shouldBump = true): void {
+  if (shouldBump) {
+    bumpFeedbackVersion();
+  }
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('travel-moods-feedback-updated'));
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+function incrementArtistCount(
+  storageKey: string,
+  track?: Track,
+  delta = 1,
+  notify = true
+): void {
   if (!track?.artist) return;
   const keys = splitTrackArtistKeys(track.artist);
   if (keys.length === 0) return;
@@ -100,18 +173,13 @@ function incrementArtistCount(storageKey: string, track?: Track): void {
     const existing = next[k];
     const decayedPrev = computeDecayedWeight(existing, now);
     next[k] = {
-      count: Number((decayedPrev + 1).toFixed(4)),
+      count: Number((decayedPrev + delta).toFixed(4)),
       updatedAt: now,
     };
   }
   safeWriteJson(storageKey, next);
-  bumpFeedbackVersion();
-  try {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('travel-moods-feedback-updated'));
-    }
-  } catch {
-    // Ignore
+  if (notify) {
+    emitFeedbackUpdated(true);
   }
 }
 
@@ -164,36 +232,11 @@ export function scoreTrackWithFeedback(
 }
 
 export function reRankPendingTracks(upcoming: Track[]): Track[] {
-  if (!Array.isArray(upcoming) || upcoming.length <= 1) return upcoming;
-  const { likeCountsByArtist, skipCountsByArtist } = getArtistFeedbackMaps();
-
-  const scored = upcoming.map((trk, originalIdx) => ({
-    track: trk,
-    primaryArtist: splitTrackArtistKeys(trk.artist || '')[0] || 'unknown',
-    score: scoreTrackWithFeedback(trk, likeCountsByArtist, skipCountsByArtist) - originalIdx * 0.005,
-  }));
-
-  scored.sort((a, b) => b.score - a.score);
-
-  // Preserve max-2 consecutive artist limit while applying live re-rank
-  const out: Track[] = [];
-  const deferred: typeof scored = [];
-  for (const item of scored) {
-    const len = out.length;
-    if (
-      len >= 2 &&
-      (splitTrackArtistKeys(out[len - 1].artist)[0] || 'unknown') === item.primaryArtist &&
-      (splitTrackArtistKeys(out[len - 2].artist)[0] || 'unknown') === item.primaryArtist
-    ) {
-      deferred.push(item);
-    } else {
-      out.push(item.track);
-    }
-  }
-  for (const item of deferred) {
-    out.push(item.track);
-  }
-  return out;
+  return reRankRecommendations(upcoming, {
+    preserveOrderBias: 0.012,
+    mmrLambda: 0.76,
+    deterministic: true,
+  });
 }
 
 interface RecentEntry {
@@ -211,7 +254,7 @@ export function recordRecentPlayback(track?: Track): void {
   const filtered = (Array.isArray(list) ? list : []).filter(
     (x) => x && x.id !== id && x.title?.toLowerCase() !== title.toLowerCase()
   );
-  const updated = [{ id, title }, ...filtered].slice(0, 10);
+  const updated = [{ id, title }, ...filtered].slice(0, 25);
   safeWriteJson(RECENT_TRACKS_KEY, updated);
   try {
     if (typeof window !== 'undefined') {
@@ -402,4 +445,450 @@ export function setCachedRecommendations(trackId: string, tracks: Track[]): void
     cachedAt: Date.now(),
     feedbackVersion: getFeedbackVersion(),
   } satisfies CachedRecoRecord);
+}
+
+// ============================================================================
+// Phase 1 + Phase 2: Granular Telemetry, Decayed Beta Bandit, Affinity,
+// Transition Momentum, and Live Sub-Millisecond Client MMR Overlay
+// ============================================================================
+
+const BASELINE_CHANNEL_WEIGHTS: Record<RecoChannel, number> = sampleChannelWeights(
+  undefined,
+  () => 0.5,
+  0
+);
+
+function isValidRecoChannel(value: unknown): value is RecoChannel {
+  return value === 'A' || value === 'B' || value === 'C' || value === 'D' || value === 'E' || value === 'F';
+}
+
+function clampScalar(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.max(min, Math.min(max, value));
+}
+
+function computeScalarDecay(score: number, updatedAt: number, now = Date.now()): number {
+  if (!Number.isFinite(score) || score === 0) return 0;
+  const ageMs = Math.max(0, now - (Number(updatedAt) || now));
+  return Number((score * Math.exp(-ageMs / AFFINITY_HALF_LIFE_MS)).toFixed(4));
+}
+
+function pruneMapByUpdatedAt<T extends { updatedAt: number }>(
+  map: Record<string, T>,
+  maxEntries: number
+): Record<string, T> {
+  const entries = Object.entries(map);
+  if (entries.length <= maxEntries) return map;
+  entries.sort((a, b) => (b[1]?.updatedAt || 0) - (a[1]?.updatedAt || 0));
+  const kept: Record<string, T> = {};
+  for (const [k, v] of entries.slice(0, maxEntries)) {
+    kept[k] = v;
+  }
+  return kept;
+}
+
+function resolveTrackAffinityKey(track: Track): string {
+  const id = String(track.track_id || track.id || '').trim();
+  if (id && id !== 'placeholder') return id;
+  const titleKey = normalizeArtistFeedbackKey(track.title || '');
+  const artistKey = splitTrackArtistKeys(track.artist || '')[0] || normalizeArtistFeedbackKey(track.artist || '');
+  return titleKey ? `${titleKey}::${artistKey}` : '';
+}
+
+function resolveTrackMoodKey(track: Track): string {
+  return inferTrackMoodShared(
+    track.title || '',
+    track.artist || '',
+    track.album || '',
+    track.sourceMood
+  ).toLowerCase();
+}
+
+function normalizeBaseTitleForMmr(title: string): string {
+  return (title || '')
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\b(lofi|lo-fi|reverb|slowed|remix|acoustic|unplugged|live|version|remastered)\b/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseTrackDurationSec(raw?: string | number): number {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+  const s = String(raw || '').trim();
+  if (!s) return 0;
+  if (s.includes(':')) {
+    const parts = s.split(':').map((p) => Number(p.trim()));
+    if (parts.length === 2 && parts.every(Number.isFinite)) {
+      return parts[0] * 60 + parts[1];
+    }
+    if (parts.length === 3 && parts.every(Number.isFinite)) {
+      return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    }
+  }
+  const num = Number(s);
+  return Number.isFinite(num) ? num : 0;
+}
+
+export function getChannelBanditState(now = Date.now()): Partial<ChannelBanditMap> {
+  const raw = safeReadJson<Record<string, Partial<BanditArmState>>>(BANDIT_STORAGE_KEY, {});
+  const out: Partial<ChannelBanditMap> = {};
+  for (const ch of RECO_CHANNELS) {
+    if (raw && raw[ch]) {
+      out[ch] = decayBanditArm(ch, raw[ch], now);
+    }
+  }
+  return out;
+}
+
+function readDecayedScalarMap<T extends { score: number; updatedAt: number }>(
+  storageKey: string,
+  now = Date.now()
+): Record<string, number> {
+  const raw = safeReadJson<Record<string, T>>(storageKey, {});
+  const out: Record<string, number> = {};
+  for (const [k, entry] of Object.entries(raw || {})) {
+    if (!entry || typeof entry !== 'object') continue;
+    const val = computeScalarDecay(entry.score, entry.updatedAt, now);
+    if (Math.abs(val) > 0.005) {
+      out[k] = val;
+    }
+  }
+  return out;
+}
+
+export function getRecentMoodsList(): string[] {
+  const raw = safeReadJson<string[]>(RECENT_MOODS_KEY, []);
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((m) => String(m || '').trim().toLowerCase())
+    .filter(Boolean)
+    .slice(0, MAX_RECENT_MOODS);
+}
+
+function updateStoredTrackAffinity(
+  trackKey: string,
+  deltaScore: number,
+  counters: { complete?: boolean; quickSkip?: boolean; repeat?: boolean },
+  now = Date.now()
+): void {
+  if (!trackKey) return;
+  const raw = safeReadJson<Record<string, TrackAffinityEntry>>(TRACK_AFFINITY_KEY, {});
+  const next: Record<string, TrackAffinityEntry> = typeof raw === 'object' && raw ? { ...raw } : {};
+  const existing = next[trackKey];
+  const prevScore = existing ? computeScalarDecay(existing.score, existing.updatedAt, now) : 0;
+  next[trackKey] = {
+    score: Number(clampScalar(prevScore + deltaScore, -3.0, 6.0).toFixed(4)),
+    repeats: (existing?.repeats || 0) + (counters.repeat ? 1 : 0),
+    quickSkips: (existing?.quickSkips || 0) + (counters.quickSkip ? 1 : 0),
+    completes: (existing?.completes || 0) + (counters.complete ? 1 : 0),
+    updatedAt: now,
+  };
+  safeWriteJson(TRACK_AFFINITY_KEY, pruneMapByUpdatedAt(next, MAX_TRACK_AFFINITY_ENTRIES));
+}
+
+function updateStoredMoodAffinity(mood: string, deltaScore: number, now = Date.now()): void {
+  if (!mood) return;
+  const raw = safeReadJson<Record<string, MoodAffinityEntry>>(MOOD_AFFINITY_KEY, {});
+  const next: Record<string, MoodAffinityEntry> = typeof raw === 'object' && raw ? { ...raw } : {};
+  const existing = next[mood];
+  const prevScore = existing ? computeScalarDecay(existing.score, existing.updatedAt, now) : 0;
+  next[mood] = {
+    score: Number(clampScalar(prevScore + deltaScore, -2.5, 4.0).toFixed(4)),
+    updatedAt: now,
+  };
+  safeWriteJson(MOOD_AFFINITY_KEY, pruneMapByUpdatedAt(next, 24));
+}
+
+function updateMoodTransitionAndRecent(
+  curMood: string,
+  outcome: PlaybackOutcomeKind,
+  boundedReward: number,
+  now = Date.now()
+): void {
+  if (!curMood) return;
+  const recent = getRecentMoodsList();
+  const prevMood = recent[0];
+
+  if (prevMood) {
+    const edgeKey = `${prevMood}>${curMood}`;
+    const rawEdges = safeReadJson<Record<string, MoodTransitionEntry>>(MOOD_TRANSITIONS_KEY, {});
+    const nextEdges: Record<string, MoodTransitionEntry> =
+      typeof rawEdges === 'object' && rawEdges ? { ...rawEdges } : {};
+    const existingEdge = nextEdges[edgeKey];
+    const prevWeight = existingEdge
+      ? computeScalarDecay(existingEdge.score, existingEdge.updatedAt, now)
+      : 0;
+    const edgeDelta =
+      outcome === 'complete' || outcome === 'engaged'
+        ? (boundedReward - 0.4) * 0.65
+        : outcome === 'quick_skip'
+        ? -0.22
+        : 0;
+    if (edgeDelta !== 0) {
+      nextEdges[edgeKey] = {
+        score: Number(clampScalar(prevWeight + edgeDelta, -1.5, 3.5).toFixed(4)),
+        updatedAt: now,
+      };
+      safeWriteJson(
+        MOOD_TRANSITIONS_KEY,
+        pruneMapByUpdatedAt(nextEdges, MAX_MOOD_TRANSITION_ENTRIES)
+      );
+    }
+  }
+
+  // Only advance the session mood anchor when the user stayed past quick-skip threshold
+  if (outcome === 'complete' || outcome === 'engaged') {
+    const updatedRecent = [curMood, ...recent].slice(0, MAX_RECENT_MOODS);
+    safeWriteJson(RECENT_MOODS_KEY, updatedRecent);
+  }
+}
+
+export function recordPlaybackOutcome(
+  input: PlaybackOutcomeInput
+): { outcome: PlaybackOutcomeKind; completionRatio: number; boundedReward: number } | null {
+  const track = input?.track;
+  if (!track || track.id === 'placeholder') return null;
+
+  const trackKey = resolveTrackAffinityKey(track);
+  if (!trackKey) return null;
+
+  if (input.sessionKey) {
+    if (input.sessionKey === lastRecordedPlayKey) return null;
+    lastRecordedPlayKey = input.sessionKey;
+  }
+
+  const now = Date.now();
+  const classification = classifyPlaybackOutcome({
+    listenedSec: input.listenedSec,
+    durationSec: input.durationSec,
+    naturalEnd: input.naturalEnd,
+  });
+  const { outcome, boundedReward } = classification;
+  const curMood = resolveTrackMoodKey(track);
+
+  const prevRepeats = sessionRepeatCounts.get(trackKey) || 0;
+  let isRepeat = false;
+  if (outcome === 'complete' || outcome === 'engaged') {
+    isRepeat = prevRepeats >= 1;
+    sessionRepeatCounts.set(trackKey, prevRepeats + 1);
+  }
+
+  // Track affinity update with bounded repeat bonus
+  const repeatBonus = isRepeat ? Math.min(0.45, prevRepeats * 0.15) : 0;
+  let trackDelta = 0;
+  if (outcome === 'complete') trackDelta = 0.65 + repeatBonus;
+  else if (outcome === 'engaged') trackDelta = 0.25 + repeatBonus * 0.5;
+  else if (outcome === 'partial_skip') trackDelta = -0.15;
+  else trackDelta = -0.65;
+
+  updateStoredTrackAffinity(
+    trackKey,
+    trackDelta,
+    {
+      complete: outcome === 'complete',
+      quickSkip: outcome === 'quick_skip',
+      repeat: isRepeat,
+    },
+    now
+  );
+
+  // Mood affinity update (centered around 0.45 neutral completion)
+  updateStoredMoodAffinity(curMood, (boundedReward - 0.45) * 0.8, now);
+
+  // Session transition momentum + newest-first mood history
+  updateMoodTransitionAndRecent(curMood, outcome, boundedReward, now);
+
+  // Attributed Bandit arm update only when sourceChannel is known
+  if (isValidRecoChannel(track.sourceChannel)) {
+    const bandit = getChannelBanditState(now);
+    const weight = isRepeat ? Math.min(1.5, 1.0 + prevRepeats * 0.15) : 1.0;
+    bandit[track.sourceChannel] = applyBoundedBanditReward(
+      track.sourceChannel,
+      bandit[track.sourceChannel],
+      boundedReward,
+      weight,
+      now
+    );
+    safeWriteJson(BANDIT_STORAGE_KEY, bandit);
+  }
+
+  // Sync artist skip/like maps cleanly on strong signals without duplicate events
+  if (outcome === 'quick_skip') {
+    incrementArtistCount(SKIP_COUNT_KEY, track, 1, false);
+  } else if (outcome === 'complete' && isRepeat) {
+    incrementArtistCount(LIKE_COUNT_KEY, track, 0.5, false);
+  }
+
+  emitFeedbackUpdated(true);
+  return classification;
+}
+
+export function recordExplicitLikeFeedback(track: Track | undefined, added: boolean): void {
+  if (!track || track.id === 'placeholder') return;
+  const trackKey = resolveTrackAffinityKey(track);
+  const now = Date.now();
+  const mood = resolveTrackMoodKey(track);
+
+  if (added) {
+    updateStoredTrackAffinity(trackKey, 1.2, { complete: true }, now);
+    updateStoredMoodAffinity(mood, 0.55, now);
+    if (isValidRecoChannel(track.sourceChannel)) {
+      const bandit = getChannelBanditState(now);
+      bandit[track.sourceChannel] = applyBoundedBanditReward(
+        track.sourceChannel,
+        bandit[track.sourceChannel],
+        1.0,
+        1.0,
+        now
+      );
+      safeWriteJson(BANDIT_STORAGE_KEY, bandit);
+    }
+    incrementArtistCount(LIKE_COUNT_KEY, track, 1, false);
+  } else {
+    updateStoredTrackAffinity(trackKey, -0.8, { quickSkip: true }, now);
+    updateStoredMoodAffinity(mood, -0.25, now);
+  }
+
+  emitFeedbackUpdated(true);
+}
+
+function topDecayedEntries(map: Record<string, number>, maxEntries: number): Record<string, number> {
+  const sorted = Object.entries(map)
+    .filter(([, v]) => Number.isFinite(v) && Math.abs(v) > 0.005)
+    .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+    .slice(0, maxEntries);
+  const out: Record<string, number> = {};
+  for (const [k, v] of sorted) {
+    out[k] = Number(v.toFixed(3));
+  }
+  return out;
+}
+
+export function getBanditAndAffinityPayload(now = Date.now()): {
+  channelBandit: Partial<ChannelBanditMap>;
+  trackAffinityById: Record<string, number>;
+  moodAffinityByName: Record<string, number>;
+  moodTransitions: Record<string, number>;
+  recentMoods: string[];
+} {
+  return {
+    channelBandit: getChannelBanditState(now),
+    trackAffinityById: topDecayedEntries(
+      readDecayedScalarMap<TrackAffinityEntry>(TRACK_AFFINITY_KEY, now),
+      40
+    ),
+    moodAffinityByName: topDecayedEntries(
+      readDecayedScalarMap<MoodAffinityEntry>(MOOD_AFFINITY_KEY, now),
+      15
+    ),
+    moodTransitions: topDecayedEntries(
+      readDecayedScalarMap<MoodTransitionEntry>(MOOD_TRANSITIONS_KEY, now),
+      20
+    ),
+    recentMoods: getRecentMoodsList().slice(0, 12),
+  };
+}
+
+function getDeterministicChannelWeights(
+  channelBandit: Partial<ChannelBanditMap>,
+  now = Date.now()
+): Record<RecoChannel, number> {
+  const raw = {} as Record<RecoChannel, number>;
+  let total = 0;
+  for (const ch of RECO_CHANNELS) {
+    const arm = decayBanditArm(ch, channelBandit[ch], now);
+    const mean = clampScalar(arm.alpha / Math.max(0.2, arm.alpha + arm.beta), 0.04, 0.85);
+    raw[ch] = mean;
+    total += mean;
+  }
+  const factor = total > 0 ? 1.08 / total : 1;
+  const normalized = {} as Record<RecoChannel, number>;
+  for (const ch of RECO_CHANNELS) {
+    normalized[ch] = Number((raw[ch] * factor).toFixed(4));
+  }
+  return normalized;
+}
+
+export interface ClientReRankOptions {
+  anchorMood?: string;
+  anchorLanguage?: string;
+  limit?: number;
+  mmrLambda?: number;
+  preserveOrderBias?: number;
+  deterministic?: boolean;
+}
+
+/**
+ * Sub-millisecond client-side re-ranking overlay for D1/IndexedDB snapshots
+ * and upcoming queue ordering using Bandit weights, track/mood affinity,
+ * session transition momentum, artist feedback, and Multi-Cluster MMR.
+ */
+export function reRankRecommendations(
+  tracks: Track[],
+  opts?: ClientReRankOptions
+): Track[] {
+  if (!Array.isArray(tracks) || tracks.length <= 1) return tracks;
+
+  const now = Date.now();
+  const channelBandit = getChannelBanditState(now);
+  const channelWeights =
+    opts?.deterministic === false
+      ? sampleChannelWeights(channelBandit, Math.random, now)
+      : getDeterministicChannelWeights(channelBandit, now);
+
+  const { likeCountsByArtist, skipCountsByArtist } = getArtistFeedbackMaps();
+  const trackAffinity = readDecayedScalarMap<TrackAffinityEntry>(TRACK_AFFINITY_KEY, now);
+  const moodAffinity = readDecayedScalarMap<MoodAffinityEntry>(MOOD_AFFINITY_KEY, now);
+  const moodTransitions = readDecayedScalarMap<MoodTransitionEntry>(MOOD_TRANSITIONS_KEY, now);
+  const storedRecentMoods = getRecentMoodsList();
+  const normalizedAnchorMood = String(opts?.anchorMood || '').trim().toLowerCase();
+  const recentMoods = normalizedAnchorMood
+    ? [normalizedAnchorMood, ...storedRecentMoods]
+    : storedRecentMoods;
+  const orderBiasStep = opts?.preserveOrderBias ?? 0.008;
+
+  const candidates = tracks.map((trk, idx) => {
+    const trackKey = resolveTrackAffinityKey(trk);
+    const mood = resolveTrackMoodKey(trk);
+    const artistScore = scoreTrackWithFeedback(trk, likeCountsByArtist, skipCountsByArtist);
+    const tAff = clampScalar(Number(trackAffinity[trackKey] || 0) * 0.35, -1.1, 1.5);
+    const mAff = clampScalar(Number(moodAffinity[mood] || 0) * 0.28, -0.7, 1.0);
+    const transBoost = computeTransitionMomentumBoost(recentMoods, mood, moodTransitions);
+    const banditDelta = isValidRecoChannel(trk.sourceChannel)
+      ? (channelWeights[trk.sourceChannel] - BASELINE_CHANNEL_WEIGHTS[trk.sourceChannel]) * 1.6
+      : 0;
+    const anchorMoodBoost = normalizedAnchorMood && mood === normalizedAnchorMood ? 0.12 : 0;
+    const baseScore =
+      artistScore + tAff + mAff + transBoost + banditDelta + anchorMoodBoost - idx * orderBiasStep;
+
+    const primaryArtist =
+      splitTrackArtistKeys(trk.artist || '')[0] ||
+      normalizeArtistFeedbackKey(trk.artist || '') ||
+      'unknown';
+    const albumKey = normalizeArtistFeedbackKey(trk.album || '') || 'single';
+    const language = String(trk.language || opts?.anchorLanguage || 'hindi').trim().toLowerCase();
+
+    return {
+      item: trk,
+      baseScore,
+      clusterKey: `${language}::${mood}`,
+      features: {
+        baseTitle: normalizeBaseTitleForMmr(trk.title || ''),
+        primaryArtist,
+        albumKey,
+        language,
+        mood,
+        yearBucket: getYearBucket(trk.year),
+        durBucket: getDurationBucket(parseTrackDurationSec(trk.duration)),
+      },
+    };
+  });
+
+  return selectWithMmrAndClusters(candidates, opts?.limit ?? tracks.length, {
+    mmrLambda: opts?.mmrLambda ?? 0.72,
+    enforceUniqueAlbum: true,
+  });
 }

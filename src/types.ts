@@ -20,6 +20,8 @@ export interface Track {
   lyricsSnippet?: string;
   playCount?: number;
   language?: string;
+  sourceChannel?: 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+  sourceMood?: string;
   source?: 'youtube' | 'jamendo' | 'freetouse' | 'itunes-preview';
   isPreview?: boolean;
 }
