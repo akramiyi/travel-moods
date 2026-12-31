@@ -2218,6 +2218,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             setIsBuffering(false);
             setIsPlaying(false);
             updateMediaSessionPlaybackState('paused');
+            setBgStatusBanner('Tap Play once to enable synced audio in browser');
             return;
           }
           console.warn('[Native Audio Play Error]', err);
@@ -4172,6 +4173,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     if (duoPrevPlayingRef.current === isPlaying) return;
     duoPrevPlayingRef.current = isPlaying;
     if (Date.now() < duoSuppressEventsUntilRef.current) return;
+    // CRITICAL: Never broadcast fake 'pause' when playback briefly dips during buffering, seeking, or track loading
+    if (!isPlaying && !userPausedRef.current) return;
     window.dispatchEvent(
       new CustomEvent('travel-moods-player-duo-event', {
         detail: {
@@ -4319,9 +4322,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         if (typeof cmd.positionMs === 'number' && cmd.positionMs > 1500) {
           pendingResumeRef.current = { trackId: fullTrack.id, time: cmd.positionMs / 1000 };
         }
+        const wantAutoPlay = cmd.isPlaying !== false;
+        userPausedRef.current = !wantAutoPlay;
+        userPlayIntentRef.current = { intent: wantAutoPlay ? 'playing' : 'paused', setAt: Date.now() };
         duoPrevTrackIdRef.current = fullTrack.id;
-        duoPrevPlayingRef.current = cmd.isPlaying !== false;
-        handlePlaylistSwitchRef.current('Duo Sync', [fullTrack], 0, undefined, cmd.isPlaying !== false);
+        duoPrevPlayingRef.current = wantAutoPlay;
+        handlePlaylistSwitchRef.current('Duo Sync', [fullTrack], 0, undefined, wantAutoPlay);
       }
     };
     window.addEventListener('travel-moods-duo-remote-cmd', onDuoRemoteCmd);
