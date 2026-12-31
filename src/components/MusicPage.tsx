@@ -103,7 +103,6 @@ import {
   MoreHorizontal,
   ExternalLink,
   ArrowDownCircle,
-  AudioWaveform,
   Mic,
   Bell,
   Download,
@@ -4219,7 +4218,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             title="Travel Moods"
             aria-label="Travel Moods Home"
           >
-            <AudioWaveform className="w-[18px] h-[18px]" strokeWidth={2.5} />
+            <svg className="w-[18px] h-[18px]" viewBox="32 30 44 44" fill="currentColor" aria-hidden="true">
+              <rect x="37.6" y="51" width="7.6" height="19" rx="2.6" />
+              <rect x="50.2" y="34" width="7.6" height="36" rx="2.6" />
+              <rect x="62.8" y="43" width="7.6" height="27" rx="2.6" />
+            </svg>
           </button>
           <div className="flex items-center bg-[#1f1f1f] p-0.5 rounded-full">
             <button

@@ -50,18 +50,51 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 );
 
+const dismissLaunchSplash = () => {
+  if (typeof document === 'undefined') return;
+  const el = document.getElementById('tm-launch-splash');
+  if (!el || el.dataset.dismissing === '1') return;
+  el.dataset.dismissing = '1';
+
+  const reduced =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const startedAt =
+    typeof window !== 'undefined' && typeof (window as any).__tmLaunchStartAt === 'number'
+      ? (window as any).__tmLaunchStartAt
+      : 0;
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const minAnimationMs = reduced ? 0 : 760;
+  const remainingMs = startedAt > 0 ? Math.max(0, minAnimationMs - (now - startedAt)) : 0;
+
+  window.setTimeout(() => {
+    el.classList.add('tm-splash-hide');
+    window.setTimeout(() => {
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }, 240);
+  }, remainingMs);
+};
+
 if (typeof window !== 'undefined' && Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('SplashScreen')) {
   let splashHidden = false;
   const hideSplashSafely = () => {
     if (splashHidden) return;
     splashHidden = true;
-    void SplashScreen.hide({ fadeOutDuration: 200 }).catch(() => {});
+    void SplashScreen.hide({ fadeOutDuration: 150 }).catch(() => {});
+    dismissLaunchSplash();
   };
   const fallbackTimer = window.setTimeout(hideSplashSafely, 3000);
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
       window.clearTimeout(fallbackTimer);
       hideSplashSafely();
+    });
+  });
+} else if (typeof window !== 'undefined') {
+  window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
+      dismissLaunchSplash();
     });
   });
 }
