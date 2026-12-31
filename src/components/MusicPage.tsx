@@ -5475,8 +5475,26 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   className="pointer-events-none absolute right-0 top-0 bottom-0 w-3.5 z-10 bg-gradient-to-l from-[#121212] to-transparent"
                 />
                 <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap pl-1.5 pr-3.5 py-0.5">
+                  <button
+                    key="mob-chip-all"
+                    type="button"
+                    onClick={() => setSelectedVibe('all')}
+                    className={`h-8 px-3.5 rounded-full text-[13px] shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer active:scale-95 [-webkit-tap-highlight-color:transparent] ${
+                      selectedVibe === 'all'
+                        ? 'bg-[#1ed760] text-black font-bold'
+                        : 'bg-[#232323] text-white font-medium hover:bg-[#2a2a2a]'
+                    }`}
+                  >
+                    All
+                  </button>
+                  <DuoChip
+                    variant="mobile"
+                    isActive={Boolean(duo.session)}
+                    isConnected={duo.connectionState === 'connected'}
+                    unreadCount={duo.unreadCount}
+                    onClick={() => setShowDuoSheet(true)}
+                  />
                   {[
-                    { id: 'all', label: 'All' },
                     { id: 'romance', label: 'Romance' },
                     { id: 'party', label: 'Party' },
                     { id: 'lofi', label: 'Lo-Fi' },
@@ -5497,13 +5515,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       {chip.label}
                     </button>
                   ))}
-                  <DuoChip
-                    variant="mobile"
-                    isActive={Boolean(duo.session)}
-                    isConnected={duo.connectionState === 'connected'}
-                    unreadCount={duo.unreadCount}
-                    onClick={() => setShowDuoSheet(true)}
-                  />
                 </div>
               </div>
             </div>
@@ -5550,8 +5561,26 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         {/* Home Header: Desktop Filter Chips (kept outside space-y-5 so mobile adds zero top phantom gap) */}
         {!activeQuery && (
           <div className="hidden lg:flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap pb-1 lg:mb-4">
+            <button
+              key="desk-chip-all"
+              type="button"
+              onClick={() => setSelectedVibe('all')}
+              className={`h-8 px-3 rounded-full text-sm shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer ${
+                selectedVibe === 'all'
+                  ? 'bg-white text-black font-semibold'
+                  : 'bg-white/10 text-white font-normal hover:bg-white/[0.18]'
+              }`}
+            >
+              All
+            </button>
+            <DuoChip
+              variant="desktop"
+              isActive={Boolean(duo.session)}
+              isConnected={duo.connectionState === 'connected'}
+              unreadCount={duo.unreadCount}
+              onClick={() => setShowDuoSheet(true)}
+            />
             {[
-              { id: 'all', label: 'All' },
               { id: 'romance', label: 'Romance' },
               { id: 'party', label: 'Party' },
               { id: 'lofi', label: 'Lo-Fi' },
@@ -5572,13 +5601,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 {chip.label}
               </button>
             ))}
-            <DuoChip
-              variant="desktop"
-              isActive={Boolean(duo.session)}
-              isConnected={duo.connectionState === 'connected'}
-              unreadCount={duo.unreadCount}
-              onClick={() => setShowDuoSheet(true)}
-            />
           </div>
         )}
 
