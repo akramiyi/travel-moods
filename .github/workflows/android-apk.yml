@@ -149,7 +149,7 @@ jobs:
           git push -f origin refs/tags/latest:refs/tags/latest
 
       - name: Publish APK & OTA assets to GitHub Releases (latest)
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: latest
           name: Travel Moods Android APK (Latest)
