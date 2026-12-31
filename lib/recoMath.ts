@@ -46,24 +46,33 @@ export function inferTrackMoodShared(
   const explicit = (explicitMood || '').trim().toLowerCase();
   if (explicit) return explicit;
   const text = `${title} ${artist} ${album}`.toLowerCase();
+  // Check sad & party before romantic so breakup tracks mentioning "dil"/"tum" or club tracks don't misclassify
   if (
-    /\b(kesariya|tum|pyar|ishq|dil|mohabbat|apna|raabta|shayad|satranga|tujh|rab|kalank|love|romance|humsafar)\b/.test(
+    /\b(channa|mereya|judai|bewafa|tanhai|dard|aansu|agar tum|sad|tadap|hamdard|humdard|naina|zaroorat|fitoor|khairiyat|chaahunga|adhoore|adhuri|bekhayali|tujhe kitna|banjaara|galliyan|bhula|alvida|ruswai|phir bhi|ae dil hai mushkil|kal ho naa ho|muskurane|kabira|lo maan liya|thodi jagah|mera dil bhi|kyunki|heartbreak|breakup)\b/.test(
+      text
+    )
+  ) {
+    return 'sad';
+  }
+  if (
+    /\b(party|nach|dance|dj|club|patola|badtameez|hookah|kar gayi|workout|energy|daaru|aaj ki raat|thumkeshwari|nashe|gallan|laung laachi|sadda|slowly|mast kalander|bom diggy|kala chashma|dilbar|pataka|bhangra|proper patola|jatt te|saregama\s*carvaan\s*party)\b/.test(
+      text
+    )
+  ) {
+    return 'party';
+  }
+  if (
+    /\b(kesariya|tum|pyar|pyaar|ishq|dil|mohabbat|apna|raabta|shayad|satranga|tujh|rab|kalank|love|romance|humsafar|chand mera|pal pal|phir mohabbat|zihaal|jugraafiya|gale lag|tu hi|tere bina|raataan|pehli nazar|bahut jatate)\b/.test(
       text
     )
   ) {
     return 'romantic';
-  }
-  if (/\b(channa|mereya|judai|bewafa|tanhai|dard|aansu|agar tum|sad|tadap|hamdard)\b/.test(text)) {
-    return 'sad';
   }
   if (/\b(kun|faya|sufi|qalandar|maula|noor|mangal|qawwali|devotional|ramayana)\b/.test(text)) {
     return 'soulful';
   }
   if (/\b(ilahi|roobaroo|safar|rahi|drive|highway|yeh jawaani|travel|road|patakha)\b/.test(text)) {
     return 'road trip';
-  }
-  if (/\b(party|nach|dance|dj|club|patola|badtameez|hookah|kar gayi|workout|energy)\b/.test(text)) {
-    return 'party';
   }
   if (/\b(faded|spectre|darkside|ignite|alone|walker|edm|electronic|on my way)\b/.test(text)) {
     return 'electronic';
@@ -353,10 +362,19 @@ export function computeTransitionMomentumBoost(
   moodTransitions: Record<string, number> | undefined
 ): number {
   if (!recentMoods?.length || !candidateMood || !moodTransitions) return 0;
-  const latestMood = String(recentMoods[0] || '').trim().toLowerCase();
-  if (!latestMood) return 0;
-  const key = `${latestMood}>${candidateMood.toLowerCase()}`;
-  const weight = Number(moodTransitions[key] || 0) || 0;
+  const cand = candidateMood.toLowerCase();
+  const latestNewestFirst = String(recentMoods[0] || '').trim().toLowerCase();
+  const latestChronological = String(recentMoods[recentMoods.length - 1] || '').trim().toLowerCase();
+
+  const wPrimary = latestNewestFirst
+    ? Number(moodTransitions[`${latestNewestFirst}>${cand}`] || 0) || 0
+    : 0;
+  const wTail =
+    latestChronological && latestChronological !== latestNewestFirst
+      ? Number(moodTransitions[`${latestChronological}>${cand}`] || 0) || 0
+      : 0;
+
+  const weight = wPrimary !== 0 ? wPrimary : wTail;
   if (weight === 0) return 0;
   // Soft saturating boost/penalty bounded in [-0.18, +0.22]
   return weight > 0

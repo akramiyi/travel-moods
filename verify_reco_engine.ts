@@ -405,6 +405,12 @@ async function run() {
               mockSaavnSong(`sr-${q}-2`, `${q} Yaad Sad`, 'KK', `Album ${q} 2`),
               mockSaavnSong(`sr-${q}-3`, `${q} Safar Vibe`, 'Pritam', `Album ${q} 3`),
               mockSaavnSong(`sr-${q}-4`, `${q} Dance Party`, 'Diljit Dosanjh', `Album ${q} 4`, 'punjabi'),
+              mockSaavnSong('spam-rhyme-1', 'Machli Jal Ki Rani Hai', 'Hindi Rhymes by LooLoo', 'Kids Album'),
+              mockSaavnSong('spam-rhyme-2', 'Chidiya Rani Badi Sayani', 'LooLoo Kids', 'Balgeet'),
+              mockSaavnSong('spam-pipe-1', 'Mere Baad Rahena Sanam | Latest |', 'Echo Verse Music', 'Latest'),
+              mockSaavnSong('spam-dev-1', 'Hey Gauri Sut Mangal Murti', 'Bhajan Singer', 'Bhakti'),
+              mockSaavnSong('spam-var-1', 'Apna Bana Le - Vocals Only', 'Arijit Singh', 'Bhediya'),
+              mockSaavnSong('spam-jhk-1', 'Tu Shayar Hai - Jhankar Beats', 'Alka Yagnik', 'Saajan'),
             ],
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
@@ -449,6 +455,7 @@ async function run() {
         typeof trk.sourceMood === 'string' && trk.sourceMood.length > 0,
         `Track ${trk.id} missing sourceMood`
       );
+      assert.ok(!trk.id.startsWith('spam-'), `Junk/nursery/spam track leaked into reco output: ${trk.id} (${trk.title})`);
     }
     assert.ok(recoResult.meta.channelWeights, 'meta.channelWeights must be populated');
     assert.equal(Object.keys(recoResult.meta.channelWeights!).length, 6, 'All 6 channel weights must be returned');
@@ -456,6 +463,11 @@ async function run() {
       '7. Server Engine Attribution & Weights',
       true,
       `tracks=${recoResult.tracks.length}, sample=${recoResult.tracks[0].sourceChannel}:${recoResult.tracks[0].sourceMood}, weightsF=${recoResult.meta.channelWeights!.F}`
+    );
+    logCheck(
+      '8. Anti-Spam / Nursery / Variant Filter',
+      true,
+      `0/6 injected junk tracks leaked into ${recoResult.tracks.length} returned tracks`
     );
   } finally {
     globalThis.fetch = realFetch;

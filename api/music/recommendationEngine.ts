@@ -107,7 +107,34 @@ const DEFAULT_CHANNEL_WEIGHTS: Record<RecommendationChannel, number> = {
 const CHANNEL_ORDER: RecommendationChannel[] = ['A', 'B', 'C', 'D', 'E', 'F'];
 
 const VARIANT_BLOCKLIST_RE =
-  /(?:\b(?:remix|re[\s-]?mix|lofi|lo[\s-]?fi|slowed(?:\s*\+\s*reverb)?|reverb|unplugged|version|female[\s-]?version|male[\s-]?version|mashup|cover|instrumental|sped[\s-]?up|8d|dj[\s-]?mix|karaoke|tribute|ringtone|reprise|background\s*score|bgm|theme)\b|-\s*(?:female|male)\s*$|\(\s*(?:female|male)\s*\))/i;
+  /(?:\b(?:remix|re[\s-]?mix|lofi|lo[\s-]?fi|slowed(?:\s*\+\s*reverb)?|reverb|unplugged|version|female[\s-]?version|male[\s-]?version|mashup|cover|instrumental|sped[\s-]?up|8d|dj[\s-]?mix|jhankar(?:\s*beats?)?|karaoke|tribute|ringtone|reprise|prelude|reply|vocals?\s*only|a\s*capella|acapella|piano\s*cover|flute\s*cover|dialog(?:ue)?|background\s*score|bgm|theme)\b|-\s*(?:female|male|reply)\s*$|\(\s*(?:female|male|reply)\s*\))/i;
+
+const KIDS_NURSERY_RE =
+  /(?:\b(?:nursery|rhymes?|looloo|chuchu|cocomelon|machli\s+jal|chidiya\s+rani|twinkle\s+twinkle|johny\s+johny|baa\s+baa|alphabet\s+song|balgeet|poems?\s+for\s+kids|kids\s+song|when\s+you\s+are\s+happy|body\s+parts|nani\s+teri\s+morni|lakdi\s+ki\s+kathi)\b)/i;
+
+const DEVOTIONAL_NOISE_RE =
+  /(?:\b(?:aarti|chalisa|mantra|stuti|stotra|bhajan|kirtan|mangal\s+murti|gauri\s+sut|gayatri|ganpati\s+bappa|hanuman\s+chalisa)\b)/i;
+
+const SPAM_ARTIST_OR_TITLE_RE =
+  /(?:\b(?:echo\s*verse|hitzone|lofi\s*zone|chillhop\s*sleep)\b|\|)/i;
+
+const GENERIC_SPAM_TITLES = new Set(['latest', 'mouse', '2020 vision', 'songs', 'song', 'track']);
+
+function isLowQualityRecoTrack(
+  item: { title?: string; artist?: string; album?: string },
+  allowDevotional: boolean
+): boolean {
+  const title = decodeHtml(item.title || '');
+  const artist = decodeHtml(item.artist || '');
+  const album = decodeHtml(item.album || '');
+  const combined = `${title} ${artist} ${album}`;
+  if (KIDS_NURSERY_RE.test(combined)) return true;
+  if (SPAM_ARTIST_OR_TITLE_RE.test(title) || SPAM_ARTIST_OR_TITLE_RE.test(artist)) return true;
+  const normTitle = title.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (GENERIC_SPAM_TITLES.has(normTitle)) return true;
+  if (!allowDevotional && DEVOTIONAL_NOISE_RE.test(combined)) return true;
+  return false;
+}
 
 const GENERIC_ARTIST_TOKENS = new Set([
   '',
@@ -486,12 +513,67 @@ export async function generateRecommendations(
   const yearNum = parseInt(seed.year, 10);
   const validYear =
     Number.isFinite(yearNum) && yearNum >= 1950 && yearNum <= currentYear + 1 ? String(yearNum) : '';
-  const fallbackPrefMood = preferredMoods[0] || '';
+  const moodAffinityMap =
+    input.moodAffinityByName && typeof input.moodAffinityByName === 'object'
+      ? input.moodAffinityByName
+      : {};
+  const rawRecentMoods = Array.isArray(input.recentMoods)
+    ? input.recentMoods.map((m) => String(m || '').trim().toLowerCase()).filter(Boolean)
+    : [];
+
+  let dominantAffinityMood = '';
+  let bestAffScore = 0.8;
+  for (const [mKey, mVal] of Object.entries(moodAffinityMap)) {
+    const num = Number(mVal) || 0;
+    const normM = mKey.trim().toLowerCase();
+    if (normM && normM !== 'popular' && num > bestAffScore) {
+      bestAffScore = num;
+      dominantAffinityMood = normM;
+    }
+  }
+
+  const recentMoodCounts = new Map<string, number>();
+  for (const rm of rawRecentMoods) {
+    if (!rm || rm === 'popular') continue;
+    if ((Number(moodAffinityMap[rm]) || 0) <= -1.0) continue;
+    recentMoodCounts.set(rm, (recentMoodCounts.get(rm) || 0) + 1);
+  }
+  let dominantRecentMood = '';
+  let bestRecentCnt = 0;
+  for (const [rm, cnt] of recentMoodCounts.entries()) {
+    if (cnt > bestRecentCnt) {
+      bestRecentCnt = cnt;
+      dominantRecentMood = rm;
+    }
+  }
+
+  const transitionTargetMoods = Object.entries(input.moodTransitions || {})
+    .filter(([, w]) => (Number(w) || 0) > 0.3)
+    .sort((a, b) => (Number(b[1]) || 0) - (Number(a[1]) || 0))
+    .map(([edge]) => String(edge.split('>')[1] || '').trim().toLowerCase())
+    .filter((m) => m && m !== 'popular' && (Number(moodAffinityMap[m]) || 0) > -1.0);
+
+  const fallbackPrefMood =
+    preferredMoods[0] || dominantAffinityMood || dominantRecentMood || transitionTargetMoods[0] || '';
   const mood =
     rawTrackId || rawTitle
       ? inferTrackMood(seed.title, seed.artist, seed.album, input.mood || input.genre || fallbackPrefMood)
       : input.mood || input.genre || fallbackPrefMood || 'popular';
   const contextMood = getContextMoodForHour(input.localHour);
+  const sessionTargetMoods = Array.from(
+    new Set([
+      ...(mood && mood !== 'popular' ? [mood] : []),
+      ...preferredMoods,
+      ...Array.from(recentMoodCounts.keys()),
+      ...transitionTargetMoods,
+    ])
+  ).filter((m) => m && m !== 'popular' && (Number(moodAffinityMap[m]) || 0) > -1.0);
+  const allowDevotional = [
+    mood,
+    input.genre || '',
+    ...preferredMoods,
+    ...(Array.isArray(input.likedGenres) ? input.likedGenres : []),
+  ].some((g) => /devotional|bhajan|sufi/.test(String(g || '').toLowerCase()));
 
   const nowMs = Date.now();
   const normalizedLikeMap: Record<string, number> = {};
@@ -551,6 +633,28 @@ export async function generateRecommendations(
   if (currentBaseTitle) recentTitleSet.add(currentBaseTitle);
 
   const topLikedGenre = likedGenres.find((g) => g !== language && g !== mood) || '';
+  const batchMoodHints = new WeakMap<object, string>();
+  const tagBatchMood = (items: RecommendationTrack[], bMood?: string): RecommendationTrack[] => {
+    if (bMood && bMood !== 'popular') {
+      for (const it of items) {
+        if (it && typeof it === 'object') batchMoodHints.set(it, bMood);
+      }
+    }
+    return items;
+  };
+  const toMoodSearchQuery = (lang: string, m: string): string => {
+    const cleanM = (m || '').trim().toLowerCase();
+    const isHindi = lang === 'hindi' || lang === 'urdu';
+    if (cleanM === 'sad') return isHindi ? 'bollywood sad songs' : `${lang} sad songs`;
+    if (cleanM === 'party' || cleanM === 'energetic') {
+      return isHindi ? 'bollywood dance party songs' : `${lang} party dance songs`;
+    }
+    if (cleanM === 'romantic') return isHindi ? 'hindi love romantic songs' : `${lang} romantic songs`;
+    if (cleanM === 'lofi') return `${lang} chill calm songs`;
+    if (cleanM === 'sufi') return `sufi ${lang} songs`;
+    if (!cleanM || cleanM === 'popular') return isHindi ? 'top hindi songs' : `best ${lang} songs`;
+    return `${lang} ${cleanM} songs`;
+  };
 
   // 6-Channel parallel recall (Channels A..E + F Discovery)
   const [chARes, chBRes, chCRes, chDRes, chERes, chFRes] = await Promise.allSettled([
@@ -580,9 +684,37 @@ export async function generateRecommendations(
         : [];
       if (suggestions.length >= 6) return suggestions;
 
+      const secondaryTarget = sessionTargetMoods[1];
+      if (!rawTitle && !primarySinger && secondaryTarget) {
+        const [plA, plB] = await Promise.all([
+          searchPlaylistsDirect(`${language} ${sessionTargetMoods[0]} hits`, 1).catch(() => []),
+          searchPlaylistsDirect(`${language} ${secondaryTarget} hits`, 1).catch(() => []),
+        ]);
+        const [detA, detB] = await Promise.all([
+          plA[0]?.id ? getPlaylistByIdDirect(plA[0].id).catch(() => null) : Promise.resolve(null),
+          plB[0]?.id ? getPlaylistByIdDirect(plB[0].id).catch(() => null) : Promise.resolve(null),
+        ]);
+        const tracksA = Array.isArray(detA?.tracks)
+          ? tagBatchMood(detA.tracks.slice(0, 10).map(mapRawPlaylistTrack), sessionTargetMoods[0])
+          : [];
+        const tracksB = Array.isArray(detB?.tracks)
+          ? tagBatchMood(detB.tracks.slice(0, 10).map(mapRawPlaylistTrack), secondaryTarget)
+          : [];
+        const interleaved: RecommendationTrack[] = [];
+        for (let i = 0; i < Math.max(tracksA.length, tracksB.length); i++) {
+          if (i < tracksA.length) interleaved.push(tracksA[i]);
+          if (i < tracksB.length) interleaved.push(tracksB[i]);
+        }
+        return [...suggestions, ...interleaved];
+      }
+
+      const fallbackMoodLabel =
+        sessionTargetMoods[0] || (mood && mood !== 'popular' ? mood : 'romantic');
+      const seedPenalized = getFeedbackDelta(seed.artist, normalizedLikeMap, normalizedSkipMap) < -0.25;
       const playlistQuery =
-        `${currentBaseTitle || seed.title} ${primarySinger}`.trim() ||
-        `${language} ${preferredMoods[0] || 'top'} playlist`.trim();
+        !seedPenalized && (currentBaseTitle || seed.title)
+          ? `${currentBaseTitle || seed.title} ${primarySinger}`.trim()
+          : `${language} ${fallbackMoodLabel} hits`.trim();
       const playlists = await searchPlaylistsDirect(playlistQuery, 2).catch(() => []);
       const plDetails = await Promise.all(
         playlists
@@ -598,54 +730,87 @@ export async function generateRecommendations(
           }
         }
       }
-      return [...suggestions, ...coTracks];
+      return tagBatchMood([...suggestions, ...coTracks], sessionTargetMoods[0] || mood);
     })(),
 
-    // Channel C (0.20): Preferred Language + Track Mood + Preferred Moods + Context Mood
+    // Channel C (0.20): Preferred Language + Track Mood + Session Moods + Context Mood
     (async (): Promise<RecommendationTrack[]> => {
-      const toMoodSearchTerm = (m: string) =>
-        m === 'lofi' ? 'chill acoustic calm' : m === 'sufi' ? 'sufi devotional' : m;
-      const moodTerm = toMoodSearchTerm(mood);
-      const moodQuery = `${language} ${moodTerm} songs`.trim();
-      const contextQuery = `${language} ${toMoodSearchTerm(contextMood)} songs`.trim();
-      const prefMoodQueries = preferredMoods
-        .slice(0, 2)
-        .map((pm) => `${language} ${toMoodSearchTerm(pm)} songs`.trim())
-        .filter((q) => q !== moodQuery && q !== contextQuery);
+      const primaryMood = sessionTargetMoods[0] || mood;
+      const secondaryMood = sessionTargetMoods[1] || '';
+      const moodQuery = toMoodSearchQuery(language, primaryMood);
+      const secondaryMoodQuery = secondaryMood ? toMoodSearchQuery(language, secondaryMood) : '';
+      const contextQuery =
+        sessionTargetMoods.length === 0 ? toMoodSearchQuery(language, contextMood) : '';
       const secondaryLangQuery = secondaryPrefLang
-        ? `${secondaryPrefLang} ${toMoodSearchTerm(preferredMoods[0] || mood)} songs`.trim()
+        ? toMoodSearchQuery(secondaryPrefLang, primaryMood)
         : '';
 
-      const [moodTracks, contextTracks, likedGenreTracks, ...prefMoodBatches] = await Promise.all([
-        searchSongsDirect(moodQuery, 12),
-        contextQuery !== moodQuery ? searchSongsDirect(contextQuery, 10) : Promise.resolve([]),
-        topLikedGenre ? searchSongsDirect(`${language} ${topLikedGenre} hits`, 8) : Promise.resolve([]),
-        ...prefMoodQueries.map((pq) => searchSongsDirect(pq, 10)),
-        secondaryLangQuery ? searchSongsDirect(secondaryLangQuery, 10) : Promise.resolve([]),
-      ]);
-      return [...moodTracks, ...contextTracks, ...likedGenreTracks, ...prefMoodBatches.flat()];
+      const [moodTracks, secondaryMoodTracks, contextTracks, likedGenreTracks, secondaryLangTracks] =
+        await Promise.all([
+          searchSongsDirect(moodQuery, 14),
+          secondaryMoodQuery && secondaryMoodQuery !== moodQuery
+            ? searchSongsDirect(secondaryMoodQuery, 12)
+            : Promise.resolve([]),
+          contextQuery && contextQuery !== moodQuery && contextQuery !== secondaryMoodQuery
+            ? searchSongsDirect(contextQuery, 10)
+            : Promise.resolve([]),
+          topLikedGenre && topLikedGenre !== primaryMood && topLikedGenre !== secondaryMood
+            ? searchSongsDirect(toMoodSearchQuery(language, topLikedGenre), 8)
+            : Promise.resolve([]),
+          secondaryLangQuery ? searchSongsDirect(secondaryLangQuery, 10) : Promise.resolve([]),
+        ]);
+      return [
+        ...tagBatchMood(moodTracks, primaryMood),
+        ...tagBatchMood(secondaryMoodTracks, secondaryMood),
+        ...tagBatchMood(contextTracks, contextMood),
+        ...tagBatchMood(likedGenreTracks, topLikedGenre),
+        ...tagBatchMood(secondaryLangTracks, primaryMood),
+      ];
     })(),
 
-    // Channel D (0.10): Language-based Trending
-    searchSongsDirect(`trending ${language} songs`, 14),
+    // Channel D (0.10): Language-based Hit Songs (free of kids nursery rhymes)
+    (async (): Promise<RecommendationTrack[]> => {
+      const hitMood = sessionTargetMoods[0] || (mood !== 'popular' ? mood : '');
+      const q =
+        language === 'hindi'
+          ? 'top hindi songs'
+          : hitMood
+          ? toMoodSearchQuery(language, hitMood)
+          : `best ${language} songs`;
+      const items = await searchSongsDirect(q, 14).catch(() => []);
+      return tagBatchMood(items, hitMood);
+    })(),
 
     // Channel E (0.05): Metadata Similar (Same Year + Language)
     searchSongsDirect(
-      validYear ? `${validYear} ${language} songs` : `top ${language} superhits`,
+      validYear
+        ? `${validYear} ${language} film songs`
+        : language === 'hindi'
+        ? 'top bollywood superhits'
+        : `top ${language} superhits`,
       14
     ),
 
-    // Channel F (0.08): Discovery (Fresh releases / underrated low-saturation tracks)
+    // Channel F (0.08): Discovery (Mood-aligned indie gems without blocklist keywords or spam)
     (async (): Promise<RecommendationTrack[]> => {
-      const freshHits = await searchSongsDirect(`latest ${language} ${currentYear}`, 16).catch(() => []);
-      const recentFresh = freshHits.filter((tr) => {
+      const discMood = sessionTargetMoods[0] || (mood !== 'popular' ? mood : 'romantic');
+      const discQuery =
+        language === 'hindi'
+          ? `indie hindi ${discMood} songs`
+          : `indie ${language} ${discMood} songs`;
+      const freshHits = await searchSongsDirect(discQuery, 14).catch(() => []);
+      const filteredFresh = freshHits.filter((tr) => {
         const y = parseInt(tr.year || '0', 10);
         const plays = Number(tr.playCount || 0) || 0;
-        const isFreshYear = !y || y >= currentYear - 2;
-        const isUnderrated = plays === 0 || plays < 15_000_000;
-        return isFreshYear && isUnderrated;
+        const isFreshYear = !y || y >= currentYear - 4;
+        const isRealQualityUnderrated =
+          plays === 0 || (plays >= 25_000 && plays < 15_000_000);
+        return isFreshYear && isRealQualityUnderrated;
       });
-      return recentFresh.length > 0 ? recentFresh : freshHits;
+      return tagBatchMood(
+        filteredFresh.length > 0 ? filteredFresh : freshHits,
+        discMood === 'acoustic' ? 'soulful' : discMood
+      );
     })(),
   ]);
 
@@ -690,7 +855,7 @@ export async function generateRecommendations(
         continue;
       }
 
-      if (VARIANT_BLOCKLIST_RE.test(item.title)) {
+      if (VARIANT_BLOCKLIST_RE.test(item.title) || isLowQualityRecoTrack(item, allowDevotional)) {
         filteredOutCount++;
         continue;
       }
@@ -723,7 +888,10 @@ export async function generateRecommendations(
 
       const primaryArt = getPrimaryArtistKey(item.artist);
       const albumKey = normalizeBaseTitle(item.album || 'single') || 'single';
-      const inferredMood = inferTrackMood(item.title, item.artist, item.album);
+      const baseMood = inferTrackMood(item.title, item.artist, item.album);
+      const hintMood = batchMoodHints.get(item);
+      const inferredMood =
+        baseMood === 'popular' && hintMood && hintMood !== 'popular' ? hintMood : baseMood;
       const dedupKey = `${baseTitle}::${primaryArt}`;
       const posScore = chWeight * Math.max(0.55, 1 - rankIdx * 0.025);
 
@@ -780,14 +948,8 @@ export async function generateRecommendations(
   const negativeTail: CandidateRecord[] = [];
   const trackAffinityMap =
     input.trackAffinityById && typeof input.trackAffinityById === 'object' ? input.trackAffinityById : {};
-  const moodAffinityMap =
-    input.moodAffinityByName && typeof input.moodAffinityByName === 'object' ? input.moodAffinityByName : {};
   const recentMoodList =
-    Array.isArray(input.recentMoods) && input.recentMoods.length > 0
-      ? input.recentMoods
-      : mood
-      ? [mood]
-      : [];
+    rawRecentMoods.length > 0 ? rawRecentMoods : mood ? [mood] : [];
 
   for (const cand of candidatesByBaseKey.values()) {
     const feedbackDelta = getFeedbackDelta(cand.track.artist, normalizedLikeMap, normalizedSkipMap);
@@ -795,11 +957,11 @@ export async function generateRecommendations(
     const rawTrackAff = Number(trackAffinityMap[tid] || trackAffinityMap[cand.track.id] || 0) || 0;
     const trackAffDelta = clampNumber(rawTrackAff * 0.25, -0.55, 0.45);
     const rawMoodAff = Number(moodAffinityMap[cand.inferredMood] || 0) || 0;
-    const moodAffDelta = clampNumber(rawMoodAff * 0.14, -0.25, 0.25);
-    const transitionDelta = computeTransitionMomentumBoost(
-      recentMoodList,
-      cand.inferredMood,
-      input.moodTransitions
+    const moodAffDelta = clampNumber(rawMoodAff * 0.22, -0.65, 0.5);
+    const transitionDelta = clampNumber(
+      computeTransitionMomentumBoost(recentMoodList, cand.inferredMood, input.moodTransitions) * 1.5,
+      -0.28,
+      0.34
     );
 
     let score = cand.weightedScore + feedbackDelta + trackAffDelta + moodAffDelta + transitionDelta;
@@ -821,12 +983,26 @@ export async function generateRecommendations(
       likedGenres.length > 0 &&
       (likedGenres.includes(candLang) || likedGenres.includes(candMood))
     ) {
-      score += 0.08;
-    }
-    if (preferredMoods.includes(candMood)) {
       score += 0.1;
     }
-    if (candMood === contextMood) {
+    if (preferredMoods.includes(candMood)) {
+      score += 0.16;
+    }
+    if (sessionTargetMoods.includes(candMood) && candMood !== 'popular') {
+      score += candMood === mood ? 0.18 : 0.15;
+    } else if (candMood === mood && mood !== 'popular') {
+      score += 0.18;
+    } else if (sessionTargetMoods.length > 0 && candMood === 'popular') {
+      score -= 0.08;
+    } else if (
+      sessionTargetMoods.length > 0 &&
+      candMood !== 'popular' &&
+      !sessionTargetMoods.includes(candMood) &&
+      rawMoodAff <= 0
+    ) {
+      score -= 0.16;
+    }
+    if (candMood === contextMood && sessionTargetMoods.length === 0) {
       score += 0.05;
     }
 
@@ -836,7 +1012,7 @@ export async function generateRecommendations(
     }
 
     cand.finalScore = score;
-    if (cand.finalScore < 0 || feedbackDelta < 0 || trackAffDelta <= -0.25) {
+    if (cand.finalScore < 0 || feedbackDelta < 0 || trackAffDelta <= -0.25 || rawMoodAff <= -1.0) {
       negativeTail.push(cand);
     } else {
       positiveBuckets[cand.bestChannel].push(cand);
@@ -877,17 +1053,9 @@ export async function generateRecommendations(
     }
   }
 
-  for (const cand of negativeTail) {
-    if (interleavedPool.length >= prePoolLimit + 6) break;
-    const key = `${cand.baseTitle}::${cand.primaryArtistKey}`;
-    if (!preSeen.has(key)) {
-      preSeen.add(key);
-      interleavedPool.push(cand);
-    }
-  }
-
-  // Second stage (Phase 2): Multi-Cluster Taste Guard + MMR Diversity ordering over interleaved pool
-  const finalOrdered = selectWithMmrAndClusters(
+  // Second stage (Phase 2): Multi-Cluster Taste Guard + MMR Diversity over positive candidates first;
+  // only backfill from negativeTail if positive pool cannot satisfy limit.
+  const positiveOrdered = selectWithMmrAndClusters(
     interleavedPool.map((cand, poolIdx) => ({
       item: cand,
       // Combine Bandit rank position lightly with relevance score so dynamic channel quotas still steer top slots
@@ -906,6 +1074,18 @@ export async function generateRecommendations(
     limit,
     { mmrLambda: 0.72, enforceUniqueAlbum: true }
   );
+
+  const finalOrdered: CandidateRecord[] = [...positiveOrdered];
+  if (finalOrdered.length < limit) {
+    const pickedKeys = new Set(finalOrdered.map((c) => `${c.baseTitle}::${c.primaryArtistKey}`));
+    for (const cand of negativeTail) {
+      if (finalOrdered.length >= limit) break;
+      const key = `${cand.baseTitle}::${cand.primaryArtistKey}`;
+      if (pickedKeys.has(key)) continue;
+      pickedKeys.add(key);
+      finalOrdered.push(cand);
+    }
+  }
 
   return {
     tracks: finalOrdered.slice(0, limit).map(({ track: { playCount: _pc, ...clean } }) => clean),
