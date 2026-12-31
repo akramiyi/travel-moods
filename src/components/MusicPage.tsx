@@ -5309,6 +5309,42 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   >
                     Cookies
                   </button>
+                  <a
+                    href="/privacy"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      window.dispatchEvent(
+                        new CustomEvent('travel-moods-open-legal-page', { detail: 'privacy' })
+                      );
+                    }}
+                    className="hover:text-white cursor-pointer"
+                  >
+                    Privacy Policy
+                  </a>
+                  <a
+                    href="/terms"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      window.dispatchEvent(
+                        new CustomEvent('travel-moods-open-legal-page', { detail: 'terms' })
+                      );
+                    }}
+                    className="hover:text-white cursor-pointer"
+                  >
+                    Terms
+                  </a>
+                  <a
+                    href="/dmca"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      window.dispatchEvent(
+                        new CustomEvent('travel-moods-open-legal-page', { detail: 'dmca' })
+                      );
+                    }}
+                    className="hover:text-white cursor-pointer"
+                  >
+                    DMCA
+                  </a>
                   <button
                     type="button"
                     onClick={() => {
@@ -6731,6 +6767,42 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             >
               Cookie Policy
             </button>
+            <a
+              href="/privacy"
+              onClick={(e) => {
+                e.preventDefault();
+                window.dispatchEvent(
+                  new CustomEvent('travel-moods-open-legal-page', { detail: 'privacy' })
+                );
+              }}
+              className="text-white/80 hover:text-white underline underline-offset-4 transition-colors"
+            >
+              Privacy Policy
+            </a>
+            <a
+              href="/terms"
+              onClick={(e) => {
+                e.preventDefault();
+                window.dispatchEvent(
+                  new CustomEvent('travel-moods-open-legal-page', { detail: 'terms' })
+                );
+              }}
+              className="text-white/80 hover:text-white underline underline-offset-4 transition-colors"
+            >
+              Terms
+            </a>
+            <a
+              href="/dmca"
+              onClick={(e) => {
+                e.preventDefault();
+                window.dispatchEvent(
+                  new CustomEvent('travel-moods-open-legal-page', { detail: 'dmca' })
+                );
+              }}
+              className="text-white/80 hover:text-white underline underline-offset-4 transition-colors"
+            >
+              DMCA
+            </a>
             <a
               href={GITHUB_REPO_URL}
               target="_blank"

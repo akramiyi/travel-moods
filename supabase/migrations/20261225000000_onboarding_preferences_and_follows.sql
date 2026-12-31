@@ -34,16 +34,16 @@ create index if not exists idx_user_preferences_onboarding
 alter table public.user_artist_follows enable row level security;
 alter table public.user_preferences enable row level security;
 
-grant usage on schema public to anon, authenticated;
-grant select on public.user_artist_follows, public.user_preferences to anon, authenticated;
-grant insert, update, delete on public.user_artist_follows, public.user_preferences to authenticated;
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.user_artist_follows, public.user_preferences to authenticated;
 
--- Public read (needed for public /@username profile & shared taste lookups)
+-- Owner-only read (only the signed-in user may read their artist follows and taste preferences)
 drop policy if exists "Public can view user_artist_follows" on public.user_artist_follows;
-create policy "Public can view user_artist_follows"
+drop policy if exists "Users can view own artist follows" on public.user_artist_follows;
+create policy "Users can view own artist follows"
   on public.user_artist_follows for select
-  to anon, authenticated
-  using (true);
+  to authenticated
+  using ((select auth.uid()) = user_id);
 
 drop policy if exists "Users can insert own artist follows" on public.user_artist_follows;
 create policy "Users can insert own artist follows"
@@ -65,10 +65,11 @@ create policy "Users can delete own artist follows"
   using ((select auth.uid()) = user_id);
 
 drop policy if exists "Public can view user_preferences" on public.user_preferences;
-create policy "Public can view user_preferences"
+drop policy if exists "Users can view own preferences" on public.user_preferences;
+create policy "Users can view own preferences"
   on public.user_preferences for select
-  to anon, authenticated
-  using (true);
+  to authenticated
+  using ((select auth.uid()) = user_id);
 
 drop policy if exists "Users can insert own preferences" on public.user_preferences;
 create policy "Users can insert own preferences"

@@ -1528,14 +1528,19 @@ export async function handleRecommendationsRequest(
 
       let d1State = isValidD1Binding(db) ? 'skipped-empty' : db ? 'invalid-binding' : 'no-binding';
       if (Array.isArray(computed?.tracks) && computed.tracks.length > 0) {
-        const res = await upsertRecoSnapshot(db, {
-          cacheKey: target.cacheKey,
-          sharedSigKey: target.sharedSigKey,
-          userId: target.userId,
-          mode: target.mode,
-          tasteSignature,
-          payload: computed,
-        });
+        const res = await upsertRecoSnapshot(
+          db,
+          {
+            cacheKey: target.cacheKey,
+            sharedSigKey: target.sharedSigKey,
+            userId: target.userId,
+            mode: target.mode,
+            tasteSignature,
+            payload: computed,
+          },
+          Date.now(),
+          (task) => scheduleBackground(waitUntil, task)
+        );
         d1State = res.d1State;
       }
       return { payload: computed, d1State };

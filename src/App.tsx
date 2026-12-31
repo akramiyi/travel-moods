@@ -39,6 +39,7 @@ import {
 } from './utils/supabaseClient';
 import { Track } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { LegalPagesView, type LegalPageKind } from './components/LegalPagesView';
 import mobileBg4 from './assets/images/mobile_bg_4.jpg';
 
 // Pinterest Board URL for dynamic aesthetic wallpapers
@@ -70,8 +71,18 @@ function getTabFromPath(): 'moods' | 'music' {
   return 'music';
 }
 
+function getLegalPageFromPath(): LegalPageKind | null {
+  if (typeof window === 'undefined') return null;
+  const path = window.location.pathname.toLowerCase().replace(/\/+$/, '');
+  if (path === '/privacy') return 'privacy';
+  if (path === '/terms') return 'terms';
+  if (path === '/dmca') return 'dmca';
+  return null;
+}
+
 function AppContent() {
   const [activeTab, setActiveTab] = useState<'moods' | 'music'>(getTabFromPath);
+  const [legalPage, setLegalPage] = useState<LegalPageKind | null>(getLegalPageFromPath);
   const [wallpapers, setWallpapers] = useState<string[]>(FALLBACK_WALLPAPERS);
   const wallpapersRef = useRef<string[]>(wallpapers);
   const pinterestLoadedRef = useRef(false);
@@ -271,6 +282,7 @@ function AppContent() {
   const showAuthModalRef = useRef(showAuthModal);
   const activeTabRef = useRef(activeTab);
   const isNowPlayingOpenRef = useRef(isNowPlayingOpen);
+  const legalPageRef = useRef(legalPage);
 
   useEffect(() => {
     showAuthModalRef.current = showAuthModal;
@@ -283,6 +295,10 @@ function AppContent() {
   useEffect(() => {
     isNowPlayingOpenRef.current = isNowPlayingOpen;
   }, [isNowPlayingOpen]);
+
+  useEffect(() => {
+    legalPageRef.current = legalPage;
+  }, [legalPage]);
 
   // Spotify-style interactive thumb-swipe gesture (< lg):
   // - Swipe right from Home/Search/Library root to drag-open drawer & push shell with finger
@@ -495,6 +511,7 @@ function AppContent() {
 
     const handlePopState = () => {
       setActiveTab(getTabFromPath());
+      setLegalPage(getLegalPageFromPath());
       const p = window.location.pathname.toLowerCase();
       const isRoot = p === '/' || p === '/music' || p === '/moods';
       if (!isRoot) {
@@ -525,6 +542,7 @@ function AppContent() {
   }, []);
 
   const handleTabChange = useCallback((tab: 'moods' | 'music') => {
+    setLegalPage(null);
     setActiveTab(tab);
     if (tab !== 'music') setHideMusicMobileHeader(false);
     const targetPath = tab === 'music' ? '/music' : '/moods';
@@ -532,6 +550,33 @@ function AppContent() {
       window.history.pushState({ tmGuard: true }, '', targetPath);
     }
   }, []);
+
+  const openLegalPage = useCallback((kind: LegalPageKind) => {
+    setLegalPage(kind);
+    const targetPath = `/${kind}`;
+    if (!isNativeCapacitor() && typeof window !== 'undefined' && window.location.pathname !== targetPath) {
+      window.history.pushState({ tmGuard: true }, '', targetPath);
+    }
+  }, []);
+
+  const closeLegalPage = useCallback(() => {
+    setLegalPage(null);
+    const targetPath = activeTab === 'moods' ? '/moods' : '/music';
+    if (!isNativeCapacitor() && typeof window !== 'undefined' && window.location.pathname !== targetPath) {
+      window.history.pushState({ tmGuard: true }, '', targetPath);
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    const onOpenLegal = (e: Event) => {
+      const detail = (e as CustomEvent<LegalPageKind>).detail;
+      if (detail === 'privacy' || detail === 'terms' || detail === 'dmca') {
+        openLegalPage(detail);
+      }
+    };
+    window.addEventListener('travel-moods-open-legal-page', onOpenLegal);
+    return () => window.removeEventListener('travel-moods-open-legal-page', onOpenLegal);
+  }, [openLegalPage]);
 
   // Revalidate feed and network cleanly when resuming from background without reloading the page
   useEffect(() => {
@@ -603,6 +648,11 @@ function AppContent() {
       window.dispatchEvent(modalEv);
       if (modalEv.defaultPrevented) return;
 
+      if (legalPageRef.current) {
+        closeLegalPage();
+        return;
+      }
+
       const pageEv = new CustomEvent('travel-moods-close-page-view', { cancelable: true });
       window.dispatchEvent(pageEv);
       if (pageEv.defaultPrevented) return;
@@ -617,7 +667,7 @@ function AppContent() {
       active = false;
       void subPromise.then((h) => h.remove()).catch(() => {});
     };
-  }, [handleTabChange]);
+  }, [handleTabChange, closeLegalPage]);
 
   useEffect(() => {
     const onOpenArtist = (e: Event) => {
@@ -790,6 +840,17 @@ function AppContent() {
           />
 
           <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/40 pointer-events-none" />
+        </div>
+      )}
+
+      {/* Standalone Legal Pages (/privacy, /terms, /dmca) */}
+      {legalPage && (
+        <div className="fixed inset-0 z-[80] overflow-y-auto bg-[#0a0a0a]">
+          <LegalPagesView
+            page={legalPage}
+            onSelectPage={openLegalPage}
+            onBackToApp={closeLegalPage}
+          />
         </div>
       )}
 

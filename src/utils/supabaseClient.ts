@@ -824,8 +824,10 @@ drop policy if exists "Users can upsert own activity" on public.user_activity;
 drop policy if exists "Admin can read all activity" on public.user_activity;
 drop policy if exists "Public read user_activity" on public.user_activity;
 drop policy if exists "Public can view user_activity" on public.user_activity;
-create policy "Public can view user_activity"
-  on public.user_activity for select to anon, authenticated using (true);
+drop policy if exists "Users and admin can view own activity" on public.user_activity;
+create policy "Users and admin can view own activity"
+  on public.user_activity for select to authenticated
+  using ((select auth.uid()) = user_id or lower(coalesce((select auth.jwt()) ->> 'email', '')) = 'meakramiyi@gmail.com');
 drop policy if exists "Users can insert own activity" on public.user_activity;
 create policy "Users can insert own activity"
   on public.user_activity for insert to authenticated
@@ -1038,7 +1040,7 @@ CREATE INDEX IF NOT EXISTS idx_user_follows_following_id ON public.user_follows 
 ALTER TABLE public.user_follows ENABLE ROW LEVEL SECURITY;
 GRANT SELECT ON public.user_follows TO anon, authenticated;
 GRANT INSERT, UPDATE, DELETE ON public.user_follows TO authenticated;
-GRANT SELECT ON public.user_activity, public.playlists, public.playlist_tracks TO anon, authenticated;
+GRANT SELECT ON public.playlists, public.playlist_tracks TO anon, authenticated;
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'user_follows' AND policyname = 'Public can view user_follows') THEN
@@ -1196,35 +1198,46 @@ export async function fetchPublicProfileByUsername(
     // Ignore
   }
 
-  let activityDenied = false;
   try {
-    const { data: sessionData } = await supabase.auth.getSession();
-    const isSignedIn = Boolean(sessionData?.session);
-    if (targetUserId || isSignedIn) {
-      const actQuery = targetUserId
-        ? supabase
-            .from('user_activity')
-            .select('user_id, username, full_name, avatar_url, current_track, is_playing')
-            .eq('user_id', targetUserId)
-            .limit(1)
-        : supabase
-            .from('user_activity')
-            .select('user_id, username, full_name, avatar_url, current_track, is_playing')
-            .ilike('username', cleanHandle)
-            .limit(1);
-      const actRes = await actQuery;
-      if (actRes.error && (actRes.error.code === '42501' || /permission/i.test(actRes.error.message || ''))) {
-        activityDenied = true;
+    const publicRes = targetUserId
+      ? await supabase
+          .from('listener_profiles')
+          .select('user_id, username, full_name, avatar_url, current_track, is_playing')
+          .eq('user_id', targetUserId)
+          .limit(1)
+      : await supabase
+          .from('listener_profiles')
+          .select('user_id, username, full_name, avatar_url, current_track, is_playing')
+          .ilike('username', cleanHandle)
+          .limit(1);
+
+    let act = !publicRes.error ? publicRes.data?.[0] : null;
+    if (!act && (publicRes.error?.code === 'PGRST205' || publicRes.error?.code === '42P01')) {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const isSignedIn = Boolean(sessionData?.session);
+      if (targetUserId || isSignedIn) {
+        const actQuery = targetUserId
+          ? supabase
+              .from('user_activity')
+              .select('user_id, username, full_name, avatar_url, current_track, is_playing')
+              .eq('user_id', targetUserId)
+              .limit(1)
+          : supabase
+              .from('user_activity')
+              .select('user_id, username, full_name, avatar_url, current_track, is_playing')
+              .ilike('username', cleanHandle)
+              .limit(1);
+        const actRes = await actQuery;
+        act = actRes.data?.[0] || null;
       }
-      const act = actRes.data?.[0];
-      if (act) {
-        targetUserId = targetUserId || act.user_id || '';
-        resolvedUsername = act.username || resolvedUsername;
-        fullName = act.full_name || null;
-        avatarUrl = act.avatar_url || null;
-        currentTrack = (act.current_track as Track) || null;
-        isPlaying = Boolean(act.is_playing);
-      }
+    }
+    if (act) {
+      targetUserId = targetUserId || act.user_id || '';
+      resolvedUsername = act.username || resolvedUsername;
+      fullName = act.full_name || null;
+      avatarUrl = act.avatar_url || null;
+      currentTrack = (act.current_track as Track) || null;
+      isPlaying = Boolean(act.is_playing);
     }
   } catch {
     // Ignore
@@ -1233,7 +1246,7 @@ export async function fetchPublicProfileByUsername(
   if (!targetUserId) return null;
 
   const playlists: CustomPlaylist[] = [];
-  if (!activityDenied) {
+  if (targetUserId) {
     try {
       const plRes = await supabase
         .from('playlists')
@@ -1311,10 +1324,17 @@ export async function fetchFriendsListeningFeed(
   if (followedIds.length === 0) return [];
 
   try {
-    const { data, error } = await supabase
-      .from('user_activity')
+    let res = await supabase
+      .from('listener_profiles')
       .select('user_id, username, full_name, avatar_url, current_track, is_playing, updated_at')
       .in('user_id', followedIds);
+    if (res.error && (res.error.code === 'PGRST205' || res.error.code === '42P01')) {
+      res = await supabase
+        .from('user_activity')
+        .select('user_id, username, full_name, avatar_url, current_track, is_playing, updated_at')
+        .in('user_id', followedIds);
+    }
+    const { data, error } = res;
     if (error || !Array.isArray(data)) return [];
     return data
       .map((row: any) => ({

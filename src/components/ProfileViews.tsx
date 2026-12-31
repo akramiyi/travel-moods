@@ -1714,6 +1714,45 @@ export const ProfileViewsSuite: React.FC<ProfileSuiteProps> = ({
               </button>
             )}
             <a
+              href="/privacy"
+              onClick={(e) => {
+                e.preventDefault();
+                onClose();
+                window.dispatchEvent(
+                  new CustomEvent('travel-moods-open-legal-page', { detail: 'privacy' })
+                );
+              }}
+              className="hover:text-white underline"
+            >
+              Privacy
+            </a>
+            <a
+              href="/terms"
+              onClick={(e) => {
+                e.preventDefault();
+                onClose();
+                window.dispatchEvent(
+                  new CustomEvent('travel-moods-open-legal-page', { detail: 'terms' })
+                );
+              }}
+              className="hover:text-white underline"
+            >
+              Terms
+            </a>
+            <a
+              href="/dmca"
+              onClick={(e) => {
+                e.preventDefault();
+                onClose();
+                window.dispatchEvent(
+                  new CustomEvent('travel-moods-open-legal-page', { detail: 'dmca' })
+                );
+              }}
+              className="hover:text-white underline"
+            >
+              DMCA
+            </a>
+            <a
               href={GITHUB_REPO_URL}
               target="_blank"
               rel="noopener noreferrer"

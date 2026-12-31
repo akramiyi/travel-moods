@@ -22,6 +22,31 @@ export function isValidD1Binding(db: unknown): db is D1DatabaseLike {
 
 export const RECO_SNAPSHOT_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 export const RECO_SWR_RATIO = 0.8; // Trigger background refresh at 80% of TTL (~9.6h)
+export const RECO_CLEANUP_PROBABILITY = 0.05; // 5% opportunistic expired-row purge per write
+
+export async function pruneExpiredRecoSnapshots(
+  db: D1DatabaseLike | undefined,
+  now = Date.now(),
+  limit = 250
+): Promise<number> {
+  if (!isValidD1Binding(db)) return 0;
+  try {
+    const schemaErr = await ensureD1Schema(db);
+    if (schemaErr) return 0;
+    const boundedLimit = Math.max(10, Math.min(500, Math.floor(limit)));
+    const res = await db
+      .prepare(
+        'DELETE FROM user_recommendation_snapshots WHERE cache_key IN (SELECT cache_key FROM user_recommendation_snapshots WHERE expires_at < ? LIMIT ?)'
+      )
+      .bind(now, boundedLimit)
+      .run();
+    const changes = Number((res?.meta as Record<string, unknown> | undefined)?.changes || 0);
+    return Number.isFinite(changes) ? changes : 0;
+  } catch (err) {
+    logEdgeError('d1RecoStore', 'pruneExpiredRecoSnapshots', err);
+    return 0;
+  }
+}
 
 export type RecoMode = 'home' | 'track' | 'artist';
 
@@ -418,7 +443,8 @@ export async function upsertRecoSnapshot(
     tasteSignature: string;
     payload: RecoSnapshotPayload;
   },
-  now = Date.now()
+  now = Date.now(),
+  scheduleBackgroundTask?: (task: Promise<unknown>) => void
 ): Promise<{ d1State: string }> {
   if (!params.payload?.tracks?.length) return { d1State: 'empty-payload' };
   const generatedAt = now;
@@ -507,6 +533,14 @@ export async function upsertRecoSnapshot(
     } else {
       for (const w of writes) await w.run();
     }
+
+    if (Math.random() < RECO_CLEANUP_PROBABILITY) {
+      const cleanupTask = pruneExpiredRecoSnapshots(db, now).catch(() => 0);
+      if (typeof scheduleBackgroundTask === 'function') {
+        scheduleBackgroundTask(cleanupTask);
+      }
+    }
+
     return { d1State: 'written' };
   } catch (err: any) {
     logEdgeError('d1RecoStore', 'upsertRecoSnapshot', err, { cacheKey: params.cacheKey });

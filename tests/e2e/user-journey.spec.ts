@@ -257,4 +257,38 @@ test.describe('Travel Moods E2E User Journey', () => {
 
     await context.setOffline(false);
   });
+
+  test('Standalone Legal Pages (/privacy, /terms, /dmca) & Zero CSP Violations', async ({ page }) => {
+    const cspViolations: string[] = [];
+    const pageErrors: string[] = [];
+    await page.addInitScript(() => {
+      (window as any).__tmCspViolations = [];
+      document.addEventListener('securitypolicyviolation', (ev) => {
+        (window as any).__tmCspViolations.push(
+          `${ev.violatedDirective}:${ev.blockedURI}`
+        );
+      });
+    });
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto(`${BASE_URL}/privacy`, { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('[data-tm-legal-page="privacy"]')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: /Travel Moods Privacy Policy/i })).toBeVisible();
+
+    await page.getByRole('link', { name: /^Terms of Service$/i }).first().click();
+    await expect(page.locator('[data-tm-legal-page="terms"]')).toBeVisible({ timeout: 6_000 });
+    await expect(page.getByRole('heading', { name: /Travel Moods Terms of Service/i })).toBeVisible();
+
+    await page.getByRole('link', { name: /^DMCA$/i }).first().click();
+    await expect(page.locator('[data-tm-legal-page="dmca"]')).toBeVisible({ timeout: 6_000 });
+    await expect(page.getByRole('heading', { name: /DMCA & Copyright Takedown Policy/i })).toBeVisible();
+
+    await page.getByRole('button', { name: /Back to Travel Moods/i }).click();
+    await page.waitForURL(/\/music/);
+
+    const collected = await page.evaluate(() => (window as any).__tmCspViolations || []);
+    cspViolations.push(...collected);
+    expect(cspViolations).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
 });
