@@ -53,7 +53,7 @@ export interface FloatingDuoReaction {
 }
 
 export interface PlayerDuoOutgoingEvent {
-  kind: 'play' | 'pause' | 'seek' | 'track' | 'buffering' | 'position_tick';
+  kind: 'play' | 'pause' | 'seek' | 'track' | 'buffering' | 'position_tick' | 'sync_snapshot';
   isPlaying?: boolean;
   positionMs?: number;
   track?: Track | null;
@@ -64,6 +64,7 @@ export interface DuoRemoteCommand {
   kind: 'play_track' | 'play' | 'pause' | 'seek' | 'rate';
   track?: DuoTrackSummary | null;
   positionMs?: number;
+  isPlaying?: boolean;
   rate?: number;
 }
 
@@ -98,6 +99,7 @@ export function useDuoSession(opts: {
   const myKeyPairRef = useRef<{ publicKeyJwk: JsonWebKey; privateKeyJwk: JsonWebKey } | null>(null);
   const rawCipherMsgsRef = useRef<DuoCipherMessage[]>([]);
   const stateVersionRef = useRef<number>(0);
+  const lastRemoteUpdatedAtRef = useRef<number>(0);
   const isRemoteApplyingRef = useRef<boolean>(false);
   const remoteGuardTimerRef = useRef<number | null>(null);
   const clockSamplesRef = useRef<ClockSample[]>([]);
@@ -127,7 +129,7 @@ export function useDuoSession(opts: {
     if (remoteGuardTimerRef.current) window.clearTimeout(remoteGuardTimerRef.current);
     remoteGuardTimerRef.current = window.setTimeout(() => {
       isRemoteApplyingRef.current = false;
-    }, 950);
+    }, cmd.kind === 'play_track' ? 1800 : 950);
     window.dispatchEvent(new CustomEvent<DuoRemoteCommand>('travel-moods-duo-remote-cmd', { detail: cmd }));
   }, []);
 
@@ -300,6 +302,10 @@ export function useDuoSession(opts: {
         clockOffsetMsRef.current = computeClockOffsetMs(clockSamplesRef.current);
       });
 
+      ch.on('broadcast', { event: 'request_sync' }, () => {
+        window.dispatchEvent(new CustomEvent('travel-moods-duo-sync-request'));
+      });
+
       ch.on('broadcast', { event: 'playback' }, ({ payload }) => {
         const p = payload as {
           stateVersion: number;
@@ -307,30 +313,45 @@ export function useDuoSession(opts: {
           positionMs: number;
           updatedAtMs: number;
           updatedBy: string;
+          actorName?: string;
           track?: DuoTrackSummary | null;
           forceSeek?: boolean;
         };
         if (!p || typeof p.stateVersion !== 'number') return;
-        if (p.stateVersion <= stateVersionRef.current) return;
-        stateVersionRef.current = p.stateVersion;
+        const incomingTs = Number(p.updatedAtMs || Date.now());
+        if (
+          p.stateVersion < stateVersionRef.current ||
+          (p.stateVersion === stateVersionRef.current && incomingTs < lastRemoteUpdatedAtRef.current)
+        ) {
+          return;
+        }
+        stateVersionRef.current = Math.max(stateVersionRef.current, p.stateVersion);
+        lastRemoteUpdatedAtRef.current = incomingTs;
 
         const estimatedRemoteNowMs = Date.now() + clockOffsetMsRef.current;
-        const elapsedMs = p.isPlaying ? Math.max(0, estimatedRemoteNowMs - p.updatedAtMs) : 0;
+        const elapsedMs = p.isPlaying ? Math.max(0, estimatedRemoteNowMs - incomingTs) : 0;
         const targetPosMs = Math.max(0, Math.round((p.positionMs || 0) + elapsedMs));
         lastPlaybackStateRef.current = {
           isPlaying: p.isPlaying,
           positionMs: p.positionMs || 0,
-          updatedAtMs: p.updatedAtMs || Date.now(),
+          updatedAtMs: incomingTs,
           trackId: p.track?.id || lastPlaybackStateRef.current?.trackId || '',
         };
 
+        const actor = p.actorName || 'Partner';
         if (p.track) {
           setSession((prev) => (prev ? { ...prev, current_track: p.track || null } : prev));
           const curLocal = activeTrackRef.current;
           const isSameTrack =
             curLocal && (curLocal.id === p.track.id || (p.track.track_id && curLocal.track_id === p.track.track_id));
           if (!isSameTrack) {
-            dispatchRemoteCmd({ kind: 'play_track', track: p.track, positionMs: targetPosMs });
+            showSongNoteBanner(actor, `Playing: ${p.track.title}`);
+            dispatchRemoteCmd({
+              kind: 'play_track',
+              track: p.track,
+              positionMs: targetPosMs,
+              isPlaying: p.isPlaying,
+            });
             return;
           }
         }
@@ -338,6 +359,7 @@ export function useDuoSession(opts: {
           dispatchRemoteCmd({ kind: 'seek', positionMs: targetPosMs });
         }
         dispatchRemoteCmd({ kind: p.isPlaying ? 'play' : 'pause', positionMs: targetPosMs });
+        showSongNoteBanner(actor, p.isPlaying ? 'Resumed playback' : 'Paused playback');
       });
 
       ch.on('broadcast', { event: 'chat' }, async ({ payload }) => {
@@ -405,6 +427,24 @@ export function useDuoSession(opts: {
           });
           // Send initial NTP ping for clock skew calibration
           await ch.send({ type: 'broadcast', event: 'ping', payload: { sendAt: Date.now() } });
+          // Ask partner for live current song + millisecond position immediately upon joining
+          await ch.send({ type: 'broadcast', event: 'request_sync', payload: { userId: me.id } });
+          // Fallback: if room already has a persisted track snapshot, align to it right away
+          if (sess.current_track && sess.host_user_id !== me.id) {
+            const snap = sess.playback_state || {};
+            const snapTs = Number(snap.serverUpdatedAtMs || Date.now());
+            const snapPlaying = Boolean(snap.isPlaying);
+            const elapsed = snapPlaying ? Math.max(0, Date.now() - snapTs) : 0;
+            dispatchRemoteCmd({
+              kind: 'play_track',
+              track: sess.current_track,
+              positionMs: Math.max(0, Math.round(Number(snap.positionMs || 0) + elapsed)),
+              isPlaying: snapPlaying,
+            });
+          } else {
+            // Host with an active song broadcasts it immediately so joiner gets in sync
+            window.dispatchEvent(new CustomEvent('travel-moods-duo-sync-request'));
+          }
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
           setConnectionState('reconnecting');
         }
@@ -517,12 +557,14 @@ export function useDuoSession(opts: {
         return;
       }
 
-      if (isRemoteApplyingRef.current) return;
-      if (sess.control_mode === 'host_only' && sess.host_user_id !== me.id) return;
+      if (isRemoteApplyingRef.current && detail.kind !== 'sync_snapshot') return;
+      if (detail.kind !== 'sync_snapshot' && sess.control_mode === 'host_only' && sess.host_user_id !== me.id) return;
 
-      stateVersionRef.current += 1;
       const summary = toTrackSummary(detail.track || activeTrackRef.current);
+      if (!summary && detail.kind === 'sync_snapshot') return;
+      stateVersionRef.current += 1;
       const updatedAtMs = Date.now();
+      lastRemoteUpdatedAtRef.current = updatedAtMs;
       const positionMs = Math.max(0, Math.round(detail.positionMs || 0));
       const isPlaying =
         detail.kind === 'pause' ? false : detail.kind === 'play' ? true : Boolean(detail.isPlaying);
@@ -543,13 +585,14 @@ export function useDuoSession(opts: {
           positionMs,
           updatedAtMs,
           updatedBy: me.id,
-          track: detail.kind === 'track' ? summary : undefined,
-          forceSeek: detail.kind === 'seek',
+          actorName: displayNameRef.current || 'Partner',
+          track: summary,
+          forceSeek: detail.kind === 'seek' || detail.kind === 'sync_snapshot',
         },
       });
 
       // Persist snapshot throttled (at least 1.5s apart) so late joiners/resumes sync cleanly
-      if (Date.now() - lastPersistAtRef.current > 1500 || detail.kind === 'track') {
+      if (Date.now() - lastPersistAtRef.current > 1500 || detail.kind === 'track' || detail.kind === 'sync_snapshot') {
         lastPersistAtRef.current = Date.now();
         void persistDuoPlaybackSnapshotDb(sess.id, summary, {
           isPlaying,

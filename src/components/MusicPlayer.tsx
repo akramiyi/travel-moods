@@ -3511,7 +3511,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     playlistName: string,
     customTracks?: Track[],
     startIdx: number = 0,
-    artistScope?: string
+    artistScope?: string,
+    autoPlay: boolean = true
   ) => {
     flushActiveTrackOutcome(
       false,
@@ -3528,8 +3529,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     setProgress(0);
     setCurrentTime(0);
     setDuration(0);
-    userPausedRef.current = false;
-    userPlayIntentRef.current = { intent: 'playing', setAt: Date.now() };
+    userPausedRef.current = !autoPlay;
+    userPlayIntentRef.current = { intent: autoPlay ? 'playing' : 'paused', setAt: Date.now() };
     playSessionSeqRef.current += 1;
     trackSwitchTimeRef.current = Date.now();
 
@@ -3562,7 +3563,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       else recommendedTrackIdsRef.current.delete(tid);
     }
     if (first) {
-      playTrackItem(first, playlistName, true, () => goToTrack('next', true));
+      playTrackItem(first, playlistName, autoPlay, () => goToTrack('next', true));
       if (
         (startIdx >= targetList.length - 3 ||
           (artistScopeRef.current && targetList.length <= 15)) &&
@@ -4106,6 +4107,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   // Duo Listen Together: emit state changes & apply remote playback/rate/seek commands
   const handlePlaylistSwitchRef = useRef(handlePlaylistSwitch);
   handlePlaylistSwitchRef.current = handlePlaylistSwitch;
+  const duoCurrentTrackRef = useRef<Track | undefined>(currentTrack);
+  duoCurrentTrackRef.current = currentTrack;
+  const duoPlaybackSpeedRef = useRef<number>(playbackSpeed);
+  duoPlaybackSpeedRef.current = playbackSpeed;
   const duoPrevTrackIdRef = useRef<string>('');
   const duoPrevPlayingRef = useRef<boolean | null>(null);
   const duoPrevBufRef = useRef<boolean>(false);
@@ -4133,6 +4138,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       new CustomEvent('travel-moods-player-duo-event', {
         detail: {
           kind: isPlaying ? 'play' : 'pause',
+          track: duoCurrentTrackRef.current,
           isPlaying,
           positionMs: Math.round((currentTimeRef.current || 0) * 1000),
         },
@@ -4157,6 +4163,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         new CustomEvent('travel-moods-player-duo-event', {
           detail: {
             kind: 'position_tick',
+            track: duoCurrentTrackRef.current,
             isPlaying: isPlayingRef.current,
             positionMs: Math.round((currentTimeRef.current || 0) * 1000),
           },
@@ -4165,6 +4172,25 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }, 3000);
     return () => window.clearInterval(t);
   }, [isPlaying]);
+
+  useEffect(() => {
+    const onDuoSyncReq = () => {
+      const trk = duoCurrentTrackRef.current;
+      if (!trk || trk.id === 'placeholder') return;
+      window.dispatchEvent(
+        new CustomEvent('travel-moods-player-duo-event', {
+          detail: {
+            kind: 'sync_snapshot',
+            track: trk,
+            isPlaying: isPlayingRef.current,
+            positionMs: Math.round((currentTimeRef.current || 0) * 1000),
+          },
+        })
+      );
+    };
+    window.addEventListener('travel-moods-duo-sync-request', onDuoSyncReq);
+    return () => window.removeEventListener('travel-moods-duo-sync-request', onDuoSyncReq);
+  }, []);
 
   useEffect(() => {
     const onDuoRemoteCmd = (e: Event) => {
@@ -4180,14 +4206,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           album?: string;
         } | null;
         positionMs?: number;
+        isPlaying?: boolean;
         rate?: number;
       }>).detail;
       if (!cmd) return;
 
       if (cmd.kind === 'rate' && typeof cmd.rate === 'number') {
-        const clamped = Math.max(0.95, Math.min(1.05, cmd.rate));
-        if (nativeQueueActiveRef.current) nativeQueueSetRate(clamped);
-        if (nativeAudioRef.current) nativeAudioRef.current.playbackRate = clamped;
+        const targetRate =
+          cmd.rate === 1 ? duoPlaybackSpeedRef.current || 1 : Math.max(0.95, Math.min(1.05, cmd.rate));
+        if (nativeQueueActiveRef.current) nativeQueueSetRate(targetRate);
+        if (nativeAudioRef.current) nativeAudioRef.current.playbackRate = targetRate;
         return;
       }
 
@@ -4223,7 +4251,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         if (typeof cmd.positionMs === 'number' && cmd.positionMs > 1500) {
           pendingResumeRef.current = { trackId: fullTrack.id, time: cmd.positionMs / 1000 };
         }
-        handlePlaylistSwitchRef.current('Duo Sync', [fullTrack], 0);
+        duoPrevTrackIdRef.current = fullTrack.id;
+        duoPrevPlayingRef.current = cmd.isPlaying !== false;
+        handlePlaylistSwitchRef.current('Duo Sync', [fullTrack], 0, undefined, cmd.isPlaying !== false);
       }
     };
     window.addEventListener('travel-moods-duo-remote-cmd', onDuoRemoteCmd);
