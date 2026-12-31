@@ -58,11 +58,18 @@ export interface FloatingDuoReaction {
 }
 
 export interface PlayerDuoOutgoingEvent {
-  kind: 'play' | 'pause' | 'seek' | 'track' | 'buffering' | 'position_tick' | 'sync_snapshot';
+  kind: 'play' | 'pause' | 'seek' | 'track' | 'buffering' | 'position_tick' | 'sync_snapshot' | 'like_toggle';
   isPlaying?: boolean;
   positionMs?: number;
   track?: Track | null;
   isBuffering?: boolean;
+  liked?: boolean;
+}
+
+export interface DuoPartnerActivity {
+  text: string;
+  tone: 'live' | 'amber' | 'pink';
+  ts: number;
 }
 
 export interface DuoRemoteCommand {
@@ -97,6 +104,8 @@ export function useDuoSession(opts: {
   const [activeNoteBanner, setActiveNoteBanner] = useState<{ senderName: string; text: string; nonce: number } | null>(null);
   const [pendingCode, setPendingCode] = useState<string | null>(() => readPendingDuoCode());
   const [driftMs, setDriftMs] = useState<number>(0);
+  const [rttMs, setRttMs] = useState<number | null>(null);
+  const [lastPartnerActivity, setLastPartnerActivity] = useState<DuoPartnerActivity | null>(null);
   const [waitForPartner, setWaitForPartner] = useState<boolean>(true);
 
   const channelRef = useRef<RealtimeChannel | null>(null);
@@ -339,10 +348,11 @@ export function useDuoSession(opts: {
       ch.on('broadcast', { event: 'pong' }, ({ payload }) => {
         const p = payload as { sendAt?: number; remoteAt?: number };
         if (!p?.sendAt || !p?.remoteAt) return;
-        const rttMs = Math.max(0, Date.now() - p.sendAt);
-        const offsetMs = p.remoteAt - (p.sendAt + rttMs / 2);
-        clockSamplesRef.current = [...clockSamplesRef.current.slice(-7), { rttMs, offsetMs }];
+        const measuredRtt = Math.max(0, Date.now() - p.sendAt);
+        const offsetMs = p.remoteAt - (p.sendAt + measuredRtt / 2);
+        clockSamplesRef.current = [...clockSamplesRef.current.slice(-7), { rttMs: measuredRtt, offsetMs }];
         clockOffsetMsRef.current = computeClockOffsetMs(clockSamplesRef.current);
+        setRttMs(measuredRtt);
       });
 
       ch.on('broadcast', { event: 'request_sync' }, () => {
@@ -388,6 +398,7 @@ export function useDuoSession(opts: {
           const isSameTrack =
             curLocal && (curLocal.id === p.track.id || (p.track.track_id && curLocal.track_id === p.track.track_id));
           if (!isSameTrack) {
+            setLastPartnerActivity({ text: `${actor} started "${p.track.title}"`, tone: 'live', ts: Date.now() });
             showSongNoteBanner(actor, `Playing: ${p.track.title}`);
             dispatchRemoteCmd({
               kind: 'play_track',
@@ -399,10 +410,41 @@ export function useDuoSession(opts: {
           }
         }
         if (p.forceSeek) {
+          const sec = Math.floor(targetPosMs / 1000);
+          setLastPartnerActivity({
+            text: `${actor} jumped to ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`,
+            tone: 'live',
+            ts: Date.now(),
+          });
           dispatchRemoteCmd({ kind: 'seek', positionMs: targetPosMs });
+        } else {
+          setLastPartnerActivity({
+            text: p.isPlaying ? `${actor} resumed playback` : `${actor} paused playback`,
+            tone: p.isPlaying ? 'live' : 'amber',
+            ts: Date.now(),
+          });
         }
         dispatchRemoteCmd({ kind: p.isPlaying ? 'play' : 'pause', positionMs: targetPosMs });
         showSongNoteBanner(actor, p.isPlaying ? 'Resumed playback' : 'Paused playback');
+      });
+
+      ch.on('broadcast', { event: 'like_sync' }, ({ payload }) => {
+        const p = payload as { track?: Track; liked?: boolean; actorName?: string; updatedBy?: string };
+        if (!p?.track || typeof p.liked !== 'boolean' || !p.updatedBy || p.updatedBy === me.id) return;
+        const actor = p.actorName || 'Partner';
+        setLastPartnerActivity({
+          text: p.liked
+            ? `${actor} liked "${p.track.title}" • saved to both`
+            : `${actor} removed like on "${p.track.title}"`,
+          tone: 'pink',
+          ts: Date.now(),
+        });
+        showSongNoteBanner(actor, p.liked ? `Liked "${p.track.title}" (saved to both!)` : `Unliked "${p.track.title}"`);
+        window.dispatchEvent(
+          new CustomEvent('travel-moods-duo-remote-like', {
+            detail: { track: p.track, liked: p.liked },
+          })
+        );
       });
 
       ch.on('broadcast', { event: 'chat' }, async ({ payload }) => {
@@ -414,15 +456,22 @@ export function useDuoSession(opts: {
         setMessages((prev) => [...prev, msgObj]);
         if (!isSheetOpenRef.current) setUnreadCount((c) => c + 1);
         if (row.msg_type === 'song_note' && msgObj.text && !msgObj.text.startsWith('[')) {
+          setLastPartnerActivity({ text: `${msgObj.senderName} sent a song note`, tone: 'pink', ts: Date.now() });
           showSongNoteBanner(msgObj.senderName, msgObj.text);
         } else if (row.msg_type === 'voice') {
+          setLastPartnerActivity({ text: `${msgObj.senderName} sent a voice note`, tone: 'pink', ts: Date.now() });
           showSongNoteBanner(msgObj.senderName, 'Sent a voice note');
+        } else {
+          setLastPartnerActivity({ text: `${msgObj.senderName} sent a message`, tone: 'pink', ts: Date.now() });
         }
       });
 
       ch.on('broadcast', { event: 'reaction' }, ({ payload }) => {
         const p = payload as { emoji?: string; senderName?: string };
-        if (p?.emoji) showFloatingReaction(p.emoji, p.senderName || 'Partner');
+        if (p?.emoji) {
+          setLastPartnerActivity({ text: `${p.senderName || 'Partner'} reacted ${p.emoji}`, tone: 'pink', ts: Date.now() });
+          showFloatingReaction(p.emoji, p.senderName || 'Partner');
+        }
       });
 
       ch.on('broadcast', { event: 'session_ended' }, () => {
@@ -541,7 +590,7 @@ export function useDuoSession(opts: {
     };
   }, [user?.id, activateSession, teardownChannel]);
 
-  // Periodic NTP ping every 20s while connected & page visible
+  // Periodic NTP ping every 10s while connected & page visible (also powers live low-connectivity strip)
   useEffect(() => {
     if (connectionState !== 'connected') return;
     const timer = window.setInterval(() => {
@@ -551,7 +600,7 @@ export function useDuoSession(opts: {
         event: 'ping',
         payload: { sendAt: Date.now() },
       });
-    }, 20_000);
+    }, 10_000);
     return () => window.clearInterval(timer);
   }, [connectionState]);
 
@@ -563,6 +612,20 @@ export function useDuoSession(opts: {
       const sess = sessionRef.current;
       const me = userRef.current;
       if (!detail || !ch || !sess || !me || connectionStateRef.current !== 'connected') return;
+
+      if (detail.kind === 'like_toggle' && detail.track && typeof detail.liked === 'boolean') {
+        void ch.send({
+          type: 'broadcast',
+          event: 'like_sync',
+          payload: {
+            track: detail.track,
+            liked: detail.liked,
+            actorName: displayNameRef.current || 'Partner',
+            updatedBy: me.id,
+          },
+        });
+        return;
+      }
 
       if (detail.kind === 'buffering') {
         myPresenceRef.current.isBuffering = Boolean(detail.isBuffering);
@@ -1040,6 +1103,8 @@ export function useDuoSession(opts: {
     activeNoteBanner,
     pendingCode,
     driftMs,
+    rttMs,
+    lastPartnerActivity,
     waitForPartner,
     setWaitForPartner,
     setErrorMsg,

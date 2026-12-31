@@ -1926,13 +1926,62 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     return () => window.clearTimeout(timer);
   }, [bottomBannerStatus]);
 
+  const [duoStripTick, setDuoStripTick] = useState(0);
+  useEffect(() => {
+    if (!duo.session) return;
+    const id = window.setInterval(() => {
+      setDuoStripTick((t) => (t + 1) % 1000);
+    }, 10_000);
+    return () => window.clearInterval(id);
+  }, [duo.session]);
+
+  const showDuoBottomStrip = Boolean(duo.session) && bottomBannerStatus !== 'offline';
+  const duoStripInfo = useMemo(() => {
+    if (!duo.session) return null;
+    const partner = (duo.partnerMember?.display_name || 'Partner').trim().split(/\s+/)[0] || 'Partner';
+    const isSlow =
+      duo.connectionState === 'reconnecting' ||
+      (duo.rttMs !== null && duo.rttMs > 450) ||
+      bottomBannerStatus === 'slow';
+    if (isSlow) {
+      return {
+        tone: 'amber' as const,
+        text: `Low connectivity with ${partner}${duo.rttMs ? ` (${duo.rttMs}ms)` : ''} • Syncing…`,
+      };
+    }
+    if (duo.partnerPresence?.isBuffering) {
+      return { tone: 'amber' as const, text: `${partner} is buffering… • In session` };
+    }
+    if (duo.partnerPresence?.isTyping) {
+      return { tone: 'pink' as const, text: `${partner} is typing in Duo chat…` };
+    }
+    if (!duo.partnerPresence) {
+      return { tone: 'amber' as const, text: `In session • Waiting for ${partner} to come online` };
+    }
+    const candidates: Array<{ tone: 'live' | 'amber' | 'pink'; text: string }> = [];
+    if (duo.lastPartnerActivity && Date.now() - duo.lastPartnerActivity.ts < 60_000) {
+      candidates.push({ tone: duo.lastPartnerActivity.tone, text: duo.lastPartnerActivity.text });
+    }
+    candidates.push({
+      tone: 'live',
+      text: `In session with ${partner} • Live${duo.rttMs !== null ? ` (${duo.rttMs}ms)` : ''}`,
+    });
+    if (activeTrack && activeTrack.id !== 'placeholder') {
+      candidates.push({
+        tone: 'pink',
+        text: `Listening together: "${activeTrack.title}"`,
+      });
+    }
+    return candidates[duoStripTick % candidates.length];
+  }, [duo.session, duo.partnerMember, duo.connectionState, duo.rttMs, duo.partnerPresence, duo.lastPartnerActivity, activeTrack, bottomBannerStatus, duoStripTick]);
+
   useEffect(() => {
     if (typeof document === 'undefined') return;
     document.documentElement.style.setProperty(
       '--tm-net-banner-h',
-      bottomBannerStatus === 'none' ? '0px' : '22px'
+      bottomBannerStatus === 'none' && !showDuoBottomStrip ? '0px' : '22px'
     );
-  }, [bottomBannerStatus]);
+  }, [bottomBannerStatus, showDuoBottomStrip]);
 
   const requireAuth = useCallback(
     (msg = 'Please sign up or sign in first.', mode: 'signin' | 'signup' = 'signin') => {
@@ -10920,44 +10969,6 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           isActive ? 'bg-white/10' : ''
                         }`}
                       >
-                        <div
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => onPlayQueue(qTracks, idx, 'Downloaded')}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              onPlayQueue(qTracks, idx, 'Downloaded');
-                            }
-                          }}
-                          className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
-                        >
-                          <span className="w-6 text-xs font-mono text-[#b3b3b3] text-right shrink-0">
-                            {idx + 1}
-                          </span>
-                          <img
-                            src={ot.artworkUrl || '/pwa-512x512.png'}
-                            alt={ot.title}
-                            className="w-11 h-11 rounded object-cover shrink-0 bg-[#282828]"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className={`text-sm font-semibold truncate ${isActive ? 'text-[#1ed760]' : 'text-white'}`}>
-                              {ot.title}
-                            </p>
-                            <p className="text-xs text-[#b3b3b3] truncate">
-                              <ArtistLinks
-                                artist={ot.artist}
-                                onOpenArtist={openArtistProfileFromLink}
-                                onAfterNavigate={() => setShowDownloadedView(false)}
-                              />
-                              {ot.fileSize ? ` • ${(ot.fileSize / (1024 * 1024)).toFixed(1)} MB` : ''}
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          aria-label={`Remove ${ot.title} offline download`}
-                          onClick={() => removeOfflineTrackNative(ot.trackId || ot.id)}
                           className="p-2 rounded-full text-[#b3b3b3] hover:text-red-400 cursor-pointer shrink-0"
                           title="Delete offline file"
                         >
@@ -13089,7 +13100,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
         return (
           <>
-            {bottomBannerStatus !== 'none' && (
+            {(bottomBannerStatus === 'offline' || (bottomBannerStatus === 'slow' && !showDuoBottomStrip)) && (
               <div
                 role="status"
                 aria-live="polite"
@@ -13118,6 +13129,36 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 </span>
               </div>
             )}
+            {showDuoBottomStrip && duoStripInfo && (
+              <button
+                type="button"
+                data-tm-duo-bottom-strip="true"
+                onClick={() => setShowDuoSheet(true)}
+                className={`hidden lg:flex fixed inset-x-0 z-[65] h-[22px] cursor-pointer ${
+                  hasActiveTrack
+                    ? 'lg:bottom-[72px]'
+                    : hasBottomBanner
+                      ? 'lg:bottom-[76px]'
+                      : 'lg:bottom-0'
+                } ${
+                  duoStripInfo.tone === 'amber'
+                    ? 'bg-amber-600/95 border-t border-amber-300/30'
+                    : duoStripInfo.tone === 'pink'
+                      ? 'bg-[#3d1730]/95 border-t border-pink-400/30'
+                      : 'bg-[#0e3b25]/95 border-t border-[#1ed760]/30'
+                } transition-colors duration-500 ease-out items-center justify-center gap-1.5 px-3`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    duoStripInfo.tone === 'amber' ? 'bg-amber-200 animate-pulse' : 'bg-[#1ed760]'
+                  }`}
+                />
+                <span className="text-[11px] font-semibold text-white leading-none tracking-tight truncate max-w-[90vw]">
+                  {duoStripInfo.text}
+                </span>
+              </button>
+            )}
             <div
               aria-hidden="true"
               data-tm-dock-backdrop="true"
@@ -13131,7 +13172,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               aria-label="Music navigation"
               data-tm-bottom-nav="true"
               className={`lg:hidden fixed bottom-0 inset-x-0 z-50 h-auto bg-transparent flex flex-col select-none ${
-                bottomBannerStatus === 'none' ? 'pb-[var(--tm-safe-bottom)]' : ''
+                bottomBannerStatus === 'none' && !showDuoBottomStrip ? 'pb-[var(--tm-safe-bottom)]' : ''
               }`}
             >
               <div className="h-[var(--tm-nav-h)] [@media(max-height:500px)]:h-[48px] w-full pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] grid grid-cols-5 items-stretch">
@@ -13233,7 +13274,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 </button>
               </div>
 
-              {bottomBannerStatus !== 'none' && (
+              {bottomBannerStatus === 'offline' || (bottomBannerStatus === 'slow' && !showDuoBottomStrip) ? (
                 <div
                   role="status"
                   aria-live="polite"
@@ -13257,7 +13298,34 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     </span>
                   </div>
                 </div>
-              )}
+              ) : showDuoBottomStrip && duoStripInfo ? (
+                <button
+                  type="button"
+                  role="status"
+                  aria-live="polite"
+                  data-tm-duo-bottom-strip="true"
+                  onClick={() => setShowDuoSheet(true)}
+                  className={`w-full pl-[var(--tm-safe-left)] pr-[var(--tm-safe-right)] pb-[var(--tm-safe-bottom)] transition-colors duration-500 ease-out cursor-pointer ${
+                    duoStripInfo.tone === 'amber'
+                      ? 'bg-amber-600'
+                      : duoStripInfo.tone === 'pink'
+                        ? 'bg-[#3d1730]'
+                        : 'bg-[#0e3b25]'
+                  }`}
+                >
+                  <div className="h-[22px] w-full flex items-center justify-center gap-1.5 px-3">
+                    <span
+                      aria-hidden="true"
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        duoStripInfo.tone === 'amber' ? 'bg-amber-200 animate-pulse' : 'bg-[#1ed760]'
+                      }`}
+                    />
+                    <span className="text-[11px] font-semibold text-white leading-none tracking-tight truncate">
+                      {duoStripInfo.text}
+                    </span>
+                  </div>
+                </button>
+              ) : null}
             </nav>
           </>
         );

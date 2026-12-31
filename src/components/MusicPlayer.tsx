@@ -612,6 +612,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           localStorage.setItem('travel_moods_liked_songs', JSON.stringify(next));
           queueMicrotask(() => {
             window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
+            window.dispatchEvent(
+              new CustomEvent('travel-moods-player-duo-event', {
+                detail: { kind: 'like_toggle', track, liked: !exists },
+              })
+            );
             if (!exists) {
               reRankUpcomingQueueRef.current();
             }
@@ -629,6 +634,40 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     },
     [user, onRequireAuth, likedSongs]
   );
+
+  // Apply partner's mutual like/unlike in active Duo session (zero echo loop)
+  useEffect(() => {
+    const onRemoteLike = (e: Event) => {
+      const detail = (e as CustomEvent<{ track?: Track; liked?: boolean }>).detail;
+      if (!detail?.track || typeof detail.liked !== 'boolean') return;
+      const trk = detail.track;
+      const wantLiked = detail.liked;
+      const isMatch = (a: Track, b: Track) =>
+        a.id === b.id || Boolean(a.track_id && b.track_id && a.track_id === b.track_id);
+
+      setLikedSongs((prev) => {
+        const exists = prev.some((t) => isMatch(t, trk));
+        if (wantLiked && exists) return prev;
+        if (!wantLiked && !exists) return prev;
+        const next = wantLiked ? [trk, ...prev] : prev.filter((t) => !isMatch(t, trk));
+        if (user?.id) {
+          if (wantLiked) upsertLikedSongInDb(user.id, trk);
+          else removeLikedSongFromDb(user.id, trk.id);
+        }
+        try {
+          localStorage.setItem('travel_moods_liked_songs', JSON.stringify(next));
+          queueMicrotask(() => {
+            window.dispatchEvent(new CustomEvent('travel-moods-likes-updated'));
+          });
+        } catch {
+          // Ignore storage errors
+        }
+        return next;
+      });
+    };
+    window.addEventListener('travel-moods-duo-remote-like', onRemoteLike);
+    return () => window.removeEventListener('travel-moods-duo-remote-like', onRemoteLike);
+  }, [user?.id]);
 
   toggleLikeTrackRef.current = (trk: Track, restoreLiked?: boolean) => {
     const isMatch = (a: Track, b: Track) =>
