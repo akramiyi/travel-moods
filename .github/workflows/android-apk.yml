@@ -132,7 +132,7 @@ jobs:
           EOF
 
       - name: Upload APK workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: travel-moods-${{ steps.build_meta.outputs.signed_mode }}-apk
           path: travel-moods.apk
