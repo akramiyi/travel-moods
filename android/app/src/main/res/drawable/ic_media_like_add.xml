@@ -1,15 +1,15 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp"
-    android:height="24dp"
+    android:width="28dp"
+    android:height="28dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Outer circle ring (1.75dp crisp stroke matching Spotify Add-to-collection button) -->
+    <!-- Outer circle ring (~72x72px on 480dpi matching Spotify Pic 2 Add-to-collection button) -->
     <path
         android:fillColor="#FFFFFFFF"
         android:fillType="evenOdd"
-        android:pathData="M12,2C6.48,2 2,6.48 2,12C2,17.52 6.48,22 12,22C17.52,22 22,17.52 22,12C22,6.48 17.52,2 12,2ZM12,3.75C16.56,3.75 20.25,7.44 20.25,12C20.25,16.56 16.56,20.25 12,20.25C7.44,20.25 3.75,16.56 3.75,12C3.75,7.44 7.44,3.75 12,3.75Z" />
-    <!-- Center plus sign -->
+        android:pathData="M12,1.8C6.37,1.8 1.8,6.37 1.8,12C1.8,17.63 6.37,22.2 12,22.2C17.63,22.2 22.2,17.63 22.2,12C22.2,6.37 17.63,1.8 12,1.8ZM12,3.55C16.67,3.55 20.45,7.33 20.45,12C20.45,16.67 16.67,20.45 12,20.45C7.33,20.45 3.55,16.67 3.55,12C3.55,7.33 7.33,3.55 12,3.55Z" />
+    <!-- Crisp center plus crosshair -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M11.125,7.5H12.875V11.125H16.5V12.875H12.875V16.5H11.125V12.875H7.5V11.125H11.125V7.5Z" />
+        android:pathData="M11.1,7.35H12.9V11.1H16.65V12.9H12.9V16.65H11.1V12.9H7.35V11.1H11.1V7.35Z" />
 </vector>

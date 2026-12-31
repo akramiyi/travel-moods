@@ -947,7 +947,7 @@ public class NativeQueueService extends MediaSessionService {
                 if (likeBtn == null) {
                     likeBtn = buildLikeCommandButton(isCurrentTrackLiked());
                 }
-                // Place Like button first [0] on far left, followed by Prev [1], Play/Pause [2], Next [3]
+                // Place Like button first [0] on far left, followed by styled Prev [1], Play/Pause [2], Next [3]
                 ImmutableList.Builder<CommandButton> ordered = ImmutableList.builder();
                 ordered.add(likeBtn);
                 for (CommandButton btn : base) {
@@ -955,7 +955,7 @@ public class NativeQueueService extends MediaSessionService {
                             && CUSTOM_CMD_TOGGLE_LIKE.equals(btn.sessionCommand.customAction)) {
                         continue;
                     }
-                    ordered.add(btn);
+                    ordered.add(applySpotifyMediaButtonIcon(btn, showPauseButton));
                 }
                 return ordered.build();
             }
@@ -1024,6 +1024,36 @@ public class NativeQueueService extends MediaSessionService {
                 .setSessionCommand(new SessionCommand(CUSTOM_CMD_TOGGLE_LIKE, Bundle.EMPTY))
                 .setSlots(CommandButton.SLOT_BACK_SECONDARY)
                 .build();
+    }
+
+    @OptIn(markerClass = UnstableApi.class)
+    private CommandButton applySpotifyMediaButtonIcon(CommandButton src, boolean showPauseButton) {
+        int customResId = 0;
+        int defaultIcon = src.icon;
+        if (src.playerCommand == Player.COMMAND_SEEK_TO_PREVIOUS
+                || src.playerCommand == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) {
+            customResId = R.drawable.ic_media_previous;
+            defaultIcon = CommandButton.ICON_PREVIOUS;
+        } else if (src.playerCommand == Player.COMMAND_PLAY_PAUSE) {
+            customResId = showPauseButton ? R.drawable.ic_media_pause : R.drawable.ic_media_play;
+            defaultIcon = showPauseButton ? CommandButton.ICON_PAUSE : CommandButton.ICON_PLAY;
+        } else if (src.playerCommand == Player.COMMAND_SEEK_TO_NEXT
+                || src.playerCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) {
+            customResId = R.drawable.ic_media_next;
+            defaultIcon = CommandButton.ICON_NEXT;
+        }
+        if (customResId == 0 || src.playerCommand == Player.COMMAND_INVALID) {
+            return src;
+        }
+        CommandButton.Builder b = new CommandButton.Builder(defaultIcon)
+                .setCustomIconResId(customResId)
+                .setPlayerCommand(src.playerCommand)
+                .setDisplayName(src.displayName)
+                .setEnabled(src.isEnabled);
+        if (src.extras != null && !src.extras.isEmpty()) {
+            b.setExtras(src.extras);
+        }
+        return b.build();
     }
 
     private boolean isCurrentTrackLiked() {

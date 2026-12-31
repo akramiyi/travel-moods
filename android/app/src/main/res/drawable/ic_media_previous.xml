@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Spotify-proportioned Previous track (~45x54px at 480dpi) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M5.25,3.2H6.75C7.16,3.2 7.5,3.54 7.5,3.95V20.05C7.5,20.46 7.16,20.8 6.75,20.8H5.25C4.84,20.8 4.5,20.46 4.5,20.05V3.95C4.5,3.54 4.84,3.2 5.25,3.2ZM18.4,3.42C18.95,3.05 19.6,3.44 19.6,4.1V19.9C19.6,20.56 18.95,20.95 18.4,20.58L8.45,12.82C7.98,12.45 7.98,11.55 8.45,11.18L18.4,3.42Z" />
+</vector>
