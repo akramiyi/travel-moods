@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { getThumbCoverUrl, handleThumbFallbackError } from '../utils/imageUrl';
 import { Loader2, Pause, Play, Shuffle, Sparkles, Timer } from 'lucide-react';
 import { Track } from '../types';
 import { triggerHaptic } from '../utils/haptics';
@@ -148,13 +149,10 @@ export const QueueBottomSheet: React.FC<QueueBottomSheetProps> = ({
             <div className="mt-3.5 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <img
-                  src={currentTrack.coverUrl || '/pwa-512x512.png'}
+                  src={getThumbCoverUrl(currentTrack.coverUrl, '150x150') || '/pwa-512x512.png'}
                   alt={currentTrack.title}
                   referrerPolicy="no-referrer"
-                  onError={(e) => {
-                    e.currentTarget.onerror = null;
-                    e.currentTarget.src = '/pwa-512x512.png';
-                  }}
+                  onError={(e) => handleThumbFallbackError(e, currentTrack.coverUrl)}
                   className="w-11 h-11 rounded-[4px] object-cover shrink-0 bg-[#282828]"
                 />
                 <div className="min-w-0 flex-1">
@@ -220,13 +218,10 @@ export const QueueBottomSheet: React.FC<QueueBottomSheetProps> = ({
                     className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
                   >
                     <img
-                      src={trk.coverUrl || '/pwa-512x512.png'}
+                      src={getThumbCoverUrl(trk.coverUrl, '150x150') || '/pwa-512x512.png'}
                       alt={trk.title}
                       referrerPolicy="no-referrer"
-                      onError={(e) => {
-                        e.currentTarget.onerror = null;
-                        e.currentTarget.src = '/pwa-512x512.png';
-                      }}
+                      onError={(e) => handleThumbFallbackError(e, trk.coverUrl)}
                       className="w-11 h-11 rounded-[4px] object-cover shrink-0 bg-[#282828]"
                     />
                     <div className="min-w-0 flex-1">

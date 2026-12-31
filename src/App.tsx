@@ -1,12 +1,16 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { initNetworkMonitor, refreshNetworkStatus } from './utils/networkManager';
 import { Navbar } from './components/Navbar';
 import { MusicPlayer } from './components/MusicPlayer';
 import { MusicPage } from './components/MusicPage';
-import { InstallPrompt } from './components/InstallPrompt';
-import { AuthModal } from './components/AuthModal';
+const InstallPrompt = React.lazy(() =>
+  import('./components/InstallPrompt').then((m) => ({ default: m.InstallPrompt }))
+);
+const AuthModal = React.lazy(() =>
+  import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
+);
 import {
   DEFAULT_APP_ORIGIN,
   GITHUB_REPO_URL,
@@ -39,7 +43,10 @@ import {
 } from './utils/supabaseClient';
 import { Track } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { LegalPagesView, type LegalPageKind } from './components/LegalPagesView';
+import type { LegalPageKind } from './components/LegalPagesView';
+const LegalPagesView = React.lazy(() =>
+  import('./components/LegalPagesView').then((m) => ({ default: m.LegalPagesView }))
+);
 import mobileBg4 from './assets/images/mobile_bg_4.jpg';
 
 // Pinterest Board URL for dynamic aesthetic wallpapers
@@ -846,11 +853,13 @@ function AppContent() {
       {/* Standalone Legal Pages (/privacy, /terms, /dmca) */}
       {legalPage && (
         <div className="fixed inset-0 z-[80] overflow-y-auto bg-[#0a0a0a]">
-          <LegalPagesView
-            page={legalPage}
-            onSelectPage={openLegalPage}
-            onBackToApp={closeLegalPage}
-          />
+          <Suspense fallback={null}>
+            <LegalPagesView
+              page={legalPage}
+              onSelectPage={openLegalPage}
+              onBackToApp={closeLegalPage}
+            />
+          </Suspense>
         </div>
       )}
 
@@ -863,26 +872,30 @@ function AppContent() {
         onOpenAuth={() => openAuthWithNotice()}
       />
 
-      <AuthModal
-        isOpen={showAuthModal}
-        onClose={() => {
-          setShowAuthModal(false);
-          setAuthForceForm(false);
-          setAuthNotice(null);
-        }}
-        user={user}
-        initialMode={authModalMode}
-        forceAuthForm={authForceForm}
-        notice={authNotice}
-        onNavigateMenu={(type) => {
-          if (type === 'moods') {
-            handleTabChange('moods');
-            return;
-          }
-          setActiveTab('music');
-          setMenuAction({ type, nonce: Date.now() });
-        }}
-      />
+      {showAuthModal && (
+        <Suspense fallback={null}>
+          <AuthModal
+            isOpen={showAuthModal}
+            onClose={() => {
+              setShowAuthModal(false);
+              setAuthForceForm(false);
+              setAuthNotice(null);
+            }}
+            user={user}
+            initialMode={authModalMode}
+            forceAuthForm={authForceForm}
+            notice={authNotice}
+            onNavigateMenu={(type) => {
+              if (type === 'moods') {
+                handleTabChange('moods');
+                return;
+              }
+              setActiveTab('music');
+              setMenuAction({ type, nonce: Date.now() });
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Dedicated Full-Screen Music Page (Travel Moods Music) */}
       {activeTab === 'music' && (
@@ -1082,7 +1095,9 @@ function AppContent() {
       )}
 
       {/* PWA Install Prompt */}
-      <InstallPrompt />
+      <Suspense fallback={null}>
+        <InstallPrompt />
+      </Suspense>
       {showExitToast && (
         <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[120] px-4 py-2 rounded-full bg-black/90 text-white text-xs font-semibold border border-white/15 shadow-2xl pointer-events-none">
           Press back again to exit

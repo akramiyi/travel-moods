@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
+import { getThumbCoverUrl, handleThumbFallbackError } from '../utils/imageUrl';
 import { Track } from '../types';
 
 const FadePosterImg: React.FC<
@@ -218,7 +219,9 @@ import {
   DEFAULT_HOME_AMBIENT_HEX,
   DEFAULT_LIKED_PALETTE,
 } from '../utils/coverColor';
-import { OnboardingModal } from './OnboardingModal';
+const OnboardingModal = React.lazy(() =>
+  import('./OnboardingModal').then((m) => ({ default: m.OnboardingModal }))
+);
 import {
   buildPlaylistShareUrl,
   buildSongShareUrl,
@@ -235,7 +238,9 @@ import { CanvasVideoArt } from './CanvasVideoArt';
 import { MiniMarqueeText } from './MiniMarqueeText';
 import { ArtistLinks, registerKnownArtistRefs, slugifyArtistName } from './ArtistLinks';
 import { ProfileDrawer, ProfileDrawerRoute } from './ProfileDrawer';
-import { ProfileViewsSuite } from './ProfileViews';
+const ProfileViewsSuite = React.lazy(() =>
+  import('./ProfileViews').then((m) => ({ default: m.ProfileViewsSuite }))
+);
 
 const formatCompactCount = (val?: string | number): string => {
   const n = Number(val || 0);
@@ -4376,8 +4381,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                                 }`}
                               >
                                 <img
-                                  src={entry.coverUrl || '/pwa-512x512.png'}
+                                  src={getThumbCoverUrl(entry.coverUrl, '150x150') || '/pwa-512x512.png'}
                                   alt={entry.title}
+                                  referrerPolicy="no-referrer"
+                                  onError={(e) => handleThumbFallbackError(e, entry.coverUrl)}
                                   className="w-full h-full object-cover"
                                 />
                                 {entry.type === 'song' && (
@@ -6001,9 +6008,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           <Heart className="w-5 h-5 text-white fill-white drop-shadow" />
                         ) : item.coverUrl ? (
                           <img
-                            src={item.coverUrl}
+                            src={getThumbCoverUrl(item.coverUrl, '150x150')}
                             alt={item.title}
                             referrerPolicy="no-referrer"
+                            onError={(e) => handleThumbFallbackError(e, item.coverUrl)}
                             className="w-full h-full object-cover"
                           />
                         ) : (
@@ -10491,6 +10499,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
       {/* Mobile-Only Spotify-Style User Profile, Listening Stats, Updates & Settings Views */}
       {(showProfileView || profileSubView) && !activeCustomPlaylist && (
+        <Suspense fallback={null}>
         <ProfileViewsSuite
           activeSubView={profileSubView || 'profile'}
           user={user}
@@ -10571,6 +10580,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             setShowNamePrompt(true);
           }}
         />
+        </Suspense>
       )}
 
       {/* Public Profile View (/@username) & Follow / Public Playlists */}
@@ -12611,7 +12621,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
         </div>
       )}
 
-      {user && (
+      {user && showOnboardingModal && (
+        <Suspense fallback={null}>
         <OnboardingModal
           isOpen={showOnboardingModal}
           userId={user.id}
@@ -12644,6 +12655,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             window.setTimeout(() => setPlaylistToast(null), 2400);
           }}
         />
+        </Suspense>
       )}
 
       {/* Spotify-Style White Bottom Cookie Notice Bar (First Visit, Before Preview Banner) */}

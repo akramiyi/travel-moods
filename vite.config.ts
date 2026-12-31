@@ -130,6 +130,33 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            const normalized = id.replace(/\\/g, '/');
+            if (!normalized.includes('/node_modules/')) return undefined;
+            if (/\/node_modules\/(react|react-dom|scheduler)\//.test(normalized)) {
+              return 'react-vendor';
+            }
+            if (normalized.includes('/node_modules/@supabase/')) {
+              return 'supabase-vendor';
+            }
+            if (normalized.includes('/node_modules/lucide-react/')) {
+              return 'icons-vendor';
+            }
+            if (
+              normalized.includes('/node_modules/@capacitor/') ||
+              normalized.includes('/node_modules/@capawesome/') ||
+              normalized.includes('/node_modules/@capgo/')
+            ) {
+              return 'capacitor-vendor';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.

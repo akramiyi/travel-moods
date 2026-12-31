@@ -1,5 +1,6 @@
 import React from 'react';
 import { RefreshCw, AlertTriangle, Trash2 } from 'lucide-react';
+import { reportClientError } from '../utils/errorReporting';
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -28,6 +29,11 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo): void {
+    reportClientError(error, {
+      stage: 'ErrorBoundary',
+      componentStack: errorInfo?.componentStack || '',
+      level: 'error',
+    });
     console.error(
       JSON.stringify({
         level: 'error',

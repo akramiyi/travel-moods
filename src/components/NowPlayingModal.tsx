@@ -56,7 +56,7 @@ import { ScrubSeekSlider } from './ScrubSeekSlider';
 import { ArtistLinks } from './ArtistLinks';
 import { MiniMarqueeText } from './MiniMarqueeText';
 import { useCoverPalette } from '../utils/coverColor';
-import { AudioOutputIcon } from './AudioOutputSheet';
+import { AudioOutputIcon } from './AudioOutputIcon';
 import { SleepTimerSheet } from './SleepTimerSheet';
 import type { AudioOutputDeviceInfo } from '../utils/audioOutput';
 import { triggerHaptic } from '../utils/haptics';

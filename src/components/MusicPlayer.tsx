@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { TRACK_LIST } from '../data/cyberData';
 import { MiniMarqueeText } from './MiniMarqueeText';
@@ -23,9 +23,17 @@ import {
   reRankPendingTracks,
   getUserTasteFromStorage,
 } from '../utils/recommendationFeedback';
-import { AudioOutputSheet, AudioOutputIcon } from './AudioOutputSheet';
-import { QueueBottomSheet } from './QueueBottomSheet';
-import { SleepTimerSheet } from './SleepTimerSheet';
+import { AudioOutputIcon } from './AudioOutputIcon';
+import { getThumbCoverUrl, handleThumbFallbackError } from '../utils/imageUrl';
+const AudioOutputSheet = React.lazy(() =>
+  import('./AudioOutputSheet').then((m) => ({ default: m.AudioOutputSheet }))
+);
+const QueueBottomSheet = React.lazy(() =>
+  import('./QueueBottomSheet').then((m) => ({ default: m.QueueBottomSheet }))
+);
+const SleepTimerSheet = React.lazy(() =>
+  import('./SleepTimerSheet').then((m) => ({ default: m.SleepTimerSheet }))
+);
 import { useAudioOutputDevice } from '../utils/audioOutput';
 import { triggerHaptic } from '../utils/haptics';
 import {
@@ -129,12 +137,24 @@ import {
   type PendingQueueTrackItem,
 } from '../utils/capacitorAudio';
 import { xaliPlaylist } from '../data/xaliPlaylist';
-import { MoodMixSelector } from './MoodMixSelector';
-import { BackgroundRadioTab } from './BackgroundRadioTab';
-import { LyricsModal } from './LyricsModal';
-import { ExploreSection } from './ExploreSection';
-import { NowPlayingModal } from './NowPlayingModal';
-import { SaveToPlaylistModal } from './SaveToPlaylistModal';
+const MoodMixSelector = React.lazy(() =>
+  import('./MoodMixSelector').then((m) => ({ default: m.MoodMixSelector }))
+);
+const BackgroundRadioTab = React.lazy(() =>
+  import('./BackgroundRadioTab').then((m) => ({ default: m.BackgroundRadioTab }))
+);
+const LyricsModal = React.lazy(() =>
+  import('./LyricsModal').then((m) => ({ default: m.LyricsModal }))
+);
+const ExploreSection = React.lazy(() =>
+  import('./ExploreSection').then((m) => ({ default: m.ExploreSection }))
+);
+const NowPlayingModal = React.lazy(() =>
+  import('./NowPlayingModal').then((m) => ({ default: m.NowPlayingModal }))
+);
+const SaveToPlaylistModal = React.lazy(() =>
+  import('./SaveToPlaylistModal').then((m) => ({ default: m.SaveToPlaylistModal }))
+);
 import { ScrubSeekSlider } from './ScrubSeekSlider';
 import { Track } from '../types';
 import {
@@ -4856,15 +4876,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       {/* Unified Viewport-Bounded Bottom Flex Stack (ZERO overlap across all screen sizes!) */}
       <div className={`fixed inset-x-0 bottom-0 top-[var(--tm-mobile-header-h)] sm:top-16 [@media(max-height:500px)]:top-[var(--tm-mobile-header-h)] z-40 pointer-events-none flex flex-col justify-end items-center px-2 sm:px-6 gap-1.5 sm:gap-2 ${isMusicPage ? 'pb-[calc(var(--tm-mini-bottom)+var(--tm-mini-h)+12px)] lg:pb-[84px]' : 'pb-[max(0.5rem,var(--tm-safe-bottom))] sm:pb-5 [@media(max-height:500px)]:pb-1.5'}`}>
         {/* 0. Explore View */}
-        <ExploreSection
-          isOpen={showExplore}
-          onClose={() => setShowExplore(false)}
-          currentTrackId={currentTrack?.id}
-          isPlaying={isPlaying}
-          onPlayTrack={(tracks, idx, label) => {
-            handlePlaylistSwitch(label, label === 'default' || label === 'xali' ? undefined : tracks, idx);
-          }}
-        />
+        {showExplore && (
+          <Suspense fallback={null}>
+            <ExploreSection
+              isOpen={showExplore}
+              onClose={() => setShowExplore(false)}
+              currentTrackId={currentTrack?.id}
+              isPlaying={isPlaying}
+              onPlayTrack={(tracks, idx, label) => {
+                handlePlaylistSwitch(label, label === 'default' || label === 'xali' ? undefined : tracks, idx);
+              }}
+            />
+          </Suspense>
+        )}
 
         {/* 1. Playlist Drawer */}
         {showTracklist && (
@@ -4994,22 +5018,26 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               {/* Drawer Scrollable Body */}
               <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-2">
                 {drawerTab === 'bgradio' && (
-                  <BackgroundRadioTab
-                    currentTrackId={currentTrack?.id}
-                    isPlaying={isPlaying}
-                    activeTrackRef={activeTrackRowRef}
-                    onSelectTrack={(_track, list, idx) => {
-                      handlePlaylistSwitch('bgradio', list, idx);
-                    }}
-                  />
+                  <Suspense fallback={null}>
+                    <BackgroundRadioTab
+                      currentTrackId={currentTrack?.id}
+                      isPlaying={isPlaying}
+                      activeTrackRef={activeTrackRowRef}
+                      onSelectTrack={(_track, list, idx) => {
+                        handlePlaylistSwitch('bgradio', list, idx);
+                      }}
+                    />
+                  </Suspense>
                 )}
 
                 {drawerTab === 'aimix' && (
-                  <MoodMixSelector
-                    onPlaylistGenerated={(tracks, moodName) => {
-                      handlePlaylistSwitch(moodName, tracks);
-                    }}
-                  />
+                  <Suspense fallback={null}>
+                    <MoodMixSelector
+                      onPlaylistGenerated={(tracks, moodName) => {
+                        handlePlaylistSwitch(moodName, tracks);
+                      }}
+                    />
+                  </Suspense>
                 )}
 
                 {drawerTab !== 'bgradio' &&
@@ -5309,9 +5337,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   />
                 )}
                 <img
-                  src={currentTrack.coverUrl}
+                  src={getThumbCoverUrl(currentTrack.coverUrl, '150x150')}
                   alt={currentTrack.title}
                   referrerPolicy="no-referrer"
+                  onError={(e) => handleThumbFallbackError(e, currentTrack.coverUrl)}
                   className={`w-full h-full object-cover ${
                     isPlaying ? 'animate-[spin_6s_linear_infinite]' : ''
                   }`}
@@ -5574,9 +5603,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               className="w-14 h-14 rounded overflow-hidden shrink-0 bg-[#1f1f1f] cursor-pointer hover:opacity-90 transition-opacity"
             >
               <img
-                src={currentTrack.coverUrl}
+                src={getThumbCoverUrl(currentTrack.coverUrl, '150x150')}
                 alt={currentTrack.title}
                 referrerPolicy="no-referrer"
+                onError={(e) => handleThumbFallbackError(e, currentTrack.coverUrl)}
                 className="w-full h-full object-cover"
               />
             </button>
@@ -5926,9 +5956,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             className="flex items-center gap-2.5 flex-1 min-w-0 h-full text-left cursor-pointer"
           >
             <img
-              src={currentTrack.coverUrl}
+              src={getThumbCoverUrl(currentTrack.coverUrl, '150x150')}
               alt={currentTrack.title}
               referrerPolicy="no-referrer"
+              onError={(e) => handleThumbFallbackError(e, currentTrack.coverUrl)}
               className="w-10 h-10 rounded-md object-cover shrink-0 bg-[#1f1f1f]"
             />
             <div className="min-w-0 flex-1 overflow-hidden [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">
@@ -6036,14 +6067,18 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       )}
 
       {/* Synced Lyrics Modal */}
-      <LyricsModal
-        isOpen={showLyrics}
-        onClose={() => setShowLyrics(false)}
-        title={currentTrack.title}
-        artist={currentTrack.artist}
-        currentTime={currentTime}
-        onSeekTo={handleSeekSeconds}
-      />
+      {showLyrics && (
+        <Suspense fallback={null}>
+          <LyricsModal
+            isOpen={showLyrics}
+            onClose={() => setShowLyrics(false)}
+            title={currentTrack.title}
+            artist={currentTrack.artist}
+            currentTime={currentTime}
+            onSeekTo={handleSeekSeconds}
+          />
+        </Suspense>
+      )}
 
       {/* Mobile Lock-Screen / Background Playback Info Modal */}
       {showBgInfo && (
@@ -6232,70 +6267,88 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         </div>
       )}
 
-      <SaveToPlaylistModal
-        track={savePickerTrack}
-        isOpen={Boolean(savePickerTrack)}
-        onClose={() => setSavePickerTrack(null)}
-        user={user}
-        likedSongs={likedSongs}
-        onLikedChange={setLikedSongs}
-        onRequireAuth={onRequireAuth}
-        onShowToast={(msg, trk, added, onUndo) => {
-          if (!trk) return;
-          const isMobileOrNative =
-            isNativeCapacitor() || (typeof window !== 'undefined' && window.innerWidth < 768);
-          if (isMobileOrNative) return;
-          if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
-          setLikeToast({
-            track: trk,
-            added: Boolean(added),
-            message: msg || undefined,
-            onUndo,
-            nonce: Date.now(),
-          });
-          likeToastTimerRef.current = window.setTimeout(() => setLikeToast(null), 4200);
-        }}
-      />
+      {Boolean(savePickerTrack) && (
+        <Suspense fallback={null}>
+          <SaveToPlaylistModal
+            track={savePickerTrack}
+            isOpen={Boolean(savePickerTrack)}
+            onClose={() => setSavePickerTrack(null)}
+            user={user}
+            likedSongs={likedSongs}
+            onLikedChange={setLikedSongs}
+            onRequireAuth={onRequireAuth}
+            onShowToast={(msg, trk, added, onUndo) => {
+              if (!trk) return;
+              const isMobileOrNative =
+                isNativeCapacitor() || (typeof window !== 'undefined' && window.innerWidth < 768);
+              if (isMobileOrNative) return;
+              if (likeToastTimerRef.current) window.clearTimeout(likeToastTimerRef.current);
+              setLikeToast({
+                track: trk,
+                added: Boolean(added),
+                message: msg || undefined,
+                onUndo,
+                nonce: Date.now(),
+              });
+              likeToastTimerRef.current = window.setTimeout(() => setLikeToast(null), 4200);
+            }}
+          />
+        </Suspense>
+      )}
 
-      <QueueBottomSheet
-        isOpen={showSpotifyQueue}
-        onClose={() => setShowSpotifyQueue(false)}
-        currentTrack={currentTrack}
-        playlist={currentPlaylist}
-        currentTrackIndex={currentTrackIndex}
-        playlistName={currentPlaylistName}
-        isPlaying={isPlaying}
-        isBuffering={isBuffering}
-        isShuffle={isShuffle}
-        repeatMode={repeatMode}
-        sleepTimerDisplay={sleepTimerDisplay}
-        onTogglePlay={() => handlePlayPause()}
-        onSelectTrack={(idx) => handleSelectTrack(idx)}
-        onMoveTrack={handleMoveQueueTrack}
-        onToggleShuffle={() => setIsShuffle((p) => !p)}
-        onOpenSleepTimer={() => setShowSleepSheet(true)}
-      />
+      {showSpotifyQueue && (
+        <Suspense fallback={null}>
+          <QueueBottomSheet
+            isOpen={showSpotifyQueue}
+            onClose={() => setShowSpotifyQueue(false)}
+            currentTrack={currentTrack}
+            playlist={currentPlaylist}
+            currentTrackIndex={currentTrackIndex}
+            playlistName={currentPlaylistName}
+            isPlaying={isPlaying}
+            isBuffering={isBuffering}
+            isShuffle={isShuffle}
+            repeatMode={repeatMode}
+            sleepTimerDisplay={sleepTimerDisplay}
+            onTogglePlay={() => handlePlayPause()}
+            onSelectTrack={(idx) => handleSelectTrack(idx)}
+            onMoveTrack={handleMoveQueueTrack}
+            onToggleShuffle={() => setIsShuffle((p) => !p)}
+            onOpenSleepTimer={() => setShowSleepSheet(true)}
+          />
+        </Suspense>
+      )}
 
-      <AudioOutputSheet
-        isOpen={showAudioOutputSheet}
-        onClose={() => setShowAudioOutputSheet(false)}
-        device={audioOutput}
-        currentTrack={currentTrack}
-        eqPresetLabel={EQ_PRESETS[eqPreset]?.label}
-        volume={volume}
-        isMuted={isMuted}
-        onChangeVolume={(val) => applyVolume(val, val <= 0)}
-        onToggleMute={() => applyVolume(volume > 0 ? volume : 1, !isMuted)}
-      />
+      {showAudioOutputSheet && (
+        <Suspense fallback={null}>
+          <AudioOutputSheet
+            isOpen={showAudioOutputSheet}
+            onClose={() => setShowAudioOutputSheet(false)}
+            device={audioOutput}
+            currentTrack={currentTrack}
+            eqPresetLabel={EQ_PRESETS[eqPreset]?.label}
+            volume={volume}
+            isMuted={isMuted}
+            onChangeVolume={(val) => applyVolume(val, val <= 0)}
+            onToggleMute={() => applyVolume(volume > 0 ? volume : 1, !isMuted)}
+          />
+        </Suspense>
+      )}
 
-      <SleepTimerSheet
-        isOpen={showSleepSheet}
-        onClose={() => setShowSleepSheet(false)}
-        sleepTimerDisplay={sleepTimerDisplay}
-        onSelectTimer={(mins) => startSleepTimer(mins)}
-      />
+      {showSleepSheet && (
+        <Suspense fallback={null}>
+          <SleepTimerSheet
+            isOpen={showSleepSheet}
+            onClose={() => setShowSleepSheet(false)}
+            sleepTimerDisplay={sleepTimerDisplay}
+            onSelectTimer={(mins) => startSleepTimer(mins)}
+          />
+        </Suspense>
+      )}
 
-      <NowPlayingModal
+      {showNowPlaying && (
+        <Suspense fallback={null}>
+          <NowPlayingModal
         isOpen={showNowPlaying}
         onClose={() => setShowNowPlaying(false)}
         track={currentTrack}
@@ -6383,7 +6436,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         onOpenSleepTimer={() => setShowSleepSheet(true)}
         audioOutput={audioOutput}
         onOpenAudioOutput={() => setShowAudioOutputSheet(true)}
-      />
+          />
+        </Suspense>
+      )}
       {pipContainer &&
         currentTrack.id !== 'placeholder' &&
         createPortal(

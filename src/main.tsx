@@ -9,6 +9,9 @@ import '@fontsource/inter/700.css';
 import '@fontsource/inter/800.css';
 import App from './App.tsx';
 import './index.css';
+import { installGlobalErrorReporting } from './utils/errorReporting';
+
+installGlobalErrorReporting();
 
 if (typeof document !== 'undefined' && Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
   document.documentElement.dataset.nativeAndroid = '1';
