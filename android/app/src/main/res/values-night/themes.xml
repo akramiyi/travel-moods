@@ -22,8 +22,7 @@
         <item name="android:background">@drawable/splash</item>
         <item name="android:windowBackground">@color/ic_launcher_background</item>
         <item name="windowSplashScreenBackground">#000000</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/avd_splash_logo</item>
-        <item name="windowSplashScreenAnimationDuration">680</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
         <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
     </style>
 

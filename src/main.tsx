@@ -60,19 +60,31 @@ const dismissLaunchSplash = () => {
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  if (!reduced && !el.classList.contains('tm-splash-play')) {
+    el.classList.add('tm-splash-play');
+    (window as any).__tmLaunchStartAt =
+      typeof performance !== 'undefined' ? performance.now() : Date.now();
+  }
+
   const startedAt =
     typeof window !== 'undefined' && typeof (window as any).__tmLaunchStartAt === 'number'
       ? (window as any).__tmLaunchStartAt
       : 0;
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const minAnimationMs = reduced ? 0 : 760;
-  const remainingMs = startedAt > 0 ? Math.max(0, minAnimationMs - (now - startedAt)) : 0;
+  const minAnimationMs = reduced ? 0 : 720;
+  const remainingMs = startedAt > 0 ? Math.max(0, minAnimationMs - (now - startedAt)) : minAnimationMs;
 
   window.setTimeout(() => {
+    try {
+      window.sessionStorage?.setItem('tm_splash_played', '1');
+    } catch {
+      // Ignore storage failures
+    }
     el.classList.add('tm-splash-hide');
     window.setTimeout(() => {
       if (el.parentNode) el.parentNode.removeChild(el);
-    }, 240);
+    }, 200);
   }, remainingMs);
 };
 
@@ -81,8 +93,13 @@ if (typeof window !== 'undefined' && Capacitor.isNativePlatform() && Capacitor.i
   const hideSplashSafely = () => {
     if (splashHidden) return;
     splashHidden = true;
-    void SplashScreen.hide({ fadeOutDuration: 150 }).catch(() => {});
-    dismissLaunchSplash();
+    void SplashScreen.hide({ fadeOutDuration: 0 })
+      .catch(() => {})
+      .finally(() => {
+        window.requestAnimationFrame(() => {
+          dismissLaunchSplash();
+        });
+      });
   };
   const fallbackTimer = window.setTimeout(hideSplashSafely, 3000);
   window.requestAnimationFrame(() => {
