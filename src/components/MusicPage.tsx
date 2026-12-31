@@ -10969,6 +10969,44 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                           isActive ? 'bg-white/10' : ''
                         }`}
                       >
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => onPlayQueue(qTracks, idx, 'Downloaded')}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onPlayQueue(qTracks, idx, 'Downloaded');
+                            }
+                          }}
+                          className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <span className="w-6 text-xs font-mono text-[#b3b3b3] text-right shrink-0">
+                            {idx + 1}
+                          </span>
+                          <img
+                            src={ot.artworkUrl || '/pwa-512x512.png'}
+                            alt={ot.title}
+                            className="w-11 h-11 rounded object-cover shrink-0 bg-[#282828]"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className={`text-sm font-semibold truncate ${isActive ? 'text-[#1ed760]' : 'text-white'}`}>
+                              {ot.title}
+                            </p>
+                            <p className="text-xs text-[#b3b3b3] truncate">
+                              <ArtistLinks
+                                artist={ot.artist}
+                                onOpenArtist={openArtistProfileFromLink}
+                                onAfterNavigate={() => setShowDownloadedView(false)}
+                              />
+                              {ot.fileSize ? ` • ${(ot.fileSize / (1024 * 1024)).toFixed(1)} MB` : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${ot.title} offline download`}
+                          onClick={() => removeOfflineTrackNative(ot.trackId || ot.id)}
                           className="p-2 rounded-full text-[#b3b3b3] hover:text-red-400 cursor-pointer shrink-0"
                           title="Delete offline file"
                         >
