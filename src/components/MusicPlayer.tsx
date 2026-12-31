@@ -4226,6 +4226,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       if (cmd.kind === 'play' || cmd.kind === 'pause') {
         const wantPlay = cmd.kind === 'play';
+        // Avoid double-triggering playTrackItem while a remote track is still resolving
+        if (resolvingTrackIdRef.current) {
+          userPausedRef.current = !wantPlay;
+          userPlayIntentRef.current = { intent: wantPlay ? 'playing' : 'paused', setAt: Date.now() };
+          setPlayingStateSynced(wantPlay);
+          return;
+        }
         if (isPlayingRef.current !== wantPlay) {
           handleTogglePlayRef.current();
         }

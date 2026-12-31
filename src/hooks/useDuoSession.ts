@@ -100,6 +100,9 @@ export function useDuoSession(opts: {
   const rawCipherMsgsRef = useRef<DuoCipherMessage[]>([]);
   const stateVersionRef = useRef<number>(0);
   const lastRemoteUpdatedAtRef = useRef<number>(0);
+  const senderLastVersionRef = useRef<Map<string, number>>(new Map());
+  const connectionStateRef = useRef<'idle' | 'connecting' | 'connected' | 'reconnecting'>('idle');
+  const myPresenceRef = useRef<{ isBuffering: boolean; isTyping: boolean }>({ isBuffering: false, isTyping: false });
   const isRemoteApplyingRef = useRef<boolean>(false);
   const remoteGuardTimerRef = useRef<number | null>(null);
   const clockSamplesRef = useRef<ClockSample[]>([]);
@@ -117,6 +120,7 @@ export function useDuoSession(opts: {
   const activeTrackRef = useRef(activeTrack);
   const waitForPartnerRef = useRef(waitForPartner);
 
+  useEffect(() => { connectionStateRef.current = connectionState; }, [connectionState]);
   useEffect(() => { isSheetOpenRef.current = isSheetOpen; if (isSheetOpen) setUnreadCount(0); }, [isSheetOpen]);
   useEffect(() => { userRef.current = user; }, [user]);
   useEffect(() => { sessionRef.current = session; }, [session]);
@@ -222,6 +226,7 @@ export function useDuoSession(opts: {
       }
     }
     channelRef.current = null;
+    connectionStateRef.current = 'idle';
     setConnectionState('idle');
     setPartnerPresence(null);
   }, []);
@@ -235,6 +240,8 @@ export function useDuoSession(opts: {
       saveActiveDuoSessionId(sess.id);
       setErrorMsg(null);
       setConnectionState('connecting');
+      connectionStateRef.current = 'connecting';
+      senderLastVersionRef.current.clear();
       stateVersionRef.current = Math.max(
         stateVersionRef.current,
         Number(sess.playback_state?.stateVersion || 0)
@@ -317,14 +324,13 @@ export function useDuoSession(opts: {
           track?: DuoTrackSummary | null;
           forceSeek?: boolean;
         };
-        if (!p || typeof p.stateVersion !== 'number') return;
+        if (!p || typeof p.stateVersion !== 'number' || !p.updatedBy) return;
+        if (p.updatedBy === me.id) return;
+        const prevFromSender = senderLastVersionRef.current.get(p.updatedBy) ?? -1;
+        if (p.stateVersion <= prevFromSender && !p.forceSeek) return;
+        senderLastVersionRef.current.set(p.updatedBy, Math.max(prevFromSender, p.stateVersion));
+
         const incomingTs = Number(p.updatedAtMs || Date.now());
-        if (
-          p.stateVersion < stateVersionRef.current ||
-          (p.stateVersion === stateVersionRef.current && incomingTs < lastRemoteUpdatedAtRef.current)
-        ) {
-          return;
-        }
         stateVersionRef.current = Math.max(stateVersionRef.current, p.stateVersion);
         lastRemoteUpdatedAtRef.current = incomingTs;
 
@@ -407,12 +413,13 @@ export function useDuoSession(opts: {
       channelRef.current = ch;
       ch.subscribe(async (status) => {
         if (status === 'SUBSCRIBED') {
+          connectionStateRef.current = 'connected';
           setConnectionState('connected');
           await ch.track({
             userId: me.id,
             name: displayNameRef.current || 'Listener',
-            isBuffering: false,
-            isTyping: false,
+            isBuffering: myPresenceRef.current.isBuffering,
+            isTyping: myPresenceRef.current.isTyping,
             updatedAt: Date.now(),
           });
           await ch.send({
@@ -446,6 +453,7 @@ export function useDuoSession(opts: {
             window.dispatchEvent(new CustomEvent('travel-moods-duo-sync-request'));
           }
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          connectionStateRef.current = 'reconnecting';
           setConnectionState('reconnecting');
         }
       });
@@ -526,13 +534,15 @@ export function useDuoSession(opts: {
       const ch = channelRef.current;
       const sess = sessionRef.current;
       const me = userRef.current;
-      if (!detail || !ch || !sess || !me || connectionState !== 'connected') return;
+      if (!detail || !ch || !sess || !me || connectionStateRef.current !== 'connected') return;
 
       if (detail.kind === 'buffering') {
+        myPresenceRef.current.isBuffering = Boolean(detail.isBuffering);
         void ch.track({
           userId: me.id,
           name: displayNameRef.current || 'Listener',
-          isBuffering: Boolean(detail.isBuffering),
+          isBuffering: myPresenceRef.current.isBuffering,
+          isTyping: myPresenceRef.current.isTyping,
           updatedAt: Date.now(),
         });
         return;
@@ -541,7 +551,9 @@ export function useDuoSession(opts: {
       if (detail.kind === 'position_tick') {
         if (isRemoteApplyingRef.current) return;
         const last = lastPlaybackStateRef.current;
-        if (!last || !last.isPlaying || !detail.isPlaying) return;
+        const curId = detail.track?.id || activeTrackRef.current?.id || '';
+        if (!last || !last.isPlaying || !detail.isPlaying || !curId || last.trackId !== curId) return;
+        if ((detail.positionMs || 0) <= 0) return;
         if (waitForPartnerRef.current && partnerPresence?.isBuffering) return;
         const estNow = Date.now() + clockOffsetMsRef.current;
         const targetMs = last.positionMs + Math.max(0, estNow - last.updatedAtMs);
@@ -786,25 +798,29 @@ export function useDuoSession(opts: {
   const sendTyping = useCallback((isTyping: boolean) => {
     const ch = channelRef.current;
     const me = userRef.current;
-    if (!ch || !me || connectionState !== 'connected') return;
+    if (!ch || !me || connectionStateRef.current !== 'connected') return;
     if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
+    myPresenceRef.current.isTyping = isTyping;
     void ch.track({
       userId: me.id,
       name: displayNameRef.current || 'Listener',
+      isBuffering: myPresenceRef.current.isBuffering,
       isTyping,
       updatedAt: Date.now(),
     });
     if (isTyping) {
       typingTimerRef.current = window.setTimeout(() => {
+        myPresenceRef.current.isTyping = false;
         void ch.track({
           userId: me.id,
           name: displayNameRef.current || 'Listener',
+          isBuffering: myPresenceRef.current.isBuffering,
           isTyping: false,
           updatedAt: Date.now(),
         });
       }, 2800);
     }
-  }, [connectionState]);
+  }, []);
 
   const sendReaction = useCallback(
     async (emoji: string) => {
