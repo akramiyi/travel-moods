@@ -228,16 +228,16 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     setIsCanvasVideoReady(ready);
   }, []);
 
-  // Pre-warm current & next track Canvas MP4 blobs into Cache API/RAM cleanly
+  // Pre-warm current & next track Canvas metadata URLs cleanly without stealing active <video> stream bandwidth
   useEffect(() => {
     if (!canvasEnabled || !isOpen || !track?.id || track.id === 'placeholder') return;
     const activeTimer = window.setTimeout(() => {
-      void warmCanvasMedia(track.track_id || track.id, track.title, track.artist);
+      void warmCanvasMedia(track.track_id || track.id, track.title, track.artist, { urlOnly: true });
     }, 150);
     let nextTimer: number | null = null;
     if (nextTrack?.id && nextTrack.id !== 'placeholder') {
       nextTimer = window.setTimeout(() => {
-        void warmCanvasMedia(nextTrack.track_id || nextTrack.id, nextTrack.title, nextTrack.artist);
+        void warmCanvasMedia(nextTrack.track_id || nextTrack.id, nextTrack.title, nextTrack.artist, { urlOnly: true });
       }, 1400);
     }
     return () => {

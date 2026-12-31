@@ -956,7 +956,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const curTitle = currentTrack.title;
     const curArtist = currentTrack.artist;
     const tCur = window.setTimeout(() => {
-      void warmCanvasMedia(curTid, curTitle, curArtist);
+      void warmCanvasMedia(curTid, curTitle, curArtist, { delayUncachedMs: 4500 });
     }, 180);
 
     const list = currentPlaylist || [];
@@ -969,7 +969,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       const nextTitle = nextCand.title;
       const nextArtist = nextCand.artist;
       tNext = window.setTimeout(() => {
-        void warmCanvasMedia(nextTid, nextTitle, nextArtist);
+        void warmCanvasMedia(nextTid, nextTitle, nextArtist, { urlOnly: true });
       }, 1100);
     }
     return () => {

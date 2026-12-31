@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Track } from '../types';
 import {
+  beginCanvasStreamLease,
   fetchCanvasBlobUrl,
   fetchCanvasCached,
   getCachedCanvasBlobUrl,
@@ -71,12 +72,17 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
 
   const lastActiveVideoKeyRef = useRef<string>('');
   const lastResolvedSrcRef = useRef<string | null>(null);
+  const streamLeaseRef = useRef<(() => void) | null>(null);
+  const bgBlobWarmStartedRef = useRef<boolean>(false);
 
   // Resolve Canvas URL + stream immediately while pre-buffering local MP4 Blob for glitch-free 60fps loops
   useEffect(() => {
     if (!isVisible || !track.id || track.id === 'placeholder') {
       lastActiveVideoKeyRef.current = '';
       lastResolvedSrcRef.current = null;
+      streamLeaseRef.current?.();
+      streamLeaseRef.current = null;
+      bgBlobWarmStartedRef.current = false;
       setCanvasUrl(null);
       setResolvedSrc(null);
       setPendingBlobSrc(null);
@@ -104,6 +110,9 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
 
     lastActiveVideoKeyRef.current = activeTrackKey;
     lastResolvedSrcRef.current = nextImmediateSrc;
+    streamLeaseRef.current?.();
+    streamLeaseRef.current = null;
+    bgBlobWarmStartedRef.current = false;
 
     setCanvasUrl(syncUrl);
     setResolvedSrc(nextImmediateSrc);
@@ -115,6 +124,7 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
     framePaintedRef.current = false;
 
     let active = true;
+    let retryTimer: number | null = null;
 
     const attachMediaForUrl = async (resolved: string) => {
       if (!active || !resolved) return;
@@ -139,34 +149,39 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
         return;
       }
 
-      // Stream remote MP4 immediately with 100% uncontested bandwidth; warm Cache API silently after 6.5s
-      // for offline/next-open playback without swapping <video src> mid-clip.
+      // Hold exclusive remote stream lease while <video> buffers so background warmers never compete
+      streamLeaseRef.current?.();
+      streamLeaseRef.current = beginCanvasStreamLease(resolved);
       lastResolvedSrcRef.current = resolved;
       setResolvedSrc(resolved);
       setIsBlobBacked(false);
+    };
 
-      const media = await fetchCanvasBlobUrl(resolved, { delayUncachedMs: 6500 });
-      if (!active || !media.src || !media.isBlob) return;
-      if (!framePaintedRef.current) {
-        // First remote frame not painted yet -> upgrade source directly to local Blob
-        lastResolvedSrcRef.current = media.src;
-        setResolvedSrc(media.src);
-        setPendingBlobSrc(null);
-        setIsBlobBacked(true);
+    const resolveCanvasWithRetry = async (attempt: number) => {
+      const resolved = await fetchCanvasCached(effectiveTrackId, track.title, track.artist);
+      if (!active) return;
+      if (resolved) {
+        void attachMediaForUrl(resolved);
+        return;
+      }
+      if (attempt < 1) {
+        retryTimer = window.setTimeout(() => {
+          if (active) void resolveCanvasWithRetry(attempt + 1);
+        }, 2500);
       }
     };
 
     if (syncUrl && !syncBlob) {
       void attachMediaForUrl(syncUrl);
     } else if (!syncUrl) {
-      fetchCanvasCached(effectiveTrackId, track.title, track.artist).then((resolved) => {
-        if (!active || !resolved) return;
-        void attachMediaForUrl(resolved);
-      });
+      void resolveCanvasWithRetry(0);
     }
 
     return () => {
       active = false;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      streamLeaseRef.current?.();
+      streamLeaseRef.current = null;
     };
   }, [isVisible, track.id, effectiveTrackId, track.title, track.artist]);
 
@@ -267,6 +282,22 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
     };
   }, [track.id]);
 
+  const persistCanvasOnceBuffered = useCallback(
+    (el: HTMLVideoElement) => {
+      if (isBlobBacked || !canvasUrl || bgBlobWarmStartedRef.current) return;
+      if (el.duration > 0 && el.buffered.length > 0) {
+        const bufEnd = el.buffered.end(el.buffered.length - 1);
+        if (bufEnd >= el.duration - 0.75) {
+          streamLeaseRef.current?.();
+          streamLeaseRef.current = null;
+          bgBlobWarmStartedRef.current = true;
+          void fetchCanvasBlobUrl(canvasUrl, { allowWhileStreaming: true });
+        }
+      }
+    },
+    [isBlobBacked, canvasUrl]
+  );
+
   return (
     <div className="relative w-full h-full">
       {showFallbackImg && (
@@ -316,6 +347,11 @@ const CanvasVideoArtInner: React.FC<CanvasVideoArtProps> = ({
             if (!el.paused || framePaintedRef.current || isBlobBacked) {
               markReadyAfterFrame(el);
             }
+            persistCanvasOnceBuffered(el);
+          }}
+          onProgress={() => {
+            const el = videoRef.current;
+            if (el) persistCanvasOnceBuffered(el);
           }}
           onEnded={() => {
             if (pendingBlobSrc && !isBlobBacked) {

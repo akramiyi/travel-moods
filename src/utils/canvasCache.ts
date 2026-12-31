@@ -68,6 +68,23 @@ async function writePersistentCanvasBlob(videoUrl: string, mp4Blob: Blob): Promi
   }
 }
 
+const activeRemoteStreams = new Map<string, number>();
+
+export function beginCanvasStreamLease(videoUrl: string | null | undefined): () => void {
+  const clean = (videoUrl || '').trim();
+  if (!clean) return () => {};
+  activeRemoteStreams.set(clean, (activeRemoteStreams.get(clean) || 0) + 1);
+  return () => {
+    const next = (activeRemoteStreams.get(clean) || 0) - 1;
+    if (next <= 0) activeRemoteStreams.delete(clean);
+    else activeRemoteStreams.set(clean, next);
+  };
+}
+
+export function hasActiveCanvasStream(): boolean {
+  return activeRemoteStreams.size > 0;
+}
+
 export function pinCanvasBlobUrl(src: string | null | undefined): () => void {
   if (!src || !src.startsWith('blob:')) return () => {};
   activeBlobPins.set(src, (activeBlobPins.get(src) || 0) + 1);
@@ -130,7 +147,7 @@ function isDataSaverActive(): boolean {
 
 export function fetchCanvasBlobUrl(
   videoUrl: string,
-  options?: { delayUncachedMs?: number }
+  options?: { delayUncachedMs?: number; allowWhileStreaming?: boolean }
 ): Promise<{ src: string; isBlob: boolean }> {
   const clean = (videoUrl || '').trim();
   if (!clean) return Promise.resolve({ src: '', isBlob: false });
@@ -158,6 +175,10 @@ export function fetchCanvasBlobUrl(
       return { src: clean, isBlob: false };
     }
 
+    if (hasActiveCanvasStream() && !options?.allowWhileStreaming) {
+      return { src: clean, isBlob: false };
+    }
+
     // 2. Yield briefly on uncached tracks so audio stream finishes its fast-start buffer first
     const delayMs = options?.delayUncachedMs ?? 0;
     if (delayMs > 0) {
@@ -170,6 +191,9 @@ export function fetchCanvasBlobUrl(
       }
       if (typeof raceHit === 'string') {
         return { src: raceHit, isBlob: true };
+      }
+      if (hasActiveCanvasStream() && !options?.allowWhileStreaming) {
+        return { src: clean, isBlob: false };
       }
     }
 
@@ -212,11 +236,12 @@ export function fetchCanvasBlobUrl(
 export async function warmCanvasMedia(
   trackId: string | undefined,
   title: string,
-  artist: string
+  artist: string,
+  options?: { urlOnly?: boolean; delayUncachedMs?: number }
 ): Promise<void> {
   const url = await fetchCanvasCached(trackId, title, artist);
-  if (!url) return;
-  await fetchCanvasBlobUrl(url);
+  if (!url || options?.urlOnly) return;
+  await fetchCanvasBlobUrl(url, { delayUncachedMs: options?.delayUncachedMs ?? 4500 });
 }
 
 function getCachedUrl(key: string): string | null | undefined {
@@ -366,7 +391,7 @@ export function fetchCanvasCached(
     })();
 
     const clientItunesPromise = cleanTitle
-      ? lookupItunesMusicVideoDetailed(cleanTitle, cleanArtist, 4000)
+      ? lookupItunesMusicVideoDetailed(cleanTitle, cleanArtist, 6500)
       : Promise.resolve(null);
 
     // Wait for first non-null URL quickly without stalling behind whichever source returns null
