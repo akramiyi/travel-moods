@@ -460,3 +460,51 @@ video[data-tm-canvas-video="true"]::-webkit-media-controls-overlay-play-button {
   animation: tm-toast-top 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: transform, opacity;
 }
+
+/* Infinite vertical Boyfriend <-> Girlfriend ticker chip */
+@keyframes tm-duo-ticker {
+  0%, 38% {
+    transform: translate3d(0, 0%, 0);
+  }
+  50%, 88% {
+    transform: translate3d(0, -33.3333%, 0);
+  }
+  100% {
+    transform: translate3d(0, -66.6666%, 0);
+  }
+}
+
+.tm-duo-ticker-track {
+  display: flex;
+  flex-direction: column;
+  height: 300%;
+  animation: tm-duo-ticker 4.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform;
+}
+
+@keyframes tm-duo-float {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.75);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+    transform: translate3d(0, -24px, 0) scale(1.12);
+  }
+  100% {
+    transform: translate3d(var(--tm-drift-x, 12px), -220px, 0) scale(0.9);
+    opacity: 0;
+  }
+}
+
+.animate-tm-duo-float {
+  animation: tm-duo-float 2.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tm-duo-ticker-track {
+    animation: none;
+    transform: translate3d(0, 0, 0);
+  }
+}

@@ -121,6 +121,10 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
                   If you use a public `@username` profile or set playlists to public, only non-email display info (username, avatar, public playlists, and current track status via `listener_profiles`) is visible publicly. Private playlists and your email address are never publicly listed.
                 </li>
                 <li>
+                  <strong className="text-white">Duo Listen Together (End-to-End Encrypted):</strong>{' '}
+                  Optional Duo rooms use client-side Web Crypto encryption (<code className="text-white/90">ECDH P-256</code> + <code className="text-white/90">AES-GCM-256</code>). Private keys stay strictly on your device; Supabase Realtime &amp; database only store encrypted ciphertext and random IVs, which automatically expire and delete after <strong className="text-white">3 days</strong>. Admins cannot read normal Duo messages — admins see only room metadata (room code, member count, status) and messages voluntarily submitted by a participant via the <strong className="text-white">Report</strong> button for safety review.
+                </li>
+                <li>
                   <strong className="text-white">On-Device Storage:</strong>{' '}
                   Queue state, search history, catalog/lyrics/canvas caches, and offline audio downloads are stored locally on your device (`localStorage`, `IndexedDB`, and Android internal app storage).
                 </li>
@@ -174,7 +178,7 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
             <section className="rounded-2xl bg-[#141414] border border-white/[0.07] p-5 space-y-3 text-sm text-[#d4d4d4] leading-relaxed">
               <h2 className="text-base font-bold text-white">2. Accounts &amp; User Content</h2>
               <p>
-                You are responsible for keeping your sign-in credentials secure and choosing appropriate usernames and playlist titles. Public playlists (`is_private = false`) may be viewed by others who hold the share link or visit your `@username` profile.
+                You are responsible for keeping your sign-in credentials secure and choosing appropriate usernames and playlist titles. Public playlists (`is_private = false`) may be viewed by others who hold the share link or visit your `@username` profile. In <strong className="text-white">Duo Listen Together</strong> rooms, abusive conduct or spam may be reported voluntarily by a participant (which attaches that message and up to 5 recent context messages for safety review); rooms may be closed by the host or administrators to prevent abuse.
               </p>
             </section>
 

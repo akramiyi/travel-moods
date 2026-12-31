@@ -238,6 +238,15 @@ import { CanvasVideoArt } from './CanvasVideoArt';
 import { MiniMarqueeText } from './MiniMarqueeText';
 import { ArtistLinks, registerKnownArtistRefs, slugifyArtistName } from './ArtistLinks';
 import { ProfileDrawer, ProfileDrawerRoute } from './ProfileDrawer';
+import { DuoChip } from './DuoChip';
+import { DuoReactionsOverlay } from './DuoReactionsOverlay';
+import { useDuoSession } from '../hooks/useDuoSession';
+const DuoSheetModal = React.lazy(() =>
+  import('./DuoSheetModal').then((m) => ({ default: m.DuoSheetModal }))
+);
+const AdminDuoSection = React.lazy(() =>
+  import('./AdminDuoSection').then((m) => ({ default: m.AdminDuoSection }))
+);
 const ProfileViewsSuite = React.lazy(() =>
   import('./ProfileViews').then((m) => ({ default: m.ProfileViewsSuite }))
 );
@@ -1180,6 +1189,16 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     }
   }, [showFullScreenLyrics, playbackTime, rightSyncedLyrics]);
   const [username, setUsername] = useState<string>(() => getDisplayUsername(user));
+  const [showDuoSheet, setShowDuoSheet] = useState(false);
+  const openDuoSheetStable = useCallback(() => setShowDuoSheet(true), []);
+  const duo = useDuoSession({
+    user,
+    displayName: profileDisplayName || username || 'Listener',
+    activeTrack,
+    isSheetOpen: showDuoSheet,
+    onOpenSheet: openDuoSheetStable,
+    onRequireAuth: (msg) => onRequireAuth?.(msg, 'signin'),
+  });
   const [sharedPlaylistView, setSharedPlaylistView] = useState<{
     name: string;
     by: string;
@@ -3258,6 +3277,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
   useEffect(() => {
     const onAndroidBackPage = (e: Event) => {
+      if (showDuoSheet) {
+        setShowDuoSheet(false);
+        e.preventDefault();
+        return;
+      }
       if (showProfileDrawer) {
         setShowProfileDrawer(false);
         e.preventDefault();
@@ -3343,6 +3367,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     window.addEventListener('travel-moods-close-page-view', onAndroidBackPage);
     return () => window.removeEventListener('travel-moods-close-page-view', onAndroidBackPage);
   }, [
+    showDuoSheet,
     legalModalTab,
     showProfileDrawer,
     showEditPlaylistModal,
@@ -5472,6 +5497,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                       {chip.label}
                     </button>
                   ))}
+                  <DuoChip
+                    variant="mobile"
+                    isActive={Boolean(duo.session)}
+                    isConnected={duo.connectionState === 'connected'}
+                    unreadCount={duo.unreadCount}
+                    onClick={() => setShowDuoSheet(true)}
+                  />
                 </div>
               </div>
             </div>
@@ -5540,6 +5572,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                 {chip.label}
               </button>
             ))}
+            <DuoChip
+              variant="desktop"
+              isActive={Boolean(duo.session)}
+              isConnected={duo.connectionState === 'connected'}
+              unreadCount={duo.unreadCount}
+              onClick={() => setShowDuoSheet(true)}
+            />
           </div>
         )}
 
@@ -10195,6 +10234,10 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                     </div>
                   </div>
 
+                  <Suspense fallback={null}>
+                    <AdminDuoSection />
+                  </Suspense>
+
                   {/* Users List */}
                   <div className="space-y-2.5">
                     {adminUsersLoading && adminUsers.length === 0 ? (
@@ -13472,6 +13515,49 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           </div>
         </div>
       )}
+      <DuoReactionsOverlay
+        reactions={duo.reactions}
+        noteBanner={duo.activeNoteBanner}
+        onDismissNote={duo.dismissNoteBanner}
+      />
+
+      {showDuoSheet && (
+        <Suspense fallback={null}>
+          <DuoSheetModal
+            isOpen={showDuoSheet}
+            onClose={() => setShowDuoSheet(false)}
+            currentUserId={user?.id}
+            activeTrack={activeTrack}
+            session={duo.session}
+            partnerMember={duo.partnerMember}
+            isHost={duo.isHost}
+            messages={duo.messages}
+            partnerPresence={duo.partnerPresence}
+            connectionState={duo.connectionState}
+            safetyCode={duo.safetyCode}
+            e2eeReady={duo.e2eeReady}
+            busy={duo.busy}
+            errorMsg={duo.errorMsg}
+            pendingCode={duo.pendingCode}
+            driftMs={duo.driftMs}
+            waitForPartner={duo.waitForPartner}
+            onToggleWaitForPartner={duo.setWaitForPartner}
+            onClearError={() => duo.setErrorMsg(null)}
+            onStartSession={duo.startSession}
+            onJoinSession={duo.joinSession}
+            onLeaveSession={duo.leaveSession}
+            onEndSession={duo.endSession}
+            onSendMessage={duo.sendMessage}
+            onTyping={duo.sendTyping}
+            onSendReaction={duo.sendReaction}
+            onReplay15s={duo.replayLast15s}
+            onSetControlMode={duo.setControlMode}
+            onRegenerateCode={duo.regenerateCode}
+            onReportMessage={duo.reportMessage}
+          />
+        </Suspense>
+      )}
+
       {/* Spotify-Style Left Slide-in Profile Drawer */}
       <ProfileDrawer
         isOpen={showProfileDrawer}

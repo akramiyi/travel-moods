@@ -3761,6 +3761,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const handleSeekSeconds = useCallback(
     (seconds: number) => {
       markSeekingActive();
+      if (Number.isFinite(seconds) && seconds >= 0 && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('travel-moods-player-duo-event', {
+            detail: { kind: 'seek', isPlaying: isPlayingRef.current, positionMs: Math.round(seconds * 1000) },
+          })
+        );
+      }
       activateMediaSessionOnUserGesture();
       ensurePlaybackAudioSession();
       if (nativeQueueActiveRef.current) {
@@ -4094,6 +4101,133 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       window.removeEventListener('travel-moods-jump-queue-track', jumpQueueHandler);
       window.removeEventListener('travel-moods-toggle-play', togglePlayHandler);
     };
+  }, []);
+
+  // Duo Listen Together: emit state changes & apply remote playback/rate/seek commands
+  const handlePlaylistSwitchRef = useRef(handlePlaylistSwitch);
+  handlePlaylistSwitchRef.current = handlePlaylistSwitch;
+  const duoPrevTrackIdRef = useRef<string>('');
+  const duoPrevPlayingRef = useRef<boolean | null>(null);
+  const duoPrevBufRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const id = currentTrack?.id || '';
+    if (!id || id === 'placeholder' || id === duoPrevTrackIdRef.current) return;
+    duoPrevTrackIdRef.current = id;
+    window.dispatchEvent(
+      new CustomEvent('travel-moods-player-duo-event', {
+        detail: {
+          kind: 'track',
+          track: currentTrack,
+          isPlaying: isPlayingRef.current,
+          positionMs: Math.round((currentTimeRef.current || 0) * 1000),
+        },
+      })
+    );
+  }, [currentTrack]);
+
+  useEffect(() => {
+    if (duoPrevPlayingRef.current === isPlaying) return;
+    duoPrevPlayingRef.current = isPlaying;
+    window.dispatchEvent(
+      new CustomEvent('travel-moods-player-duo-event', {
+        detail: {
+          kind: isPlaying ? 'play' : 'pause',
+          isPlaying,
+          positionMs: Math.round((currentTimeRef.current || 0) * 1000),
+        },
+      })
+    );
+  }, [isPlaying]);
+
+  useEffect(() => {
+    if (duoPrevBufRef.current === isBuffering) return;
+    duoPrevBufRef.current = isBuffering;
+    window.dispatchEvent(
+      new CustomEvent('travel-moods-player-duo-event', {
+        detail: { kind: 'buffering', isBuffering },
+      })
+    );
+  }, [isBuffering]);
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    const t = window.setInterval(() => {
+      window.dispatchEvent(
+        new CustomEvent('travel-moods-player-duo-event', {
+          detail: {
+            kind: 'position_tick',
+            isPlaying: isPlayingRef.current,
+            positionMs: Math.round((currentTimeRef.current || 0) * 1000),
+          },
+        })
+      );
+    }, 3000);
+    return () => window.clearInterval(t);
+  }, [isPlaying]);
+
+  useEffect(() => {
+    const onDuoRemoteCmd = (e: Event) => {
+      const cmd = (e as CustomEvent<{
+        kind: 'play_track' | 'play' | 'pause' | 'seek' | 'rate';
+        track?: {
+          id: string;
+          track_id?: string;
+          title: string;
+          artist: string;
+          coverUrl: string;
+          duration?: string;
+          album?: string;
+        } | null;
+        positionMs?: number;
+        rate?: number;
+      }>).detail;
+      if (!cmd) return;
+
+      if (cmd.kind === 'rate' && typeof cmd.rate === 'number') {
+        const clamped = Math.max(0.95, Math.min(1.05, cmd.rate));
+        if (nativeQueueActiveRef.current) nativeQueueSetRate(clamped);
+        if (nativeAudioRef.current) nativeAudioRef.current.playbackRate = clamped;
+        return;
+      }
+
+      if (cmd.kind === 'seek' && typeof cmd.positionMs === 'number') {
+        handleSeekSecondsRef.current(Math.max(0, cmd.positionMs / 1000));
+        return;
+      }
+
+      if (cmd.kind === 'play' || cmd.kind === 'pause') {
+        const wantPlay = cmd.kind === 'play';
+        if (isPlayingRef.current !== wantPlay) {
+          handleTogglePlayRef.current();
+        }
+        return;
+      }
+
+      if (cmd.kind === 'play_track' && cmd.track) {
+        const fullTrack: Track = {
+          id: cmd.track.id,
+          track_id: cmd.track.track_id || cmd.track.id,
+          youtubeId: cmd.track.track_id || cmd.track.id,
+          title: cmd.track.title,
+          artist: cmd.track.artist,
+          album: cmd.track.album || '',
+          year: '',
+          duration: cmd.track.duration || '0:00',
+          coverUrl: cmd.track.coverUrl || '/pwa-512x512.png',
+          rawAudioUrl: '',
+          stream_url: '',
+          audioUrl: '',
+          lyricsSnippet: '',
+        };
+        if (typeof cmd.positionMs === 'number' && cmd.positionMs > 1500) {
+          pendingResumeRef.current = { trackId: fullTrack.id, time: cmd.positionMs / 1000 };
+        }
+        handlePlaylistSwitchRef.current('Duo Sync', [fullTrack], 0);
+      }
+    };
+    window.addEventListener('travel-moods-duo-remote-cmd', onDuoRemoteCmd);
+    return () => window.removeEventListener('travel-moods-duo-remote-cmd', onDuoRemoteCmd);
   }, []);
 
   const formatTime = (timeInSeconds: number) => {

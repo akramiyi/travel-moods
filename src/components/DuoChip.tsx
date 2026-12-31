@@ -1,0 +1,62 @@
+import React from 'react';
+import { Heart } from 'lucide-react';
+
+interface DuoChipProps {
+  isActive?: boolean;
+  isConnected?: boolean;
+  unreadCount?: number;
+  variant?: 'mobile' | 'desktop';
+  onClick: () => void;
+}
+
+export const DuoChip: React.FC<DuoChipProps> = ({
+  isActive = false,
+  isConnected = false,
+  unreadCount = 0,
+  variant = 'mobile',
+  onClick,
+}) => {
+  const heightCls = variant === 'desktop' ? 'h-8 text-sm px-3' : 'h-8 text-[13px] px-3';
+  const idleCls = isActive
+    ? variant === 'desktop'
+      ? 'bg-gradient-to-r from-[#ff4d8d]/25 to-[#1ed760]/25 text-white border border-[#ff4d8d]/55 font-semibold'
+      : 'bg-gradient-to-r from-[#ff4d8d]/25 to-[#1ed760]/25 text-white border border-[#ff4d8d]/55 font-bold'
+    : 'bg-[#232323] text-white border border-pink-400/25 hover:bg-[#2c2530] font-semibold';
+
+  return (
+    <button
+      type="button"
+      data-tm-duo-chip="true"
+      aria-label="Boyfriend and Girlfriend Duo Listen Together"
+      onClick={onClick}
+      className={`${heightCls} rounded-full shrink-0 inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-colors relative [-webkit-tap-highlight-color:transparent] ${idleCls}`}
+    >
+      <Heart
+        className={`w-3.5 h-3.5 shrink-0 ${
+          isActive ? 'text-[#ff5c93] fill-[#ff5c93]' : 'text-[#ff6ea0]'
+        }`}
+        strokeWidth={2.2}
+      />
+      <span className="relative h-5 w-[66px] overflow-hidden inline-block text-center leading-5 select-none">
+        <span className="tm-duo-ticker-track">
+          <span className="h-5 leading-5 block whitespace-nowrap">Boyfriend</span>
+          <span className="h-5 leading-5 block whitespace-nowrap text-[#ff8ab4]">Girlfriend</span>
+          <span className="h-5 leading-5 block whitespace-nowrap" aria-hidden="true">Boyfriend</span>
+        </span>
+      </span>
+      {isActive && (
+        <span
+          aria-hidden="true"
+          className={`w-2 h-2 rounded-full shrink-0 ${
+            isConnected ? 'bg-[#1ed760]' : 'bg-amber-400'
+          }`}
+        />
+      )}
+      {unreadCount > 0 && (
+        <span className="min-w-[16px] h-4 px-1 rounded-full bg-[#ff4d8d] text-white text-[10px] font-bold inline-flex items-center justify-center leading-none">
+          {unreadCount > 9 ? '9+' : unreadCount}
+        </span>
+      )}
+    </button>
+  );
+};
