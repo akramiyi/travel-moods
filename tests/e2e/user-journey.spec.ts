@@ -133,6 +133,13 @@ test.describe('Travel Moods E2E User Journey', () => {
     page,
     context,
   }) => {
+    await page.addInitScript(() => {
+      (window as any).__tmCspViolations = [];
+      document.addEventListener('securitypolicyviolation', (ev) => {
+        (window as any).__tmCspViolations.push(`${ev.violatedDirective}:${ev.blockedURI}`);
+      });
+    });
+
     await stubSupabaseForE2E(page);
 
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -256,6 +263,9 @@ test.describe('Travel Moods E2E User Journey', () => {
     await expect(page.locator('[data-tm-offline-card="true"]')).toContainText(/While you're offline/i);
 
     await context.setOffline(false);
+
+    const journeyCspViolations = await page.evaluate(() => (window as any).__tmCspViolations || []);
+    expect(journeyCspViolations).toEqual([]);
   });
 
   test('Standalone Legal Pages (/privacy, /terms, /dmca) & Zero CSP Violations', async ({ page }) => {
