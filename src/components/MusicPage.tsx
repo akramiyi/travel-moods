@@ -233,6 +233,7 @@ import { fetchLyricsCached } from '../utils/lyricsCache';
 import {
   useNetworkStatus,
   getNetworkState,
+  setDuoStripActive,
 } from '../utils/networkManager';
 import { CanvasVideoArt } from './CanvasVideoArt';
 import { MiniMarqueeText } from './MiniMarqueeText';
@@ -1976,12 +1977,9 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   }, [duo.session, duo.partnerMember, duo.connectionState, duo.rttMs, duo.partnerPresence, duo.lastPartnerActivity, activeTrack, bottomBannerStatus, duoStripTick]);
 
   useEffect(() => {
-    if (typeof document === 'undefined') return;
-    document.documentElement.style.setProperty(
-      '--tm-net-banner-h',
-      bottomBannerStatus === 'none' && !showDuoBottomStrip ? '0px' : '22px'
-    );
-  }, [bottomBannerStatus, showDuoBottomStrip]);
+    setDuoStripActive(showDuoBottomStrip);
+    return () => setDuoStripActive(false);
+  }, [showDuoBottomStrip]);
 
   const requireAuth = useCallback(
     (msg = 'Please sign up or sign in first.', mode: 'signin' | 'signup' = 'signin') => {

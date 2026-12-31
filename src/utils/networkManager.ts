@@ -50,6 +50,7 @@ let state: AppNetworkState = {
 };
 
 let latencySlowFlag = false;
+let duoStripActive = false;
 let initialized = false;
 const listeners = new Set<(next: AppNetworkState) => void>();
 const slowTimers = new Map<number, number>();
@@ -63,8 +64,14 @@ function computeBannerStatus(connected: boolean, isSlow: boolean): NetworkBanner
 
 function syncCssNetworkBannerHeight(bannerStatus: NetworkBannerStatus): void {
   if (typeof document === 'undefined') return;
-  const nextHeight = bannerStatus === 'none' ? '0px' : '22px';
+  const nextHeight = bannerStatus === 'none' && !duoStripActive ? '0px' : '22px';
   document.documentElement.style.setProperty('--tm-net-banner-h', nextHeight);
+}
+
+export function setDuoStripActive(active: boolean): void {
+  if (duoStripActive === active) return;
+  duoStripActive = active;
+  syncCssNetworkBannerHeight(state.bannerStatus);
 }
 
 function emitState(partial: Partial<AppNetworkState>) {
