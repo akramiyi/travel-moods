@@ -122,7 +122,7 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
                 </li>
                 <li>
                   <strong className="text-white">Duo Listen Together (End-to-End Encrypted):</strong>{' '}
-                  Optional Duo rooms use client-side Web Crypto encryption (<code className="text-white/90">ECDH P-256</code> + <code className="text-white/90">AES-GCM-256</code>). Private keys stay strictly on your device; Supabase Realtime &amp; database only store encrypted ciphertext and random IVs, which automatically expire and delete after <strong className="text-white">3 days</strong>. Admins cannot read normal Duo messages — admins see only room metadata (room code, member count, status) and messages voluntarily submitted by a participant via the <strong className="text-white">Report</strong> button for safety review.
+                  Optional Duo rooms use client-side Web Crypto encryption (<code className="text-white/90">ECDH P-256</code> + <code className="text-white/90">AES-GCM-256</code>). Private keys stay strictly on your device; Supabase Realtime, Postgres &amp; private Storage only store encrypted chat ciphertext and encrypted short voice clip binaries with random IVs, which automatically expire and delete after <strong className="text-white">24 hours</strong>. Admins cannot read normal Duo messages or voice clips — admins see only room metadata (room code, member count, status) and messages voluntarily submitted by a participant via the <strong className="text-white">Report</strong> button for safety review.
                 </li>
                 <li>
                   <strong className="text-white">On-Device Storage:</strong>{' '}

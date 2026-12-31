@@ -7,12 +7,15 @@ import {
   Lock,
   MessageCircle,
   Mic,
+  Pause,
+  Play,
   RefreshCw,
   RotateCcw,
   Send,
   Share2,
   ShieldCheck,
   Sparkles,
+  Square,
   Users,
   X,
 } from 'lucide-react';
@@ -20,6 +23,7 @@ import type { Track } from '../types';
 import { triggerHaptic } from '../utils/haptics';
 import {
   DUO_MAX_CHAT_CHARS,
+  DUO_MAX_VOICE_MS,
   buildDuoShareUrl,
   normalizeJoinCode,
   type DuoControlMode,
@@ -59,6 +63,12 @@ interface DuoSheetModalProps {
     msgType?: 'chat' | 'song_note',
     trackId?: string | null
   ) => Promise<{ ok: boolean; error?: string }>;
+  onSendVoiceNote: (
+    blob: Blob,
+    mime: string,
+    durationMs: number
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onLoadVoiceUrl: (msg: DuoPlainMessage) => Promise<string | null>;
   onTyping: (typing: boolean) => void;
   onSendReaction: (emoji: string) => Promise<void>;
   onReplay15s: () => void;
@@ -98,6 +108,8 @@ export const DuoSheetModal: React.FC<DuoSheetModalProps> = ({
   onLeaveSession,
   onEndSession,
   onSendMessage,
+  onSendVoiceNote,
+  onLoadVoiceUrl,
   onTyping,
   onSendReaction,
   onReplay15s,
@@ -114,7 +126,52 @@ export const DuoSheetModal: React.FC<DuoSheetModalProps> = ({
   const [reportingMsg, setReportingMsg] = useState<DuoPlainMessage | null>(null);
   const [reportReason, setReportReason] = useState('');
   const [reportStatus, setReportStatus] = useState<string | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recElapsedMs, setRecElapsedMs] = useState(0);
+  const [voiceSending, setVoiceSending] = useState(false);
+  const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
+  const [voiceLoadingId, setVoiceLoadingId] = useState<string | null>(null);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const recStreamRef = useRef<MediaStream | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+  const recStartRef = useRef<number>(0);
+  const recTickRef = useRef<number | null>(null);
+  const recCancelledRef = useRef<boolean>(false);
+  const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
+
+  const setMusicDuck = (duck: boolean) => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('travel-moods-duo-audio-duck', { detail: { duck } }));
+    }
+  };
+
+  const cleanupRecorder = () => {
+    if (recTickRef.current) {
+      window.clearInterval(recTickRef.current);
+      recTickRef.current = null;
+    }
+    recStreamRef.current?.getTracks().forEach((t) => t.stop());
+    recStreamRef.current = null;
+    mediaRecRef.current = null;
+    setIsRecording(false);
+    setRecElapsedMs(0);
+    setMusicDuck(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      recCancelledRef.current = true;
+      if (mediaRecRef.current && mediaRecRef.current.state !== 'inactive') {
+        try { mediaRecRef.current.stop(); } catch { /* ignore */ }
+      }
+      cleanupRecorder();
+      if (voiceAudioRef.current) {
+        voiceAudioRef.current.pause();
+        voiceAudioRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (pendingCode && !codeInput) setCodeInput(pendingCode);
@@ -195,6 +252,107 @@ export const DuoSheetModal: React.FC<DuoSheetModalProps> = ({
     } else {
       setReportStatus(res.error || 'Could not submit report');
     }
+  };
+
+  const startVoiceRecording = async () => {
+    if (!e2eeReady || isRecording || voiceSending) return;
+    setLocalError(null);
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setLocalError('Voice recording is not supported on this device/browser.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+      const chosenMime = preferredTypes.find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
+      const recorder = new MediaRecorder(
+        stream,
+        chosenMime ? { mimeType: chosenMime, audioBitsPerSecond: 24_000 } : { audioBitsPerSecond: 24_000 }
+      );
+      recStreamRef.current = stream;
+      mediaRecRef.current = recorder;
+      recChunksRef.current = [];
+      recCancelledRef.current = false;
+      recStartRef.current = Date.now();
+      setIsRecording(true);
+      setRecElapsedMs(0);
+      setMusicDuck(true);
+      triggerHaptic('light');
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        const wasCancelled = recCancelledRef.current;
+        const elapsed = Date.now() - recStartRef.current;
+        const blobType = recorder.mimeType || chosenMime || 'audio/webm';
+        const blob = new Blob(recChunksRef.current, { type: blobType });
+        cleanupRecorder();
+        if (wasCancelled || blob.size < 200) return;
+        setVoiceSending(true);
+        const res = await onSendVoiceNote(blob, blobType, elapsed);
+        setVoiceSending(false);
+        if (!res.ok && res.error) setLocalError(res.error);
+      };
+
+      recorder.start(250);
+      recTickRef.current = window.setInterval(() => {
+        const elapsed = Date.now() - recStartRef.current;
+        setRecElapsedMs(Math.min(DUO_MAX_VOICE_MS, elapsed));
+        if (elapsed >= DUO_MAX_VOICE_MS && mediaRecRef.current?.state === 'recording') {
+          mediaRecRef.current.stop();
+        }
+      }, 150);
+    } catch {
+      cleanupRecorder();
+      setLocalError('Microphone permission denied — allow mic access to send voice notes.');
+    }
+  };
+
+  const stopVoiceRecording = (cancel = false) => {
+    recCancelledRef.current = cancel;
+    if (mediaRecRef.current && mediaRecRef.current.state !== 'inactive') {
+      mediaRecRef.current.stop();
+    } else {
+      cleanupRecorder();
+    }
+  };
+
+  const togglePlayVoice = async (msg: DuoPlainMessage) => {
+    if (playingVoiceId === msg.id && voiceAudioRef.current) {
+      voiceAudioRef.current.pause();
+      setPlayingVoiceId(null);
+      setMusicDuck(false);
+      return;
+    }
+    if (voiceAudioRef.current) {
+      voiceAudioRef.current.pause();
+      voiceAudioRef.current = null;
+      setPlayingVoiceId(null);
+    }
+    setVoiceLoadingId(msg.id);
+    const url = await onLoadVoiceUrl(msg);
+    setVoiceLoadingId(null);
+    if (!url) {
+      setLocalError('Could not decrypt or download voice note (expired after 24h?).');
+      return;
+    }
+    const audio = new Audio(url);
+    voiceAudioRef.current = audio;
+    setPlayingVoiceId(msg.id);
+    setMusicDuck(true);
+    audio.onended = () => {
+      setPlayingVoiceId(null);
+      setMusicDuck(false);
+    };
+    audio.onerror = () => {
+      setPlayingVoiceId(null);
+      setMusicDuck(false);
+    };
+    audio.play().catch(() => {
+      setPlayingVoiceId(null);
+      setMusicDuck(false);
+    });
   };
 
   const partnerStatusLabel = partnerPresence
@@ -290,7 +448,7 @@ export const DuoSheetModal: React.FC<DuoSheetModalProps> = ({
                 True End-to-End Encrypted (ECDH P-256 + AES-GCM-256)
               </p>
               <p className="text-[#b3b3b3]">
-                Keys stay only on you &amp; your partner&apos;s phones. Travel Moods admins &amp; servers cannot read your chats. Messages auto-delete after 3 days.
+                Keys stay only on you &amp; your partner&apos;s phones. Travel Moods admins &amp; servers cannot read your chats. Messages &amp; voice notes auto-delete after 24 hours.
               </p>
             </div>
 
@@ -411,7 +569,7 @@ export const DuoSheetModal: React.FC<DuoSheetModalProps> = ({
                 <div className="px-4 py-1.5 text-[11px] text-[#a3a3a3] bg-[#181818] border-b border-white/[0.05] flex items-center justify-between gap-2 shrink-0">
                   <span className="truncate">
                     {e2eeReady
-                      ? 'End-to-End Encrypted • Auto-deletes in 3d'
+                      ? 'End-to-End Encrypted • Auto-deletes in 24h'
                       : 'Share the code — E2EE activates once partner joins'}
                   </span>
                   {e2eeReady && safetyCode && (
@@ -450,7 +608,39 @@ export const DuoSheetModal: React.FC<DuoSheetModalProps> = ({
                                 Song Note
                               </span>
                             )}
-                            <span>{m.text}</span>
+                            {m.msgType === 'voice' ? (
+                              <button
+                                type="button"
+                                onClick={() => void togglePlayVoice(m)}
+                                className="flex items-center gap-2.5 min-w-[148px] cursor-pointer text-left"
+                              >
+                                <span
+                                  className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+                                    isMine ? 'bg-black/20 text-black' : 'bg-[#1ed760] text-black'
+                                  }`}
+                                >
+                                  {playingVoiceId === m.id ? (
+                                    <Pause className="w-3.5 h-3.5 fill-current" />
+                                  ) : (
+                                    <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                                  )}
+                                </span>
+                                <span className="flex-1 min-w-0">
+                                  <span className="block text-[12px] font-bold leading-tight">
+                                    {voiceLoadingId === m.id
+                                      ? 'Decrypting…'
+                                      : playingVoiceId === m.id
+                                        ? 'Playing…'
+                                        : 'Voice Note'}
+                                  </span>
+                                  <span className="block text-[10px] opacity-75 font-mono">
+                                    {`${Math.max(1, Math.round((m.voiceDurationMs || 1000) / 1000))}s • E2EE`}
+                                  </span>
+                                </span>
+                              </button>
+                            ) : (
+                              <span>{m.text}</span>
+                            )}
                           </div>
                           <div className="flex items-center gap-2 mt-0.5 px-1 text-[10px] text-white/45">
                             <span>{m.senderName}</span>
@@ -491,13 +681,26 @@ export const DuoSheetModal: React.FC<DuoSheetModalProps> = ({
                       </button>
                     ))}
                   </div>
-                  <span
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white/[0.05] text-[10px] text-white/50"
-                    title="5-10s voice clip notes arriving in Phase 2"
+                  <button
+                    type="button"
+                    disabled={!e2eeReady || voiceSending}
+                    onClick={() => (isRecording ? stopVoiceRecording(false) : void startVoiceRecording())}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer disabled:opacity-45 transition ${
+                      isRecording
+                        ? 'bg-rose-600 text-white animate-pulse'
+                        : 'bg-white/[0.08] hover:bg-white/[0.16] text-white'
+                    }`}
+                    title="Record encrypted voice note (up to 12s)"
                   >
-                    <Mic className="w-3 h-3" />
-                    Voice Soon
-                  </span>
+                    {isRecording ? <Square className="w-3 h-3 fill-current" /> : <Mic className="w-3 h-3" />}
+                    <span>
+                      {voiceSending
+                        ? 'Sending…'
+                        : isRecording
+                          ? `${Math.floor(recElapsedMs / 1000)}s / 12s`
+                          : 'Voice'}
+                    </span>
+                  </button>
                 </div>
 
                 {/* Composer */}
@@ -505,28 +708,55 @@ export const DuoSheetModal: React.FC<DuoSheetModalProps> = ({
                   onSubmit={handleChatSubmit}
                   className="px-3 pt-2 pb-[max(0.75rem,var(--tm-safe-bottom))] border-t border-white/[0.08] flex items-center gap-2 shrink-0 bg-[#121212]"
                 >
-                  <input
-                    type="text"
-                    maxLength={DUO_MAX_CHAT_CHARS}
-                    disabled={!e2eeReady}
-                    value={chatInput}
-                    onChange={(e) => {
-                      setChatInput(e.target.value);
-                      onTyping(Boolean(e.target.value.trim()));
-                    }}
-                    placeholder={
-                      e2eeReady ? 'Message (E2EE)…' : 'Waiting for partner to join…'
-                    }
-                    className="flex-1 px-3.5 py-2 rounded-full bg-[#242424] text-sm text-white placeholder:text-white/40 outline-none focus:ring-1 focus:ring-[#1ed760] disabled:opacity-50"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!e2eeReady || !chatInput.trim()}
-                    aria-label="Send message"
-                    className="w-9 h-9 rounded-full bg-[#1ed760] text-black flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0"
-                  >
-                    <Send className="w-4 h-4" />
-                  </button>
+                  {isRecording ? (
+                    <>
+                      <div className="flex-1 px-3.5 py-2 rounded-full bg-rose-950/60 border border-rose-500/40 text-xs font-semibold text-rose-200 flex items-center justify-between">
+                        <span>Recording encrypted voice…</span>
+                        <span className="font-mono">{Math.floor(recElapsedMs / 1000)}s</span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Cancel voice recording"
+                        onClick={() => stopVoiceRecording(true)}
+                        className="w-9 h-9 rounded-full bg-white/15 text-white flex items-center justify-center cursor-pointer shrink-0"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Send voice note"
+                        onClick={() => stopVoiceRecording(false)}
+                        className="w-9 h-9 rounded-full bg-[#1ed760] text-black flex items-center justify-center cursor-pointer shrink-0"
+                      >
+                        <Send className="w-4 h-4" />
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <input
+                        type="text"
+                        maxLength={DUO_MAX_CHAT_CHARS}
+                        disabled={!e2eeReady}
+                        value={chatInput}
+                        onChange={(e) => {
+                          setChatInput(e.target.value);
+                          onTyping(Boolean(e.target.value.trim()));
+                        }}
+                        placeholder={
+                          e2eeReady ? 'Message (E2EE)…' : 'Waiting for partner to join…'
+                        }
+                        className="flex-1 px-3.5 py-2 rounded-full bg-[#242424] text-sm text-white placeholder:text-white/40 outline-none focus:ring-1 focus:ring-[#1ed760] disabled:opacity-50"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!e2eeReady || !chatInput.trim()}
+                        aria-label="Send message"
+                        className="w-9 h-9 rounded-full bg-[#1ed760] text-black flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0"
+                      >
+                        <Send className="w-4 h-4" />
+                      </button>
+                    </>
+                  )}
                 </form>
               </div>
             )}

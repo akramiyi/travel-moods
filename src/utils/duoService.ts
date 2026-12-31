@@ -65,7 +65,7 @@ export interface DuoCipherMessage {
   session_id: string;
   sender_user_id: string;
   sender_name: string | null;
-  msg_type: 'chat' | 'song_note';
+  msg_type: 'chat' | 'song_note' | 'voice';
   track_id: string | null;
   ciphertext_b64: string;
   iv_b64: string;
@@ -78,12 +78,19 @@ export interface DuoPlainMessage {
   id: string;
   senderUserId: string;
   senderName: string;
-  msgType: 'chat' | 'song_note';
+  msgType: 'chat' | 'song_note' | 'voice';
   trackId?: string | null;
   text: string;
   encrypted: boolean;
   createdAt: string;
+  voicePath?: string;
+  voiceIvB64?: string;
+  voiceMime?: string;
+  voiceDurationMs?: number;
 }
+
+export const DUO_VOICE_BUCKET = 'duo-voice-notes';
+export const DUO_MAX_VOICE_MS = 12_000;
 
 export interface DuoPresenceState {
   userId: string;
@@ -352,7 +359,7 @@ export async function insertDuoCipherMessageDb(input: {
   sessionId: string;
   senderUserId: string;
   senderName: string;
-  msgType: 'chat' | 'song_note';
+  msgType: 'chat' | 'song_note' | 'voice';
   trackId?: string | null;
   ciphertextB64: string;
   ivB64: string;
@@ -374,6 +381,40 @@ export async function insertDuoCipherMessageDb(input: {
     .single();
   if (error || !data) return { row: null, error: friendlyDuoError(error) };
   return { row: data as DuoCipherMessage };
+}
+
+export async function uploadEncryptedVoiceBlobDb(
+  sessionId: string,
+  clipId: string,
+  ciphertextBytes: Uint8Array
+): Promise<{ path: string | null; error?: string }> {
+  if (!supabase) return { path: null, error: 'Supabase not configured' };
+  const path = `${sessionId}/${clipId}.bin`;
+  const copy = new Uint8Array(ciphertextBytes.byteLength);
+  copy.set(ciphertextBytes);
+  const blob = new Blob([copy.buffer], { type: 'application/octet-stream' });
+  const { error } = await supabase.storage.from(DUO_VOICE_BUCKET).upload(path, blob, {
+    contentType: 'application/octet-stream',
+    upsert: false,
+  });
+  if (error) {
+    const msg = String(error.message || '');
+    if (/bucket/i.test(msg) && /not found/i.test(msg)) {
+      return { path: null, error: 'Voice storage setup pending — run the latest Duo 24h + Voice SQL migration in Supabase.' };
+    }
+    return { path: null, error: friendlyDuoError(error) };
+  }
+  return { path };
+}
+
+export async function downloadEncryptedVoiceBlobDb(
+  path: string
+): Promise<Uint8Array | null> {
+  if (!supabase || !path) return null;
+  const { data, error } = await supabase.storage.from(DUO_VOICE_BUCKET).download(path);
+  if (error || !data) return null;
+  const buf = await data.arrayBuffer();
+  return new Uint8Array(buf);
 }
 
 export async function submitDuoReportDb(input: {

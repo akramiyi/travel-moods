@@ -180,6 +180,48 @@ export async function decryptDuoPayload(
   }
 }
 
+export interface EncryptedDuoBytes {
+  ciphertextBytes: Uint8Array;
+  ivB64: string;
+}
+
+export async function encryptDuoBytes(
+  sharedKey: CryptoKey,
+  rawBytes: ArrayBuffer
+): Promise<EncryptedDuoBytes> {
+  const subtle = getSubtle();
+  const iv = new Uint8Array(12);
+  globalThis.crypto.getRandomValues(iv);
+  const cipherBuf = await subtle.encrypt(
+    { name: 'AES-GCM', iv: toArrayBuffer(iv) },
+    sharedKey,
+    rawBytes
+  );
+  return {
+    ciphertextBytes: new Uint8Array(cipherBuf),
+    ivB64: bytesToBase64(iv),
+  };
+}
+
+export async function decryptDuoBytes(
+  sharedKey: CryptoKey,
+  ciphertextBytes: Uint8Array,
+  ivB64: string
+): Promise<ArrayBuffer | null> {
+  try {
+    const subtle = getSubtle();
+    const iv = base64ToBytes(ivB64);
+    if (iv.byteLength !== 12 || ciphertextBytes.byteLength === 0) return null;
+    return await subtle.decrypt(
+      { name: 'AES-GCM', iv: toArrayBuffer(iv) },
+      sharedKey,
+      toArrayBuffer(ciphertextBytes)
+    );
+  } catch {
+    return null;
+  }
+}
+
 export async function computeSafetyFingerprint(
   jwkA: JsonWebKey,
   jwkB: JsonWebKey

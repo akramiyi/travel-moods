@@ -732,6 +732,29 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   }, []);
 
+  // Gentle ducking when recording/playing Duo E2EE voice clip notes
+  const duoPreDuckVolRef = useRef<number | null>(null);
+  useEffect(() => {
+    const onDuck = (e: Event) => {
+      const duck = Boolean((e as CustomEvent<{ duck?: boolean }>).detail?.duck);
+      if (duck) {
+        if (duoPreDuckVolRef.current === null) duoPreDuckVolRef.current = volumeRef.current;
+        const lowered = Math.min(volumeRef.current, 0.22);
+        if (nativeQueueActiveRef.current) nativeQueueSetVolume(isMutedRef.current ? 0 : lowered);
+        else if (nativeCapActiveRef.current) setNativeCapVolume(isMutedRef.current ? 0 : lowered);
+        if (nativeAudioRef.current) nativeAudioRef.current.volume = isMutedRef.current ? 0 : lowered;
+      } else if (duoPreDuckVolRef.current !== null) {
+        const restore = duoPreDuckVolRef.current;
+        duoPreDuckVolRef.current = null;
+        if (nativeQueueActiveRef.current) nativeQueueSetVolume(isMutedRef.current ? 0 : restore);
+        else if (nativeCapActiveRef.current) setNativeCapVolume(isMutedRef.current ? 0 : restore);
+        if (nativeAudioRef.current) nativeAudioRef.current.volume = isMutedRef.current ? 0 : restore;
+      }
+    };
+    window.addEventListener('travel-moods-duo-audio-duck', onDuck);
+    return () => window.removeEventListener('travel-moods-duo-audio-duck', onDuck);
+  }, []);
+
   useEffect(() => {
     if (nativeQueueActiveRef.current) {
       nativeQueueSetRate(playbackSpeed);

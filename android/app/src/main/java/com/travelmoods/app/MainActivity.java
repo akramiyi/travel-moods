@@ -10,10 +10,12 @@ import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
+import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
+import com.getcapacitor.BridgeWebChromeClient;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.SystemBarStyle;
 import androidx.annotation.NonNull;
@@ -36,6 +38,7 @@ public class MainActivity extends BridgeActivity {
     private boolean wasStoppedInBackground = false;
     private boolean wasWebViewPaused = false;
     private long visualStateSeq = 1L;
+    private PermissionRequest pendingMicRequest = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -66,6 +69,42 @@ public class MainActivity extends BridgeActivity {
                 }
                 webView.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
                         pushNativeSafeAreaInsets(false));
+                webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
+                    @Override
+                    public void onPermissionRequest(final PermissionRequest request) {
+                        if (request == null) return;
+                        boolean wantsAudio = false;
+                        String[] resources = request.getResources();
+                        if (resources != null) {
+                            for (String res : resources) {
+                                if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) {
+                                    wantsAudio = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!wantsAudio) {
+                            super.onPermissionRequest(request);
+                            return;
+                        }
+                        runOnUiThread(() -> {
+                            if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
+                                    == PackageManager.PERMISSION_GRANTED) {
+                                request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                            } else {
+                                if (pendingMicRequest != null) {
+                                    pendingMicRequest.deny();
+                                }
+                                pendingMicRequest = request;
+                                ActivityCompat.requestPermissions(
+                                        MainActivity.this,
+                                        new String[]{Manifest.permission.RECORD_AUDIO},
+                                        1002
+                                );
+                            }
+                        });
+                    }
+                });
             }
             getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
                 @Override
@@ -195,6 +234,18 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 1002 && pendingMicRequest != null) {
+            final PermissionRequest req = pendingMicRequest;
+            pendingMicRequest = null;
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            runOnUiThread(() -> {
+                if (granted) {
+                    req.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                } else {
+                    req.deny();
+                }
+            });
+        }
         NativeQueueService.refreshCallObservers();
         NativeQueuePlugin.refreshAudioOutputNow();
     }

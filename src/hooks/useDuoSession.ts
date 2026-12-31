@@ -5,18 +5,22 @@ import { supabase, type User } from '../utils/supabaseClient';
 import {
   clearSessionKeyPair,
   computeSafetyFingerprint,
+  decryptDuoBytes,
   decryptDuoPayload,
   deriveSharedAesKey,
+  encryptDuoBytes,
   encryptDuoPayload,
   getOrCreateSessionKeyPair,
 } from '../utils/duoCrypto';
 import {
   DUO_CHAT_THROTTLE_MS,
   DUO_MAX_CHAT_CHARS,
+  DUO_MAX_VOICE_MS,
   DUO_REACTION_THROTTLE_MS,
   computeClockOffsetMs,
   computeDriftAction,
   createDuoSessionDb,
+  downloadEncryptedVoiceBlobDb,
   endDuoSessionDb,
   fetchDuoMembersDb,
   fetchDuoMessagesDb,
@@ -35,6 +39,7 @@ import {
   submitDuoReportDb,
   toTrackSummary,
   updateDuoControlModeDb,
+  uploadEncryptedVoiceBlobDb,
   type ClockSample,
   type DuoCipherMessage,
   type DuoControlMode,
@@ -95,6 +100,7 @@ export function useDuoSession(opts: {
   const [waitForPartner, setWaitForPartner] = useState<boolean>(true);
 
   const channelRef = useRef<RealtimeChannel | null>(null);
+  const voiceUrlCacheRef = useRef<Map<string, string>>(new Map());
   const sharedKeyRef = useRef<CryptoKey | null>(null);
   const myKeyPairRef = useRef<{ publicKeyJwk: JsonWebKey; privateKeyJwk: JsonWebKey } | null>(null);
   const rawCipherMsgsRef = useRef<DuoCipherMessage[]>([]);
@@ -159,41 +165,64 @@ export function useDuoSession(opts: {
     noteBannerTimerRef.current = window.setTimeout(() => setActiveNoteBanner(null), 5500);
   }, []);
 
-  const decryptAllCachedMessages = useCallback(async () => {
-    const key = sharedKeyRef.current;
-    const rows = rawCipherMsgsRef.current;
-    if (!key) {
-      setMessages(
-        rows.map((r) => ({
-          id: r.id,
-          senderUserId: r.sender_user_id,
-          senderName: r.sender_name || 'Partner',
-          msgType: r.msg_type,
-          trackId: r.track_id,
-          text: 'Waiting for partner key to decrypt…',
-          encrypted: true,
-          createdAt: r.created_at,
-        }))
-      );
-      return;
-    }
-    const decoded = await Promise.all(
-      rows.map(async (r) => {
-        const plain = await decryptDuoPayload(key, r.ciphertext_b64, r.iv_b64);
+  const decodeCipherMessage = useCallback(
+    async (r: DuoCipherMessage, key: CryptoKey | null): Promise<DuoPlainMessage> => {
+      if (!key) {
         return {
           id: r.id,
           senderUserId: r.sender_user_id,
           senderName: r.sender_name || 'Partner',
           msgType: r.msg_type,
           trackId: r.track_id,
-          text: plain ?? '[Encrypted on a different device key]',
+          text: r.msg_type === 'voice' ? 'Voice note (waiting for key…)' : 'Waiting for partner key to decrypt…',
           encrypted: true,
           createdAt: r.created_at,
-        } satisfies DuoPlainMessage;
-      })
-    );
+        };
+      }
+      const plain = await decryptDuoPayload(key, r.ciphertext_b64, r.iv_b64);
+      if (r.msg_type === 'voice' && plain) {
+        try {
+          const meta = JSON.parse(plain) as { path?: string; iv?: string; mime?: string; durationMs?: number };
+          if (meta?.path && meta?.iv) {
+            return {
+              id: r.id,
+              senderUserId: r.sender_user_id,
+              senderName: r.sender_name || 'Partner',
+              msgType: 'voice',
+              trackId: r.track_id,
+              text: 'Voice note',
+              encrypted: true,
+              createdAt: r.created_at,
+              voicePath: meta.path,
+              voiceIvB64: meta.iv,
+              voiceMime: meta.mime || 'audio/webm',
+              voiceDurationMs: Math.min(DUO_MAX_VOICE_MS, Math.max(500, Number(meta.durationMs || 3000))),
+            };
+          }
+        } catch {
+          // Fall through to unreadable label
+        }
+      }
+      return {
+        id: r.id,
+        senderUserId: r.sender_user_id,
+        senderName: r.sender_name || 'Partner',
+        msgType: r.msg_type,
+        trackId: r.track_id,
+        text: plain ?? '[Encrypted on a different device key]',
+        encrypted: true,
+        createdAt: r.created_at,
+      };
+    },
+    []
+  );
+
+  const decryptAllCachedMessages = useCallback(async () => {
+    const key = sharedKeyRef.current;
+    const rows = rawCipherMsgsRef.current;
+    const decoded = await Promise.all(rows.map((r) => decodeCipherMessage(r, key)));
     setMessages(decoded);
-  }, []);
+  }, [decodeCipherMessage]);
 
   const recomputeE2eeKey = useCallback(
     async (sess: DuoSession, memberList: DuoMember[]) => {
@@ -381,22 +410,13 @@ export function useDuoSession(opts: {
         if (!row?.id || !row.ciphertext_b64 || !row.iv_b64) return;
         if (rawCipherMsgsRef.current.some((m) => m.id === row.id)) return;
         rawCipherMsgsRef.current = [...rawCipherMsgsRef.current, row];
-        const key = sharedKeyRef.current;
-        const plain = key ? await decryptDuoPayload(key, row.ciphertext_b64, row.iv_b64) : null;
-        const msgObj: DuoPlainMessage = {
-          id: row.id,
-          senderUserId: row.sender_user_id,
-          senderName: row.sender_name || 'Partner',
-          msgType: row.msg_type,
-          trackId: row.track_id,
-          text: plain ?? '[Encrypted message — refreshing key]',
-          encrypted: true,
-          createdAt: row.created_at,
-        };
+        const msgObj = await decodeCipherMessage(row, sharedKeyRef.current);
         setMessages((prev) => [...prev, msgObj]);
         if (!isSheetOpenRef.current) setUnreadCount((c) => c + 1);
-        if (row.msg_type === 'song_note' && plain) {
-          showSongNoteBanner(msgObj.senderName, plain);
+        if (row.msg_type === 'song_note' && msgObj.text && !msgObj.text.startsWith('[')) {
+          showSongNoteBanner(msgObj.senderName, msgObj.text);
+        } else if (row.msg_type === 'voice') {
+          showSongNoteBanner(msgObj.senderName, 'Sent a voice note');
         }
       });
 
@@ -664,6 +684,8 @@ export function useDuoSession(opts: {
       if (remoteGuardTimerRef.current) window.clearTimeout(remoteGuardTimerRef.current);
       if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
       if (noteBannerTimerRef.current) window.clearTimeout(noteBannerTimerRef.current);
+      voiceUrlCacheRef.current.forEach((url) => URL.revokeObjectURL(url));
+      voiceUrlCacheRef.current.clear();
       void teardownChannel();
     };
   }, [teardownChannel]);
@@ -892,6 +914,88 @@ export function useDuoSession(opts: {
     else if (res.error) setErrorMsg(res.error);
   }, []);
 
+  const sendVoiceNote = useCallback(
+    async (rawBlob: Blob, mime: string, durationMs: number): Promise<{ ok: boolean; error?: string }> => {
+      const sess = sessionRef.current;
+      const me = userRef.current;
+      const key = sharedKeyRef.current;
+      if (!sess || !me) return { ok: false, error: 'Not in a room' };
+      if (!key) return { ok: false, error: 'Waiting for partner key before sending voice notes.' };
+      if (!rawBlob || rawBlob.size < 200) return { ok: false, error: 'Recording too short.' };
+      if (rawBlob.size > 480 * 1024) return { ok: false, error: 'Voice clip too large (max 12s).' };
+
+      const clipId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const rawBuf = await rawBlob.arrayBuffer();
+      const { ciphertextBytes, ivB64: voiceIvB64 } = await encryptDuoBytes(key, rawBuf);
+      const uploaded = await uploadEncryptedVoiceBlobDb(sess.id, clipId, ciphertextBytes);
+      if (!uploaded.path) return { ok: false, error: uploaded.error || 'Voice upload failed' };
+
+      const clampedDur = Math.min(DUO_MAX_VOICE_MS, Math.max(500, Math.round(durationMs)));
+      const metaJson = JSON.stringify({
+        kind: 'voice',
+        path: uploaded.path,
+        iv: voiceIvB64,
+        mime: mime || 'audio/webm',
+        durationMs: clampedDur,
+      });
+      const { ciphertextB64, ivB64 } = await encryptDuoPayload(key, metaJson);
+      const inserted = await insertDuoCipherMessageDb({
+        sessionId: sess.id,
+        senderUserId: me.id,
+        senderName: displayNameRef.current || 'Me',
+        msgType: 'voice',
+        trackId: activeTrackRef.current?.id || null,
+        ciphertextB64,
+        ivB64,
+      });
+      if (!inserted.row) return { ok: false, error: inserted.error || 'Voice message save failed' };
+
+      // Cache sender's own decrypted blob URL for instant replay
+      const localUrl = URL.createObjectURL(rawBlob);
+      voiceUrlCacheRef.current.set(inserted.row.id, localUrl);
+
+      rawCipherMsgsRef.current = [...rawCipherMsgsRef.current, inserted.row];
+      const msgObj: DuoPlainMessage = {
+        id: inserted.row.id,
+        senderUserId: me.id,
+        senderName: displayNameRef.current || 'Me',
+        msgType: 'voice',
+        trackId: inserted.row.track_id,
+        text: 'Voice note',
+        encrypted: true,
+        createdAt: inserted.row.created_at,
+        voicePath: uploaded.path,
+        voiceIvB64,
+        voiceMime: mime || 'audio/webm',
+        voiceDurationMs: clampedDur,
+      };
+      setMessages((prev) => [...prev, msgObj]);
+      if (channelRef.current) {
+        await channelRef.current.send({ type: 'broadcast', event: 'chat', payload: inserted.row });
+      }
+      return { ok: true };
+    },
+    []
+  );
+
+  const loadVoiceBlobUrl = useCallback(async (msg: DuoPlainMessage): Promise<string | null> => {
+    const cached = voiceUrlCacheRef.current.get(msg.id);
+    if (cached) return cached;
+    const key = sharedKeyRef.current;
+    if (!key || !msg.voicePath || !msg.voiceIvB64) return null;
+    const encBytes = await downloadEncryptedVoiceBlobDb(msg.voicePath);
+    if (!encBytes) return null;
+    const plainBuf = await decryptDuoBytes(key, encBytes, msg.voiceIvB64);
+    if (!plainBuf) return null;
+    const blob = new Blob([plainBuf], { type: msg.voiceMime || 'audio/webm' });
+    const url = URL.createObjectURL(blob);
+    voiceUrlCacheRef.current.set(msg.id, url);
+    return url;
+  }, []);
+
   const reportMessage = useCallback(
     async (msg: DuoPlainMessage, reason: string) => {
       const sess = sessionRef.current;
@@ -945,6 +1049,8 @@ export function useDuoSession(opts: {
     leaveSession,
     endSession,
     sendMessage,
+    sendVoiceNote,
+    loadVoiceBlobUrl,
     sendTyping,
     sendReaction,
     replayLast15s,
