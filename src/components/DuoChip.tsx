@@ -39,12 +39,25 @@ export const DuoChip: React.FC<DuoChipProps> = ({
       onClick={onClick}
       className={`${heightCls} rounded-full shrink-0 inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-colors relative [-webkit-tap-highlight-color:transparent] ${idleCls}`}
     >
-      <Heart
-        className={`w-3.5 h-3.5 shrink-0 ${
-          isActive ? 'text-[#ff5c93] fill-[#ff5c93]' : 'text-[#ff6ea0]'
-        }`}
-        strokeWidth={2.2}
-      />
+      <span className="relative inline-flex items-center justify-center shrink-0">
+        <Heart
+          className={`w-3.5 h-3.5 shrink-0 ${
+            isActive
+              ? isConnected
+                ? 'text-[#ff5c93] fill-[#ff5c93] tm-duo-heart-beat'
+                : 'text-[#ff5c93] fill-[#ff5c93]'
+              : 'text-[#ff6ea0]'
+          }`}
+          strokeWidth={2.2}
+        />
+        {isActive && isConnected && (
+          <span aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-visible">
+            <Heart className="absolute -top-0.5 left-0 w-2 h-2 text-[#ff5c93] fill-[#ff5c93] tm-duo-mini-heart-a" />
+            <Heart className="absolute -top-0.5 left-1 w-[7px] h-[7px] text-[#ff8ab4] fill-[#ff8ab4] tm-duo-mini-heart-b" />
+            <Heart className="absolute -top-0.5 left-0.5 w-[7px] h-[7px] text-[#ffb3cf] fill-[#ffb3cf] tm-duo-mini-heart-c" />
+          </span>
+        )}
+      </span>
       {isActive && shortPartner ? (
         <span className="max-w-[92px] truncate leading-5 whitespace-nowrap">
           {shortPartner}

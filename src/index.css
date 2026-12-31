@@ -502,8 +502,92 @@ video[data-tm-canvas-video="true"]::-webkit-media-controls-overlay-play-button {
   will-change: transform, opacity;
 }
 
+@keyframes tm-duo-heart-beat {
+  0%, 100% {
+    transform: scale(1);
+  }
+  18% {
+    transform: scale(1.18);
+  }
+  32% {
+    transform: scale(1.02);
+  }
+  46% {
+    transform: scale(1.12);
+  }
+  65% {
+    transform: scale(1);
+  }
+}
+
+@keyframes tm-duo-mini-heart-a {
+  0% {
+    transform: translate3d(0, 2px, 0) scale(0.45) rotate(-8deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(-9px, -13px, 0) scale(0.88) rotate(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes tm-duo-mini-heart-b {
+  0% {
+    transform: translate3d(0, 2px, 0) scale(0.4) rotate(6deg);
+    opacity: 0;
+  }
+  22% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(10px, -12px, 0) scale(0.82) rotate(24deg);
+    opacity: 0;
+  }
+}
+
+@keyframes tm-duo-mini-heart-c {
+  0% {
+    transform: translate3d(0, 2px, 0) scale(0.42) rotate(0deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(2px, -15px, 0) scale(0.75) rotate(-10deg);
+    opacity: 0;
+  }
+}
+
+.tm-duo-heart-beat {
+  animation: tm-duo-heart-beat 1.8s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.tm-duo-mini-heart-a {
+  animation: tm-duo-mini-heart-a 2.1s ease-out infinite;
+  will-change: transform, opacity;
+}
+
+.tm-duo-mini-heart-b {
+  animation: tm-duo-mini-heart-b 2.3s ease-out 0.7s infinite;
+  will-change: transform, opacity;
+}
+
+.tm-duo-mini-heart-c {
+  animation: tm-duo-mini-heart-c 2.5s ease-out 1.35s infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .tm-duo-ticker-track {
+  .tm-duo-ticker-track,
+  .tm-duo-heart-beat,
+  .tm-duo-mini-heart-a,
+  .tm-duo-mini-heart-b,
+  .tm-duo-mini-heart-c {
     animation: none;
     transform: translate3d(0, 0, 0);
   }

@@ -5474,7 +5474,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   aria-hidden="true"
                   className="pointer-events-none absolute right-0 top-0 bottom-0 w-3.5 z-10 bg-gradient-to-l from-[#121212] to-transparent"
                 />
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap pl-1.5 pr-3.5 py-0.5">
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap pl-1.5 pr-3.5 py-2.5 -my-2">
                   <button
                     key="mob-chip-all"
                     type="button"
@@ -5561,7 +5561,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           >
         {/* Home Header: Desktop Filter Chips (kept outside space-y-5 so mobile adds zero top phantom gap) */}
         {!activeQuery && (
-          <div className="hidden lg:flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap pb-1 lg:mb-4">
+          <div className="hidden lg:flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap pt-2.5 pb-1.5 -mt-1.5 lg:mb-4">
             <button
               key="desk-chip-all"
               type="button"
