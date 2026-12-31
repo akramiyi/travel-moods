@@ -107,6 +107,7 @@ public class NativeQueueService extends MediaSessionService {
         void onAudioFocusReasonChanged(String reason, boolean isPlaying);
         void onNativeQueueToppedUp(List<String> addedTrackIds);
         void onNativeTrackSkippedOnError(int failedIndex, String failedTrackId, String message, boolean handledNatively);
+        void onNativeToggleLike(String trackId, boolean liked);
     }
 
     public static class PendingTrackInfo {
@@ -139,9 +140,13 @@ public class NativeQueueService extends MediaSessionService {
     private static final String CUSTOM_CMD_SEEK_BACKWARD = "seekbackward";
     private static final String CUSTOM_CMD_SEEK_FORWARD = "seekforward";
     private static final String CUSTOM_CMD_SEEK_TO = "seekto";
+    private static final String CUSTOM_CMD_TOGGLE_LIKE = "toggle_like";
 
     private static volatile NativeQueueService instance;
     private static volatile ServiceEventListener eventListener;
+    private static final Set<String> cachedLikedTrackIds = ConcurrentHashMap.newKeySet();
+    private volatile boolean lastSessionLikedState = false;
+    private volatile String lastSessionLikedTrackId = "";
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService resolveExecutor = Executors.newSingleThreadExecutor();
@@ -377,6 +382,21 @@ public class NativeQueueService extends MediaSessionService {
             svc.forceRequestAudioFocus();
             svc.applyEffectiveVolume();
         });
+    }
+
+    public static void setLikedTrackIds(@Nullable List<String> trackIds) {
+        cachedLikedTrackIds.clear();
+        if (trackIds != null) {
+            for (String tid : trackIds) {
+                if (tid != null && !tid.trim().isEmpty()) {
+                    cachedLikedTrackIds.add(tid.trim());
+                }
+            }
+        }
+        NativeQueueService svc = instance;
+        if (svc != null) {
+            svc.mainHandler.post(svc::updateMediaSessionLikeState);
+        }
     }
 
     public static void refreshCallObservers() {
@@ -825,6 +845,7 @@ public class NativeQueueService extends MediaSessionService {
                         .add(new SessionCommand(CUSTOM_CMD_SEEK_BACKWARD, Bundle.EMPTY))
                         .add(new SessionCommand(CUSTOM_CMD_SEEK_FORWARD, Bundle.EMPTY))
                         .add(new SessionCommand(CUSTOM_CMD_SEEK_TO, Bundle.EMPTY))
+                        .add(new SessionCommand(CUSTOM_CMD_TOGGLE_LIKE, Bundle.EMPTY))
                         .build();
                 Player.Commands playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
                         .buildUpon()
@@ -879,6 +900,10 @@ public class NativeQueueService extends MediaSessionService {
                     onSessionSeekTo((long) (sec * 1000.0));
                     return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
                 }
+                if (CUSTOM_CMD_TOGGLE_LIKE.equals(action)) {
+                    toggleLikeOnCurrentTrack();
+                    return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
+                }
                 return MediaSession.Callback.super.onCustomCommand(session, controller, customCommand, args);
             }
         };
@@ -887,6 +912,7 @@ public class NativeQueueService extends MediaSessionService {
                 .setSessionActivity(sessionActivityPendingIntent)
                 .setCallback(sessionCallback)
                 .build();
+        updateMediaSessionLikeState();
 
         // Pre-create Media3 notification channel cleanly on Android 8+ (minSdk 26)
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
@@ -901,7 +927,55 @@ public class NativeQueueService extends MediaSessionService {
             nm.createNotificationChannel(ch);
         }
 
-        final DefaultMediaNotificationProvider defaultProvider = new DefaultMediaNotificationProvider(this);
+        final DefaultMediaNotificationProvider defaultProvider = new DefaultMediaNotificationProvider(this) {
+            @Override
+            protected ImmutableList<CommandButton> getMediaButtons(
+                    MediaSession session,
+                    Player.Commands playerCommands,
+                    ImmutableList<CommandButton> mediaButtonPreferences,
+                    boolean showPauseButton) {
+                ImmutableList<CommandButton> base = super.getMediaButtons(
+                        session, playerCommands, mediaButtonPreferences, showPauseButton);
+                CommandButton likeBtn = null;
+                for (CommandButton btn : base) {
+                    if (btn.sessionCommand != null
+                            && CUSTOM_CMD_TOGGLE_LIKE.equals(btn.sessionCommand.customAction)) {
+                        likeBtn = btn;
+                        break;
+                    }
+                }
+                if (likeBtn == null) {
+                    likeBtn = buildLikeCommandButton(isCurrentTrackLiked());
+                }
+                // Place Like button first [0] on far left, followed by Prev [1], Play/Pause [2], Next [3]
+                ImmutableList.Builder<CommandButton> ordered = ImmutableList.builder();
+                ordered.add(likeBtn);
+                for (CommandButton btn : base) {
+                    if (btn.sessionCommand != null
+                            && CUSTOM_CMD_TOGGLE_LIKE.equals(btn.sessionCommand.customAction)) {
+                        continue;
+                    }
+                    ordered.add(btn);
+                }
+                return ordered.build();
+            }
+
+            @Override
+            protected int[] addNotificationActions(
+                    MediaSession session,
+                    ImmutableList<CommandButton> mediaButtons,
+                    androidx.core.app.NotificationCompat.Builder builder,
+                    MediaNotification.ActionFactory actionFactory) {
+                int[] defaults = super.addNotificationActions(session, mediaButtons, builder, actionFactory);
+                if (mediaButtons.size() >= 4
+                        && mediaButtons.get(0).sessionCommand != null
+                        && CUSTOM_CMD_TOGGLE_LIKE.equals(mediaButtons.get(0).sessionCommand.customAction)) {
+                    // Compact notification keeps [1] Prev, [2] Play/Pause, [3] Next (exact Spotify parity)
+                    return new int[] { 1, 2, 3 };
+                }
+                return defaults;
+            }
+        };
         setMediaNotificationProvider(new MediaNotification.Provider() {
             @Override
             public MediaNotification createNotification(
@@ -926,6 +1000,10 @@ public class NativeQueueService extends MediaSessionService {
 
             @Override
             public boolean handleCustomCommand(MediaSession session, String action, Bundle extras) {
+                if (CUSTOM_CMD_TOGGLE_LIKE.equals(action)) {
+                    toggleLikeOnCurrentTrack();
+                    return true;
+                }
                 return defaultProvider.handleCustomCommand(session, action, extras);
             }
 
@@ -934,6 +1012,63 @@ public class NativeQueueService extends MediaSessionService {
                 return defaultProvider.getNotificationChannelInfo();
             }
         });
+    }
+
+    @OptIn(markerClass = UnstableApi.class)
+    private CommandButton buildLikeCommandButton(boolean liked) {
+        return new CommandButton.Builder(
+                liked ? CommandButton.ICON_CHECK_CIRCLE_FILLED : CommandButton.ICON_PLUS_CIRCLE_UNFILLED
+        )
+                .setCustomIconResId(liked ? R.drawable.ic_media_like_added : R.drawable.ic_media_like_add)
+                .setDisplayName(liked ? "Remove from Liked Songs" : "Add to collection")
+                .setSessionCommand(new SessionCommand(CUSTOM_CMD_TOGGLE_LIKE, Bundle.EMPTY))
+                .setSlots(CommandButton.SLOT_BACK_SECONDARY)
+                .build();
+    }
+
+    private boolean isCurrentTrackLiked() {
+        if (player == null) return false;
+        MediaItem cur = player.getCurrentMediaItem();
+        if (cur == null || cur.mediaId == null || cur.mediaId.isEmpty()) return false;
+        return cachedLikedTrackIds.contains(cur.mediaId);
+    }
+
+    @OptIn(markerClass = UnstableApi.class)
+    private void updateMediaSessionLikeState() {
+        if (mediaSession == null) return;
+        String curId = "";
+        if (player != null) {
+            MediaItem cur = player.getCurrentMediaItem();
+            if (cur != null && cur.mediaId != null) curId = cur.mediaId;
+        }
+        boolean liked = !curId.isEmpty() && cachedLikedTrackIds.contains(curId);
+        if (curId.equals(lastSessionLikedTrackId) && liked == lastSessionLikedState && !mediaSession.getCustomLayout().isEmpty()) {
+            return;
+        }
+        lastSessionLikedTrackId = curId;
+        lastSessionLikedState = liked;
+        ImmutableList<CommandButton> custom = ImmutableList.of(buildLikeCommandButton(liked));
+        mediaSession.setCustomLayout(custom);
+        mediaSession.setMediaButtonPreferences(custom);
+    }
+
+    private void toggleLikeOnCurrentTrack() {
+        if (player == null) return;
+        MediaItem cur = player.getCurrentMediaItem();
+        if (cur == null || cur.mediaId == null || cur.mediaId.isEmpty()) return;
+        String trackId = cur.mediaId;
+        boolean nextLiked = !cachedLikedTrackIds.contains(trackId);
+        if (nextLiked) {
+            cachedLikedTrackIds.add(trackId);
+        } else {
+            cachedLikedTrackIds.remove(trackId);
+        }
+        lastSessionLikedTrackId = "";
+        updateMediaSessionLikeState();
+        ServiceEventListener listener = eventListener;
+        if (listener != null) {
+            listener.onNativeToggleLike(trackId, nextLiked);
+        }
     }
 
     @Override
@@ -1622,6 +1757,7 @@ public class NativeQueueService extends MediaSessionService {
                 pruneOldPlayedQueueItems();
                 refreshUpcomingExpiringUrlsIfNeeded();
                 triggerDeepQueueTopUpIfNeeded();
+                updateMediaSessionLikeState();
                 updateWidgetState();
             }
 

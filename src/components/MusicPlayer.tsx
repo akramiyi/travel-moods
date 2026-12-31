@@ -96,6 +96,8 @@ import {
   nativeQueueSetCrossfade,
   nativeQueueSetPauseAtEndOfTrack,
   nativeQueueSetTasteProfile,
+  nativeQueueSetLikedTrackIds,
+  addNativeLikeToggleListener,
   updateNativePendingQueue,
   NativeTasteProfile,
   getOfflineTracksNative,
@@ -383,6 +385,48 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [downloadProgressPct, setDownloadProgressPct] = useState<number | null>(null);
   const likeToastTimerRef = useRef<number | null>(null);
   const bgBannerTimerRef = useRef<number | null>(null);
+
+  const likedSongsRef = useRef<Track[]>(likedSongs);
+  likedSongsRef.current = likedSongs;
+  const userRef = useRef(user);
+  userRef.current = user;
+
+  const collectLikedTrackIds = useCallback((tracks: Track[]): string[] => {
+    const out = new Set<string>();
+    for (const t of tracks) {
+      if (t.track_id && t.track_id.trim()) out.add(t.track_id.trim());
+      if (t.id && t.id.trim()) out.add(t.id.trim());
+    }
+    return Array.from(out);
+  }, []);
+
+  useEffect(() => {
+    if (!isNativeQueueAvailable()) return;
+    void nativeQueueSetLikedTrackIds(collectLikedTrackIds(likedSongs));
+  }, [likedSongs, collectLikedTrackIds]);
+
+  useEffect(() => {
+    const handlePromise = addNativeLikeToggleListener((ev) => {
+      if (!ev?.trackId) return;
+      const list = currentPlaylistRef.current || [];
+      const curListTrack = list[currentTrackIndexRef.current];
+      const cand =
+        (curListTrack && (curListTrack.track_id === ev.trackId || curListTrack.id === ev.trackId)
+          ? curListTrack
+          : null) ||
+        list.find((t) => t.track_id === ev.trackId || t.id === ev.trackId) ||
+        likedSongsRef.current.find((t) => t.track_id === ev.trackId || t.id === ev.trackId);
+      if (!cand) return;
+      if (!userRef.current) {
+        // Revert optimistic native icon if guest user hasn't signed in yet
+        void nativeQueueSetLikedTrackIds(collectLikedTrackIds(likedSongsRef.current));
+      }
+      toggleLikeTrackRef.current?.(cand, ev.liked);
+    });
+    return () => {
+      void handlePromise?.then((h) => h.remove()).catch(() => {});
+    };
+  }, [collectLikedTrackIds]);
 
   const flashBgStatusBanner = useCallback((message: string, durationMs = 2600) => {
     setBgStatusBanner(message);

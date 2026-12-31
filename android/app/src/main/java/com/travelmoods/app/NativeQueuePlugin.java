@@ -329,6 +329,16 @@ public class NativeQueuePlugin extends Plugin {
                 data.put("message", message != null ? message : "Native resolve/playback error");
                 notifyListeners("trackError", data);
             }
+
+            @Override
+            public void onNativeToggleLike(String trackId, boolean liked) {
+                mainHandler.post(() -> {
+                    JSObject data = new JSObject();
+                    data.put("trackId", trackId != null ? trackId : "");
+                    data.put("liked", liked);
+                    notifyListeners("nativeLikeToggle", data);
+                });
+            }
         });
     }
 
@@ -697,6 +707,12 @@ public class NativeQueuePlugin extends Plugin {
                 parseStringList(call.getArray("preferredMoods")),
                 parseStringList(call.getArray("followedArtists")),
                 strictArtist);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void setLikedTrackIds(PluginCall call) {
+        NativeQueueService.setLikedTrackIds(parseStringList(call.getArray("trackIds")));
         call.resolve();
     }
 

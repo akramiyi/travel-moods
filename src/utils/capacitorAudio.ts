@@ -108,6 +108,7 @@ interface NativeQueuePluginInterface {
     followedArtists?: string[];
     strictArtist?: string;
   }): Promise<void>;
+  setLikedTrackIds(opts: { trackIds: string[] }): Promise<void>;
   addQueueItems(opts: { items: NativeQueueTrackItem[] }): Promise<void>;
   replaceUpcomingItems(opts: {
     items: NativeQueueTrackItem[];
@@ -199,6 +200,10 @@ interface NativeQueuePluginInterface {
   addListener(
     eventName: 'audioOutputChanged',
     cb: (ev: { name: string; type: 'bluetooth' | 'wired' | 'speaker'; isExternal: boolean }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'nativeLikeToggle',
+    cb: (ev: { trackId: string; liked: boolean }) => void
   ): Promise<PluginListenerHandle>;
 }
 
@@ -546,6 +551,22 @@ export async function nativeQueueSetTasteProfile(tasteProfile: NativeTasteProfil
   } catch {
     // Ignore
   }
+}
+
+export async function nativeQueueSetLikedTrackIds(trackIds: string[]): Promise<void> {
+  if (!isNativeQueueAvailable()) return;
+  try {
+    await NativeQueue.setLikedTrackIds({ trackIds });
+  } catch {
+    // Ignore
+  }
+}
+
+export function addNativeLikeToggleListener(
+  cb: (ev: { trackId: string; liked: boolean }) => void
+): Promise<PluginListenerHandle> | null {
+  if (!isNativeQueueAvailable()) return null;
+  return NativeQueue.addListener('nativeLikeToggle', cb);
 }
 
 export async function nativeQueuePlay(): Promise<void> {
