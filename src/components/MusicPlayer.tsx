@@ -4237,7 +4237,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   }, [isBuffering]);
 
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying || isBuffering) return;
     const t = window.setInterval(() => {
       window.dispatchEvent(
         new CustomEvent('travel-moods-player-duo-event', {
@@ -4251,7 +4251,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       );
     }, 3000);
     return () => window.clearInterval(t);
-  }, [isPlaying]);
+  }, [isPlaying, isBuffering]);
 
   useEffect(() => {
     const onDuoSyncReq = () => {
@@ -4341,7 +4341,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       }
 
       if (cmd.kind === 'play_track' && cmd.track) {
-        duoSuppressEventsUntilRef.current = Date.now() + 2600;
+        duoSuppressEventsUntilRef.current = Date.now() + 3500;
         duoLastRemoteTrackIdRef.current = cmd.track.id;
         const fullTrack: Track = {
           id: cmd.track.id,

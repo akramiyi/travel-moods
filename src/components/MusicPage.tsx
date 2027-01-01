@@ -1944,6 +1944,12 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       duo.connectionState === 'reconnecting' ||
       (duo.rttMs !== null && duo.rttMs > 450) ||
       bottomBannerStatus === 'slow';
+    if (duo.pendingSendCount > 0) {
+      return {
+        tone: 'amber' as const,
+        text: `Weak network • ${duo.pendingSendCount} msg queued, auto-retrying…`,
+      };
+    }
     if (isSlow) {
       return {
         tone: 'amber' as const,
@@ -1974,7 +1980,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       });
     }
     return candidates[duoStripTick % candidates.length];
-  }, [duo.session, duo.partnerMember, duo.connectionState, duo.rttMs, duo.partnerPresence, duo.lastPartnerActivity, activeTrack, bottomBannerStatus, duoStripTick]);
+  }, [duo.session, duo.partnerMember, duo.connectionState, duo.rttMs, duo.pendingSendCount, duo.partnerPresence, duo.lastPartnerActivity, activeTrack, bottomBannerStatus, duoStripTick]);
 
   useEffect(() => {
     setDuoStripActive(showDuoBottomStrip);
@@ -13677,6 +13683,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             onLeaveSession={duo.leaveSession}
             onEndSession={duo.endSession}
             onSendMessage={duo.sendMessage}
+            onRetryMessage={duo.retryMessage}
             onSendVoiceNote={duo.sendVoiceNote}
             onLoadVoiceUrl={duo.loadVoiceBlobUrl}
             onTyping={duo.sendTyping}

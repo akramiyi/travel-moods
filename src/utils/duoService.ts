@@ -5,12 +5,20 @@ import {
   buildDuoShareUrl as buildDuoShareUrlBase,
   computeClockOffsetMs,
   computeDriftAction,
+  computeReconnectDelayMs,
+  isClockSampleUsable,
   normalizeJoinCode,
   type ClockSample,
   type DriftAction,
 } from './duoMath';
 
-export { computeClockOffsetMs, computeDriftAction, normalizeJoinCode };
+export {
+  computeClockOffsetMs,
+  computeDriftAction,
+  computeReconnectDelayMs,
+  isClockSampleUsable,
+  normalizeJoinCode,
+};
 export type { ClockSample, DriftAction };
 
 export type DuoMode = 'duo' | 'group';
@@ -87,6 +95,7 @@ export interface DuoPlainMessage {
   voiceIvB64?: string;
   voiceMime?: string;
   voiceDurationMs?: number;
+  localStatus?: 'sending' | 'sent' | 'failed';
 }
 
 export const DUO_VOICE_BUCKET = 'duo-voice-notes';
@@ -342,15 +351,18 @@ export async function persistDuoPlaybackSnapshotDb(
     .eq('id', sessionId);
 }
 
-export async function fetchDuoMessagesDb(sessionId: string): Promise<DuoCipherMessage[]> {
+export async function fetchDuoMessagesDb(
+  sessionId: string,
+  afterIso?: string | null
+): Promise<DuoCipherMessage[]> {
   if (!supabase) return [];
-  const { data, error } = await supabase
+  let q = supabase
     .from('duo_messages')
     .select('*')
     .eq('session_id', sessionId)
-    .gt('expires_at', new Date().toISOString())
-    .order('created_at', { ascending: true })
-    .limit(150);
+    .gt('expires_at', new Date().toISOString());
+  if (afterIso) q = q.gt('created_at', afterIso);
+  const { data, error } = await q.order('created_at', { ascending: true }).limit(150);
   if (error || !Array.isArray(data)) return [];
   return data as DuoCipherMessage[];
 }
@@ -393,28 +405,40 @@ export async function uploadEncryptedVoiceBlobDb(
   const copy = new Uint8Array(ciphertextBytes.byteLength);
   copy.set(ciphertextBytes);
   const blob = new Blob([copy.buffer], { type: 'application/octet-stream' });
-  const { error } = await supabase.storage.from(DUO_VOICE_BUCKET).upload(path, blob, {
-    contentType: 'application/octet-stream',
-    upsert: false,
-  });
-  if (error) {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const { error } = await supabase.storage.from(DUO_VOICE_BUCKET).upload(path, blob, {
+      contentType: 'application/octet-stream',
+      upsert: attempt > 0,
+    });
+    if (!error) return { path };
+    lastError = error;
     const msg = String(error.message || '');
-    if (/bucket/i.test(msg) && /not found/i.test(msg)) {
-      return { path: null, error: 'Voice storage setup pending — run the latest Duo 24h + Voice SQL migration in Supabase.' };
+    if ((/bucket/i.test(msg) && /not found/i.test(msg)) || /policy|permission|403|401/i.test(msg)) {
+      break;
     }
-    return { path: null, error: friendlyDuoError(error) };
+    if (attempt === 0) await new Promise((r) => setTimeout(r, 700));
   }
-  return { path };
+  const msg = String((lastError as { message?: string })?.message || '');
+  if (/bucket/i.test(msg) && /not found/i.test(msg)) {
+    return { path: null, error: 'Voice storage setup pending — run the latest Duo 24h + Voice SQL migration in Supabase.' };
+  }
+  return { path: null, error: friendlyDuoError(lastError) };
 }
 
 export async function downloadEncryptedVoiceBlobDb(
   path: string
 ): Promise<Uint8Array | null> {
   if (!supabase || !path) return null;
-  const { data, error } = await supabase.storage.from(DUO_VOICE_BUCKET).download(path);
-  if (error || !data) return null;
-  const buf = await data.arrayBuffer();
-  return new Uint8Array(buf);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const { data, error } = await supabase.storage.from(DUO_VOICE_BUCKET).download(path);
+    if (!error && data) {
+      const buf = await data.arrayBuffer();
+      return new Uint8Array(buf);
+    }
+    if (attempt === 0) await new Promise((r) => setTimeout(r, 650));
+  }
+  return null;
 }
 
 export async function submitDuoReportDb(input: {

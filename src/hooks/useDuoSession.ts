@@ -19,6 +19,7 @@ import {
   DUO_REACTION_THROTTLE_MS,
   computeClockOffsetMs,
   computeDriftAction,
+  computeReconnectDelayMs,
   createDuoSessionDb,
   downloadEncryptedVoiceBlobDb,
   endDuoSessionDb,
@@ -26,6 +27,7 @@ import {
   fetchDuoMessagesDb,
   fetchDuoSessionDb,
   insertDuoCipherMessageDb,
+  isClockSampleUsable,
   joinDuoSessionDb,
   leaveDuoSessionDb,
   normalizeJoinCode,
@@ -44,11 +46,29 @@ import {
   type DuoCipherMessage,
   type DuoControlMode,
   type DuoMember,
+  type DuoPlaybackState,
   type DuoPlainMessage,
   type DuoPresenceState,
   type DuoSession,
   type DuoTrackSummary,
 } from '../utils/duoService';
+
+const DUO_MAX_VOICE_CACHE = 25;
+const DUO_MAX_PENDING_MSGS = 15;
+const DUO_MAX_PENDING_LIKES = 5;
+
+interface PendingOutgoingMessage {
+  tempId: string;
+  sessionId: string;
+  senderUserId: string;
+  senderName: string;
+  msgType: 'chat' | 'song_note';
+  trackId: string | null;
+  text: string;
+  ciphertextB64: string;
+  ivB64: string;
+  createdAt: string;
+}
 
 export interface FloatingDuoReaction {
   id: string;
@@ -107,12 +127,16 @@ export function useDuoSession(opts: {
   const [rttMs, setRttMs] = useState<number | null>(null);
   const [lastPartnerActivity, setLastPartnerActivity] = useState<DuoPartnerActivity | null>(null);
   const [waitForPartner, setWaitForPartner] = useState<boolean>(true);
+  const [pendingSendCount, setPendingSendCount] = useState<number>(0);
 
   const channelRef = useRef<RealtimeChannel | null>(null);
   const voiceUrlCacheRef = useRef<Map<string, string>>(new Map());
+  const voiceInFlightRef = useRef<Map<string, Promise<string | null>>>(new Map());
   const sharedKeyRef = useRef<CryptoKey | null>(null);
   const myKeyPairRef = useRef<{ publicKeyJwk: JsonWebKey; privateKeyJwk: JsonWebKey } | null>(null);
   const rawCipherMsgsRef = useRef<DuoCipherMessage[]>([]);
+  const membersRef = useRef<DuoMember[]>([]);
+  const prevSessionIdRef = useRef<string | null>(null);
   const stateVersionRef = useRef<number>(0);
   const lastRemoteUpdatedAtRef = useRef<number>(0);
   const senderLastVersionRef = useRef<Map<string, number>>(new Map());
@@ -122,6 +146,7 @@ export function useDuoSession(opts: {
   const remoteGuardTimerRef = useRef<number | null>(null);
   const clockSamplesRef = useRef<ClockSample[]>([]);
   const clockOffsetMsRef = useRef<number>(0);
+  const rttMsRef = useRef<number | null>(null);
   const lastPlaybackStateRef = useRef<{
     isPlaying: boolean;
     positionMs: number;
@@ -133,8 +158,34 @@ export function useDuoSession(opts: {
   const lastChatSentAtRef = useRef<number>(0);
   const lastReactionSentAtRef = useRef<number>(0);
   const lastPersistAtRef = useRef<number>(0);
+  const persistTimerRef = useRef<number | null>(null);
+  const latestPersistRef = useRef<{
+    sessionId: string;
+    track: DuoTrackSummary | null;
+    state: DuoPlaybackState;
+  } | null>(null);
   const typingTimerRef = useRef<number | null>(null);
+  const lastTypingTrackAtRef = useRef<number>(0);
   const noteBannerTimerRef = useRef<number | null>(null);
+  const manualTeardownRef = useRef<boolean>(false);
+  const reconnectAttemptRef = useRef<number>(0);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const pingBurstTimerRef = useRef<number | null>(null);
+  const lastSyncReqAtRef = useRef<number>(0);
+  const lastForegroundRefreshAtRef = useRef<number>(0);
+  const pendingOutgoingMsgsRef = useRef<Map<string, PendingOutgoingMessage>>(new Map());
+  const pendingLikesRef = useRef<Map<string, { track: Track; liked: boolean }>>(new Map());
+  const pendingPlaybackBroadcastRef = useRef<{
+    stateVersion: number;
+    isPlaying: boolean;
+    positionMs: number;
+    updatedAtMs: number;
+    updatedBy: string;
+    actorName: string;
+    track: DuoTrackSummary | null;
+    forceSeek: boolean;
+  } | null>(null);
+  const activateSessionRef = useRef<((sess: DuoSession) => Promise<void>) | null>(null);
   const isSheetOpenRef = useRef(isSheetOpen);
   const userRef = useRef(user);
   const sessionRef = useRef(session);
@@ -143,6 +194,7 @@ export function useDuoSession(opts: {
   const waitForPartnerRef = useRef(waitForPartner);
 
   useEffect(() => { connectionStateRef.current = connectionState; }, [connectionState]);
+  useEffect(() => { membersRef.current = members; }, [members]);
   useEffect(() => { isSheetOpenRef.current = isSheetOpen; if (isSheetOpen) setUnreadCount(0); }, [isSheetOpen]);
   useEffect(() => { userRef.current = user; }, [user]);
   useEffect(() => { sessionRef.current = session; }, [session]);
@@ -262,7 +314,201 @@ export function useDuoSession(opts: {
     [decryptAllCachedMessages]
   );
 
-  const teardownChannel = useCallback(async () => {
+  const clearVoiceCache = useCallback(() => {
+    voiceUrlCacheRef.current.forEach((url) => URL.revokeObjectURL(url));
+    voiceUrlCacheRef.current.clear();
+    voiceInFlightRef.current.clear();
+  }, []);
+
+  const cacheVoiceUrl = useCallback((msgId: string, url: string) => {
+    const cache = voiceUrlCacheRef.current;
+    if (cache.has(msgId)) {
+      cache.delete(msgId);
+    } else if (cache.size >= DUO_MAX_VOICE_CACHE) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey) {
+        const oldUrl = cache.get(oldestKey);
+        if (oldUrl) URL.revokeObjectURL(oldUrl);
+        cache.delete(oldestKey);
+      }
+    }
+    cache.set(msgId, url);
+  }, []);
+
+  const resetLocalRoomState = useCallback(() => {
+    clearVoiceCache();
+    prevSessionIdRef.current = null;
+    rawCipherMsgsRef.current = [];
+    membersRef.current = [];
+    senderLastVersionRef.current.clear();
+    clockSamplesRef.current = [];
+    clockOffsetMsRef.current = 0;
+    rttMsRef.current = null;
+    lastPlaybackStateRef.current = null;
+    pendingOutgoingMsgsRef.current.clear();
+    pendingLikesRef.current.clear();
+    pendingPlaybackBroadcastRef.current = null;
+    latestPersistRef.current = null;
+    if (persistTimerRef.current) {
+      window.clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+    setPendingSendCount(0);
+    setRttMs(null);
+    setDriftMs(0);
+    setLastPartnerActivity(null);
+    sharedKeyRef.current = null;
+    setE2eeReady(false);
+    setSafetyCode(null);
+    setMembers([]);
+    setMessages([]);
+  }, [clearVoiceCache]);
+
+  const schedulePersistSnapshot = useCallback(
+    (sessionId: string, track: DuoTrackSummary | null, state: DuoPlaybackState, immediate: boolean) => {
+      latestPersistRef.current = { sessionId, track, state };
+      const flush = () => {
+        if (persistTimerRef.current) {
+          window.clearTimeout(persistTimerRef.current);
+          persistTimerRef.current = null;
+        }
+        const pending = latestPersistRef.current;
+        if (!pending) return;
+        latestPersistRef.current = null;
+        lastPersistAtRef.current = Date.now();
+        void persistDuoPlaybackSnapshotDb(pending.sessionId, pending.track, pending.state);
+      };
+      const elapsed = Date.now() - lastPersistAtRef.current;
+      if (immediate || elapsed >= 1500) {
+        flush();
+        return;
+      }
+      if (!persistTimerRef.current) {
+        persistTimerRef.current = window.setTimeout(flush, Math.max(200, 1500 - elapsed));
+      }
+    },
+    []
+  );
+
+  const deltaSyncMessages = useCallback(
+    async (sessionId: string) => {
+      const lastRow = rawCipherMsgsRef.current[rawCipherMsgsRef.current.length - 1];
+      const deltaRows = await fetchDuoMessagesDb(sessionId, lastRow?.created_at || null);
+      if (deltaRows.length === 0) return;
+      const existingIds = new Set(rawCipherMsgsRef.current.map((r) => r.id));
+      const freshRows = deltaRows.filter((r) => !existingIds.has(r.id));
+      if (freshRows.length === 0) return;
+      rawCipherMsgsRef.current = [...rawCipherMsgsRef.current, ...freshRows];
+      const decoded = await Promise.all(freshRows.map((r) => decodeCipherMessage(r, sharedKeyRef.current)));
+      setMessages((prev) => {
+        const seen = new Set(prev.map((m) => m.id));
+        const add = decoded.filter((m) => !seen.has(m.id));
+        if (add.length === 0) return prev;
+        return [...prev, ...add];
+      });
+    },
+    [decodeCipherMessage]
+  );
+
+  const submitPendingMessage = useCallback(async (item: PendingOutgoingMessage): Promise<{ ok: boolean; error?: string }> => {
+    const inserted = await insertDuoCipherMessageDb({
+      sessionId: item.sessionId,
+      senderUserId: item.senderUserId,
+      senderName: item.senderName,
+      msgType: item.msgType,
+      trackId: item.trackId,
+      ciphertextB64: item.ciphertextB64,
+      ivB64: item.ivB64,
+    });
+    if (!inserted.row) {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === item.tempId ? { ...m, localStatus: 'failed' } : m))
+      );
+      if (!pendingOutgoingMsgsRef.current.has(item.tempId)) {
+        if (pendingOutgoingMsgsRef.current.size >= DUO_MAX_PENDING_MSGS) {
+          const firstKey = pendingOutgoingMsgsRef.current.keys().next().value;
+          if (firstKey) pendingOutgoingMsgsRef.current.delete(firstKey);
+        }
+        pendingOutgoingMsgsRef.current.set(item.tempId, item);
+        setPendingSendCount(pendingOutgoingMsgsRef.current.size);
+      }
+      return { ok: false, error: inserted.error || 'Message queued — will retry on reconnect' };
+    }
+    pendingOutgoingMsgsRef.current.delete(item.tempId);
+    setPendingSendCount(pendingOutgoingMsgsRef.current.size);
+    if (!rawCipherMsgsRef.current.some((r) => r.id === inserted.row!.id)) {
+      rawCipherMsgsRef.current = [...rawCipherMsgsRef.current, inserted.row];
+    }
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === item.tempId
+          ? {
+              ...m,
+              id: inserted.row!.id,
+              createdAt: inserted.row!.created_at,
+              localStatus: 'sent',
+            }
+          : m
+      )
+    );
+    if (channelRef.current && connectionStateRef.current === 'connected') {
+      void channelRef.current.send({
+        type: 'broadcast',
+        event: 'chat',
+        payload: inserted.row,
+      });
+    }
+    return { ok: true };
+  }, []);
+
+  const flushPendingOnReconnect = useCallback(() => {
+    const ch = channelRef.current;
+    if (!ch || connectionStateRef.current !== 'connected') return;
+
+    const pendingPb = pendingPlaybackBroadcastRef.current;
+    if (pendingPb) {
+      pendingPlaybackBroadcastRef.current = null;
+      void ch.send({ type: 'broadcast', event: 'playback', payload: pendingPb });
+    }
+
+    if (pendingLikesRef.current.size > 0 && userRef.current) {
+      const uid = userRef.current.id;
+      const likes: Array<{ track: Track; liked: boolean }> = [];
+      pendingLikesRef.current.forEach((v) => likes.push(v));
+      pendingLikesRef.current.clear();
+      for (const l of likes) {
+        void ch.send({
+          type: 'broadcast',
+          event: 'like_sync',
+          payload: {
+            track: l.track,
+            liked: l.liked,
+            actorName: displayNameRef.current || 'Partner',
+            updatedBy: uid,
+          },
+        });
+      }
+    }
+
+    if (pendingOutgoingMsgsRef.current.size > 0) {
+      const queue: PendingOutgoingMessage[] = [];
+      pendingOutgoingMsgsRef.current.forEach((v) => queue.push(v));
+      for (const item of queue) {
+        void submitPendingMessage(item);
+      }
+    }
+  }, [submitPendingMessage]);
+
+  const teardownChannel = useCallback(async (isManual = true) => {
+    if (isManual) manualTeardownRef.current = true;
+    if (reconnectTimerRef.current) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    if (pingBurstTimerRef.current) {
+      window.clearTimeout(pingBurstTimerRef.current);
+      pingBurstTimerRef.current = null;
+    }
     if (channelRef.current && supabase) {
       try {
         await supabase.removeChannel(channelRef.current);
@@ -271,42 +517,91 @@ export function useDuoSession(opts: {
       }
     }
     channelRef.current = null;
-    connectionStateRef.current = 'idle';
-    setConnectionState('idle');
-    setPartnerPresence(null);
+    if (isManual) {
+      reconnectAttemptRef.current = 0;
+      connectionStateRef.current = 'idle';
+      setConnectionState('idle');
+      setPartnerPresence(null);
+    }
+  }, []);
+
+  const scheduleReconnect = useCallback(() => {
+    if (manualTeardownRef.current || !sessionRef.current || !userRef.current) return;
+    if (reconnectTimerRef.current) return;
+    const delay = computeReconnectDelayMs(reconnectAttemptRef.current);
+    reconnectAttemptRef.current = Math.min(8, reconnectAttemptRef.current + 1);
+    connectionStateRef.current = 'reconnecting';
+    setConnectionState('reconnecting');
+    reconnectTimerRef.current = window.setTimeout(() => {
+      reconnectTimerRef.current = null;
+      const sess = sessionRef.current;
+      if (!sess || manualTeardownRef.current || !userRef.current) return;
+      void activateSessionRef.current?.(sess);
+    }, delay);
   }, []);
 
   const activateSession = useCallback(
     async (sess: DuoSession) => {
       const me = userRef.current;
       if (!me || !supabase) return;
-      await teardownChannel();
+      const isSameSessionReconnect = prevSessionIdRef.current === sess.id;
+      manualTeardownRef.current = false;
+      await teardownChannel(false);
+      prevSessionIdRef.current = sess.id;
       setSession(sess);
       saveActiveDuoSessionId(sess.id);
       setErrorMsg(null);
-      setConnectionState('connecting');
-      connectionStateRef.current = 'connecting';
-      senderLastVersionRef.current.clear();
+      const nextConnState = isSameSessionReconnect ? 'reconnecting' : 'connecting';
+      setConnectionState(nextConnState);
+      connectionStateRef.current = nextConnState;
+      if (!isSameSessionReconnect) {
+        senderLastVersionRef.current.clear();
+        rawCipherMsgsRef.current = [];
+        pendingOutgoingMsgsRef.current.clear();
+        pendingLikesRef.current.clear();
+        pendingPlaybackBroadcastRef.current = null;
+        setPendingSendCount(0);
+      }
       stateVersionRef.current = Math.max(
         stateVersionRef.current,
         Number(sess.playback_state?.stateVersion || 0)
       );
 
-      // 1. Load or create device-only ECDH P-256 keypair and publish PUBLIC key only
-      const pair = await getOrCreateSessionKeyPair(sess.id, me.id);
+      // 1. Load or create device-only ECDH P-256 keypair, then publish + fetch members & messages in PARALLEL
+      const pair = myKeyPairRef.current || (await getOrCreateSessionKeyPair(sess.id, me.id));
       myKeyPairRef.current = pair;
-      await publishDuoPublicKeyDb(sess.id, me.id, pair.publicKeyJwk);
-
-      // 2. Load current members & 3-day encrypted message history
-      const [memberList, cipherRows] = await Promise.all([
+      const lastCipherRow = isSameSessionReconnect
+        ? rawCipherMsgsRef.current[rawCipherMsgsRef.current.length - 1]
+        : null;
+      const [, memberListRaw, fetchedRows] = await Promise.all([
+        publishDuoPublicKeyDb(sess.id, me.id, pair.publicKeyJwk),
         fetchDuoMembersDb(sess.id),
-        fetchDuoMessagesDb(sess.id),
+        fetchDuoMessagesDb(sess.id, lastCipherRow?.created_at || null),
       ]);
+      // Ensure our own member row has our fresh public key even if read beat write
+      const memberList = memberListRaw.map((m) =>
+        m.user_id === me.id && !m.public_key_jwk
+          ? { ...m, public_key_jwk: pair.publicKeyJwk }
+          : m
+      );
+      membersRef.current = memberList;
       setMembers(memberList);
-      rawCipherMsgsRef.current = cipherRows;
+
+      if (isSameSessionReconnect) {
+        const existingIds = new Set(rawCipherMsgsRef.current.map((r) => r.id));
+        const addRows = fetchedRows.filter((r) => !existingIds.has(r.id));
+        if (addRows.length > 0) {
+          rawCipherMsgsRef.current = [...rawCipherMsgsRef.current, ...addRows];
+        }
+      } else {
+        rawCipherMsgsRef.current = fetchedRows;
+      }
       await recomputeE2eeKey(sess, memberList);
 
-      // 3. Connect Private Supabase Realtime Channel (RLS-enforced on realtime.messages)
+      // Guard if user left/switched room during async fetch
+      if (manualTeardownRef.current || prevSessionIdRef.current !== sess.id) return;
+
+      // 2. Connect Private Supabase Realtime Channel (RLS-enforced on realtime.messages)
       const ch = supabase.channel(`duo:${sess.id}`, {
         config: {
           private: true,
@@ -330,9 +625,37 @@ export function useDuoSession(opts: {
       ch.on('broadcast', { event: 'pubkey' }, async ({ payload }) => {
         const p = payload as { userId?: string; displayName?: string; avatarUrl?: string | null; publicKeyJwk?: JsonWebKey };
         if (!p?.userId || !p.publicKeyJwk) return;
-        const freshMembers = await fetchDuoMembersDb(sess.id);
-        setMembers(freshMembers);
-        await recomputeE2eeKey(sess, freshMembers);
+        // Merge broadcast pubkey directly into local members list (avoids extra HTTP round-trip on weak net)
+        const prevList = membersRef.current;
+        const exists = prevList.some((m) => m.user_id === p.userId);
+        const nextList: DuoMember[] = exists
+          ? prevList.map((m) =>
+              m.user_id === p.userId
+                ? {
+                    ...m,
+                    display_name: p.displayName || m.display_name,
+                    avatar_url: p.avatarUrl ?? m.avatar_url,
+                    public_key_jwk: p.publicKeyJwk!,
+                    left_at: null,
+                  }
+                : m
+            )
+          : [
+              ...prevList,
+              {
+                session_id: sess.id,
+                user_id: p.userId,
+                role: p.userId === sess.host_user_id ? 'host' : 'member',
+                display_name: p.displayName || 'Partner',
+                avatar_url: p.avatarUrl || null,
+                public_key_jwk: p.publicKeyJwk,
+                joined_at: new Date().toISOString(),
+                left_at: null,
+              },
+            ];
+        membersRef.current = nextList;
+        setMembers(nextList);
+        await recomputeE2eeKey(sess, nextList);
       });
 
       ch.on('broadcast', { event: 'ping' }, ({ payload }) => {
@@ -350,8 +673,10 @@ export function useDuoSession(opts: {
         if (!p?.sendAt || !p?.remoteAt) return;
         const measuredRtt = Math.max(0, Date.now() - p.sendAt);
         const offsetMs = p.remoteAt - (p.sendAt + measuredRtt / 2);
+        if (!isClockSampleUsable({ rttMs: measuredRtt, offsetMs })) return;
         clockSamplesRef.current = [...clockSamplesRef.current.slice(-7), { rttMs: measuredRtt, offsetMs }];
         clockOffsetMsRef.current = computeClockOffsetMs(clockSamplesRef.current);
+        rttMsRef.current = measuredRtt;
         setRttMs(measuredRtt);
       });
 
@@ -477,19 +802,20 @@ export function useDuoSession(opts: {
       ch.on('broadcast', { event: 'session_ended' }, () => {
         saveActiveDuoSessionId(null);
         setSession(null);
-        setMembers([]);
-        setMessages([]);
-        rawCipherMsgsRef.current = [];
-        sharedKeyRef.current = null;
-        setE2eeReady(false);
-        setSafetyCode(null);
+        resetLocalRoomState();
         setErrorMsg('Your partner ended this Duo room.');
-        void teardownChannel();
+        void teardownChannel(true);
       });
 
       channelRef.current = ch;
       ch.subscribe(async (status) => {
+        if (channelRef.current !== ch) return;
         if (status === 'SUBSCRIBED') {
+          reconnectAttemptRef.current = 0;
+          if (reconnectTimerRef.current) {
+            window.clearTimeout(reconnectTimerRef.current);
+            reconnectTimerRef.current = null;
+          }
           connectionStateRef.current = 'connected';
           setConnectionState('connected');
           await ch.track({
@@ -509,12 +835,24 @@ export function useDuoSession(opts: {
               publicKeyJwk: pair.publicKeyJwk,
             },
           });
-          // Send initial NTP ping for clock skew calibration
+          // Send initial NTP ping + 1.2s follow-up sample for fast clock lock on jittery mobile net
           await ch.send({ type: 'broadcast', event: 'ping', payload: { sendAt: Date.now() } });
-          // Ask partner for live current song + millisecond position immediately upon joining
-          await ch.send({ type: 'broadcast', event: 'request_sync', payload: { userId: me.id } });
-          // Fallback: if room already has a persisted track snapshot, align to it right away
-          if (sess.current_track && sess.host_user_id !== me.id) {
+          if (pingBurstTimerRef.current) window.clearTimeout(pingBurstTimerRef.current);
+          pingBurstTimerRef.current = window.setTimeout(() => {
+            pingBurstTimerRef.current = null;
+            if (channelRef.current === ch && connectionStateRef.current === 'connected') {
+              void ch.send({ type: 'broadcast', event: 'ping', payload: { sendAt: Date.now() } });
+            }
+          }, 1200);
+          // Flush any queued messages/playback/likes recorded during a brief drop
+          flushPendingOnReconnect();
+          // Ask partner for live current song + millisecond position (cooldown prevents jitter storms)
+          if (Date.now() - lastSyncReqAtRef.current > 2500) {
+            lastSyncReqAtRef.current = Date.now();
+            await ch.send({ type: 'broadcast', event: 'request_sync', payload: { userId: me.id } });
+          }
+          // Fallback: if joining fresh and room already has a persisted track snapshot, align right away
+          if (!isSameSessionReconnect && sess.current_track && sess.host_user_id !== me.id) {
             const snap = sess.playback_state || {};
             const snapTs = Number(snap.serverUpdatedAtMs || Date.now());
             const snapPlaying = Boolean(snap.isPlaying);
@@ -526,17 +864,28 @@ export function useDuoSession(opts: {
               isPlaying: snapPlaying,
             });
           } else {
-            // Host with an active song broadcasts it immediately so joiner gets in sync
             window.dispatchEvent(new CustomEvent('travel-moods-duo-sync-request'));
           }
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          connectionStateRef.current = 'reconnecting';
-          setConnectionState('reconnecting');
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          scheduleReconnect();
         }
       });
     },
-    [dispatchRemoteCmd, recomputeE2eeKey, showFloatingReaction, showSongNoteBanner, teardownChannel]
+    [
+      dispatchRemoteCmd,
+      flushPendingOnReconnect,
+      recomputeE2eeKey,
+      resetLocalRoomState,
+      scheduleReconnect,
+      showFloatingReaction,
+      showSongNoteBanner,
+      teardownChannel,
+    ]
   );
+
+  useEffect(() => {
+    activateSessionRef.current = activateSession;
+  }, [activateSession]);
 
   // Detect ?duo=XXXXXX URL param on boot (stores pending code cleanly)
   useEffect(() => {
@@ -567,10 +916,9 @@ export function useDuoSession(opts: {
   useEffect(() => {
     if (!user?.id) {
       if (sessionRef.current) {
-        void teardownChannel();
+        void teardownChannel(true);
         setSession(null);
-        setMembers([]);
-        setMessages([]);
+        resetLocalRoomState();
       }
       return;
     }
@@ -588,7 +936,33 @@ export function useDuoSession(opts: {
     return () => {
       cancelled = true;
     };
-  }, [user?.id, activateSession, teardownChannel]);
+  }, [user?.id, activateSession, resetLocalRoomState, teardownChannel]);
+
+  // Immediately reconnect + flush queued events when phone/browser network recovers
+  useEffect(() => {
+    const onNetRestore = () => {
+      const sess = sessionRef.current;
+      if (!sess || !userRef.current || manualTeardownRef.current) return;
+      reconnectAttemptRef.current = 0;
+      if (reconnectTimerRef.current) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      if (connectionStateRef.current !== 'connected' || !channelRef.current) {
+        void activateSessionRef.current?.(sess);
+        return;
+      }
+      flushPendingOnReconnect();
+      void deltaSyncMessages(sess.id);
+      void channelRef.current.send({ type: 'broadcast', event: 'ping', payload: { sendAt: Date.now() } });
+    };
+    window.addEventListener('online', onNetRestore);
+    window.addEventListener('travel-moods-network-restored', onNetRestore);
+    return () => {
+      window.removeEventListener('online', onNetRestore);
+      window.removeEventListener('travel-moods-network-restored', onNetRestore);
+    };
+  }, [deltaSyncMessages, flushPendingOnReconnect]);
 
   // Periodic NTP ping every 10s while connected & page visible (also powers live low-connectivity strip)
   useEffect(() => {
@@ -611,36 +985,46 @@ export function useDuoSession(opts: {
       const ch = channelRef.current;
       const sess = sessionRef.current;
       const me = userRef.current;
-      if (!detail || !ch || !sess || !me || connectionStateRef.current !== 'connected') return;
+      if (!detail || !sess || !me) return;
 
       if (detail.kind === 'like_toggle' && detail.track && typeof detail.liked === 'boolean') {
-        void ch.send({
-          type: 'broadcast',
-          event: 'like_sync',
-          payload: {
-            track: detail.track,
-            liked: detail.liked,
-            actorName: displayNameRef.current || 'Partner',
-            updatedBy: me.id,
-          },
-        });
+        if (ch && connectionStateRef.current === 'connected') {
+          void ch.send({
+            type: 'broadcast',
+            event: 'like_sync',
+            payload: {
+              track: detail.track,
+              liked: detail.liked,
+              actorName: displayNameRef.current || 'Partner',
+              updatedBy: me.id,
+            },
+          });
+        } else {
+          if (pendingLikesRef.current.size >= DUO_MAX_PENDING_LIKES) {
+            const firstKey = pendingLikesRef.current.keys().next().value;
+            if (firstKey) pendingLikesRef.current.delete(firstKey);
+          }
+          pendingLikesRef.current.set(detail.track.id, { track: detail.track, liked: detail.liked });
+        }
         return;
       }
 
       if (detail.kind === 'buffering') {
         myPresenceRef.current.isBuffering = Boolean(detail.isBuffering);
-        void ch.track({
-          userId: me.id,
-          name: displayNameRef.current || 'Listener',
-          isBuffering: myPresenceRef.current.isBuffering,
-          isTyping: myPresenceRef.current.isTyping,
-          updatedAt: Date.now(),
-        });
+        if (ch && connectionStateRef.current === 'connected') {
+          void ch.track({
+            userId: me.id,
+            name: displayNameRef.current || 'Listener',
+            isBuffering: myPresenceRef.current.isBuffering,
+            isTyping: myPresenceRef.current.isTyping,
+            updatedAt: Date.now(),
+          });
+        }
         return;
       }
 
       if (detail.kind === 'position_tick') {
-        if (isRemoteApplyingRef.current) return;
+        if (connectionStateRef.current !== 'connected' || isRemoteApplyingRef.current) return;
         const last = lastPlaybackStateRef.current;
         // CRITICAL: Never compare your own local clock against partner's clockOffset (causes self-seek loops!)
         if (!last || last.origin !== 'remote') return;
@@ -650,7 +1034,7 @@ export function useDuoSession(opts: {
         if (waitForPartnerRef.current && partnerPresence?.isBuffering) return;
         const estNow = Date.now() + clockOffsetMsRef.current;
         const targetMs = last.positionMs + Math.max(0, estNow - last.updatedAtMs);
-        const action = computeDriftAction(detail.positionMs || 0, targetMs);
+        const action = computeDriftAction(detail.positionMs || 0, targetMs, rttMsRef.current);
         setDriftMs(action.deltaMs);
         if (action.kind === 'seek') {
           if (Date.now() - lastDriftSeekAtRef.current < 10_000) return;
@@ -684,74 +1068,90 @@ export function useDuoSession(opts: {
         origin: 'local',
       };
 
-      void ch.send({
-        type: 'broadcast',
-        event: 'playback',
-        payload: {
-          stateVersion: stateVersionRef.current,
-          isPlaying,
-          positionMs,
-          updatedAtMs,
-          updatedBy: me.id,
-          actorName: displayNameRef.current || 'Partner',
-          track: summary,
-          forceSeek: detail.kind === 'seek' || detail.kind === 'sync_snapshot',
-        },
-      });
+      const pbPayload = {
+        stateVersion: stateVersionRef.current,
+        isPlaying,
+        positionMs,
+        updatedAtMs,
+        updatedBy: me.id,
+        actorName: displayNameRef.current || 'Partner',
+        track: summary,
+        forceSeek: detail.kind === 'seek' || detail.kind === 'sync_snapshot',
+      };
+      if (ch && connectionStateRef.current === 'connected') {
+        void ch.send({ type: 'broadcast', event: 'playback', payload: pbPayload });
+      } else {
+        // Keep only the latest state to flush the instant Realtime reconnects
+        pendingPlaybackBroadcastRef.current = pbPayload;
+      }
 
-      // Persist snapshot throttled (at least 1.5s apart) so late joiners/resumes sync cleanly
-      if (Date.now() - lastPersistAtRef.current > 1500 || detail.kind === 'track' || detail.kind === 'sync_snapshot') {
-        lastPersistAtRef.current = Date.now();
-        void persistDuoPlaybackSnapshotDb(sess.id, summary, {
+      // Trailing-edge coalesced snapshot persist: never drops final pause/seek AND never stacks HTTP calls
+      schedulePersistSnapshot(
+        sess.id,
+        summary,
+        {
           isPlaying,
           positionMs,
           serverUpdatedAtMs: updatedAtMs,
           stateVersion: stateVersionRef.current,
           updatedBy: me.id,
-        });
-      }
+        },
+        detail.kind === 'track' || detail.kind === 'sync_snapshot'
+      );
     };
 
     window.addEventListener('travel-moods-player-duo-event', onPlayerEvent);
     return () => window.removeEventListener('travel-moods-player-duo-event', onPlayerEvent);
-  }, [connectionState, dispatchRemoteCmd, partnerPresence?.isBuffering]);
+  }, [connectionState, dispatchRemoteCmd, partnerPresence?.isBuffering, schedulePersistSnapshot]);
 
-  // Resync latest snapshot when returning to foreground on Android/Web
+  // Resync latest snapshot & delta messages when returning to foreground (10s cooldown saves weak mobile data)
   useEffect(() => {
     const onVisible = () => {
-      if (document.hidden || !sessionRef.current) return;
-      void fetchDuoSessionDb(sessionRef.current.id).then((fresh) => {
-        if (!fresh) return;
-        if (fresh.status === 'ended') {
-          saveActiveDuoSessionId(null);
-          setSession(null);
-          void teardownChannel();
-          return;
+      if (document.hidden || !sessionRef.current || manualTeardownRef.current) return;
+      const sessId = sessionRef.current.id;
+      const now = Date.now();
+      if (now - lastForegroundRefreshAtRef.current >= 10_000) {
+        lastForegroundRefreshAtRef.current = now;
+        void fetchDuoSessionDb(sessId).then((fresh) => {
+          if (!fresh || sessionRef.current?.id !== sessId) return;
+          if (fresh.status === 'ended') {
+            saveActiveDuoSessionId(null);
+            setSession(null);
+            resetLocalRoomState();
+            void teardownChannel(true);
+            return;
+          }
+          setSession(fresh);
+        });
+        void deltaSyncMessages(sessId);
+      }
+      if (connectionStateRef.current !== 'connected' || !channelRef.current) {
+        reconnectAttemptRef.current = 0;
+        void activateSessionRef.current?.(sessionRef.current);
+      } else {
+        void channelRef.current.send({ type: 'broadcast', event: 'ping', payload: { sendAt: now } });
+        if (now - lastSyncReqAtRef.current > 2500) {
+          lastSyncReqAtRef.current = now;
+          void channelRef.current.send({ type: 'broadcast', event: 'request_sync', payload: { userId: userRef.current?.id } });
         }
-        setSession(fresh);
-        if (channelRef.current) {
-          void channelRef.current.send({
-            type: 'broadcast',
-            event: 'ping',
-            payload: { sendAt: Date.now() },
-          });
-        }
-      });
+      }
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [teardownChannel]);
+  }, [deltaSyncMessages, resetLocalRoomState, teardownChannel]);
 
   useEffect(() => {
     return () => {
       if (remoteGuardTimerRef.current) window.clearTimeout(remoteGuardTimerRef.current);
       if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
       if (noteBannerTimerRef.current) window.clearTimeout(noteBannerTimerRef.current);
-      voiceUrlCacheRef.current.forEach((url) => URL.revokeObjectURL(url));
-      voiceUrlCacheRef.current.clear();
-      void teardownChannel();
+      if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
+      if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
+      if (pingBurstTimerRef.current) window.clearTimeout(pingBurstTimerRef.current);
+      clearVoiceCache();
+      void teardownChannel(true);
     };
-  }, [teardownChannel]);
+  }, [clearVoiceCache, teardownChannel]);
 
   const startSession = useCallback(async () => {
     if (!user) {
@@ -809,15 +1209,10 @@ export function useDuoSession(opts: {
       clearSessionKeyPair(sess.id, me.id);
     }
     saveActiveDuoSessionId(null);
-    await teardownChannel();
+    await teardownChannel(true);
     setSession(null);
-    setMembers([]);
-    setMessages([]);
-    rawCipherMsgsRef.current = [];
-    sharedKeyRef.current = null;
-    setE2eeReady(false);
-    setSafetyCode(null);
-  }, [teardownChannel]);
+    resetLocalRoomState();
+  }, [resetLocalRoomState, teardownChannel]);
 
   const endSession = useCallback(async () => {
     const sess = sessionRef.current;
@@ -829,15 +1224,10 @@ export function useDuoSession(opts: {
     await endDuoSessionDb(sess.id);
     clearSessionKeyPair(sess.id, me.id);
     saveActiveDuoSessionId(null);
-    await teardownChannel();
+    await teardownChannel(true);
     setSession(null);
-    setMembers([]);
-    setMessages([]);
-    rawCipherMsgsRef.current = [];
-    sharedKeyRef.current = null;
-    setE2eeReady(false);
-    setSafetyCode(null);
-  }, [teardownChannel]);
+    resetLocalRoomState();
+  }, [resetLocalRoomState, teardownChannel]);
 
   const sendMessage = useCallback(
     async (rawText: string, msgType: 'chat' | 'song_note' = 'chat', trackId?: string | null) => {
@@ -854,43 +1244,57 @@ export function useDuoSession(opts: {
       }
       lastChatSentAtRef.current = now;
 
-      const { ciphertextB64, ivB64 } = await encryptDuoPayload(key, text);
-      const inserted = await insertDuoCipherMessageDb({
-        sessionId: sess.id,
-        senderUserId: me.id,
-        senderName: displayNameRef.current || 'Me',
-        msgType,
-        trackId: trackId || activeTrackRef.current?.id || null,
-        ciphertextB64,
-        ivB64,
-      });
-      if (!inserted.row) return { ok: false, error: inserted.error || 'Message failed' };
+      const tempId = `temp-${now}-${Math.random().toString(36).slice(2, 7)}`;
+      const createdAt = new Date(now).toISOString();
+      const senderName = displayNameRef.current || 'Me';
+      const resolvedTrackId = trackId || activeTrackRef.current?.id || null;
 
-      rawCipherMsgsRef.current = [...rawCipherMsgsRef.current, inserted.row];
-      const msgObj: DuoPlainMessage = {
-        id: inserted.row.id,
+      // Optimistic bubble renders instantly even on weak 3G/4G
+      const optimistic: DuoPlainMessage = {
+        id: tempId,
         senderUserId: me.id,
-        senderName: displayNameRef.current || 'Me',
+        senderName,
         msgType,
-        trackId: inserted.row.track_id,
+        trackId: resolvedTrackId,
         text,
         encrypted: true,
-        createdAt: inserted.row.created_at,
+        createdAt,
+        localStatus: 'sending',
       };
-      setMessages((prev) => [...prev, msgObj]);
-      if (channelRef.current) {
-        await channelRef.current.send({
-          type: 'broadcast',
-          event: 'chat',
-          payload: inserted.row,
-        });
-      }
+      setMessages((prev) => [...prev, optimistic]);
       if (msgType === 'song_note') {
-        showSongNoteBanner(msgObj.senderName, text);
+        showSongNoteBanner(senderName, text);
       }
+
+      const { ciphertextB64, ivB64 } = await encryptDuoPayload(key, text);
+      const item: PendingOutgoingMessage = {
+        tempId,
+        sessionId: sess.id,
+        senderUserId: me.id,
+        senderName,
+        msgType,
+        trackId: resolvedTrackId,
+        text,
+        ciphertextB64,
+        ivB64,
+        createdAt,
+      };
+      void submitPendingMessage(item);
       return { ok: true };
     },
-    [showSongNoteBanner]
+    [showSongNoteBanner, submitPendingMessage]
+  );
+
+  const retryMessage = useCallback(
+    async (msgId: string): Promise<{ ok: boolean; error?: string }> => {
+      const item = pendingOutgoingMsgsRef.current.get(msgId);
+      if (!item) return { ok: false, error: 'Nothing to retry.' };
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msgId ? { ...m, localStatus: 'sending' } : m))
+      );
+      return submitPendingMessage(item);
+    },
+    [submitPendingMessage]
   );
 
   const sendTyping = useCallback((isTyping: boolean) => {
@@ -898,24 +1302,33 @@ export function useDuoSession(opts: {
     const me = userRef.current;
     if (!ch || !me || connectionStateRef.current !== 'connected') return;
     if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
+    const now = Date.now();
+    const shouldTrack = isTyping
+      ? !myPresenceRef.current.isTyping || now - lastTypingTrackAtRef.current >= 1500
+      : myPresenceRef.current.isTyping;
     myPresenceRef.current.isTyping = isTyping;
-    void ch.track({
-      userId: me.id,
-      name: displayNameRef.current || 'Listener',
-      isBuffering: myPresenceRef.current.isBuffering,
-      isTyping,
-      updatedAt: Date.now(),
-    });
+    if (shouldTrack) {
+      lastTypingTrackAtRef.current = now;
+      void ch.track({
+        userId: me.id,
+        name: displayNameRef.current || 'Listener',
+        isBuffering: myPresenceRef.current.isBuffering,
+        isTyping,
+        updatedAt: now,
+      });
+    }
     if (isTyping) {
       typingTimerRef.current = window.setTimeout(() => {
         myPresenceRef.current.isTyping = false;
-        void ch.track({
-          userId: me.id,
-          name: displayNameRef.current || 'Listener',
-          isBuffering: myPresenceRef.current.isBuffering,
-          isTyping: false,
-          updatedAt: Date.now(),
-        });
+        if (channelRef.current && connectionStateRef.current === 'connected') {
+          void channelRef.current.track({
+            userId: me.id,
+            name: displayNameRef.current || 'Listener',
+            isBuffering: myPresenceRef.current.isBuffering,
+            isTyping: false,
+            updatedAt: Date.now(),
+          });
+        }
       }, 2800);
     }
   }, []);
@@ -926,7 +1339,7 @@ export function useDuoSession(opts: {
       if (now - lastReactionSentAtRef.current < DUO_REACTION_THROTTLE_MS) return;
       lastReactionSentAtRef.current = now;
       showFloatingReaction(emoji, displayNameRef.current || 'Me');
-      if (channelRef.current) {
+      if (channelRef.current && connectionStateRef.current === 'connected') {
         await channelRef.current.send({
           type: 'broadcast',
           event: 'reaction',
@@ -940,25 +1353,29 @@ export function useDuoSession(opts: {
   const replayLast15s = useCallback(() => {
     const last = lastPlaybackStateRef.current;
     const estNow = Date.now() + clockOffsetMsRef.current;
+    const keepPlaying = last ? last.isPlaying : true;
     const baseMs = last
       ? last.positionMs + (last.isPlaying ? Math.max(0, estNow - last.updatedAtMs) : 0)
       : 15_000;
     const targetMs = Math.max(0, Math.round(baseMs - 15_000));
     dispatchRemoteCmd({ kind: 'seek', positionMs: targetMs });
-    if (channelRef.current && sessionRef.current && userRef.current) {
+    if (sessionRef.current && userRef.current) {
       stateVersionRef.current += 1;
-      void channelRef.current.send({
-        type: 'broadcast',
-        event: 'playback',
-        payload: {
-          stateVersion: stateVersionRef.current,
-          isPlaying: true,
-          positionMs: targetMs,
-          updatedAtMs: Date.now(),
-          updatedBy: userRef.current.id,
-          forceSeek: true,
-        },
-      });
+      const payload = {
+        stateVersion: stateVersionRef.current,
+        isPlaying: keepPlaying,
+        positionMs: targetMs,
+        updatedAtMs: Date.now(),
+        updatedBy: userRef.current.id,
+        actorName: displayNameRef.current || 'Partner',
+        track: toTrackSummary(activeTrackRef.current),
+        forceSeek: true,
+      };
+      if (channelRef.current && connectionStateRef.current === 'connected') {
+        void channelRef.current.send({ type: 'broadcast', event: 'playback', payload });
+      } else {
+        pendingPlaybackBroadcastRef.current = payload;
+      }
     }
   }, [dispatchRemoteCmd]);
 
@@ -1016,9 +1433,9 @@ export function useDuoSession(opts: {
       });
       if (!inserted.row) return { ok: false, error: inserted.error || 'Voice message save failed' };
 
-      // Cache sender's own decrypted blob URL for instant replay
+      // Cache sender's own decrypted blob URL (LRU capped at 25 blobs) for instant replay
       const localUrl = URL.createObjectURL(rawBlob);
-      voiceUrlCacheRef.current.set(inserted.row.id, localUrl);
+      cacheVoiceUrl(inserted.row.id, localUrl);
 
       rawCipherMsgsRef.current = [...rawCipherMsgsRef.current, inserted.row];
       const msgObj: DuoPlainMessage = {
@@ -1036,28 +1453,38 @@ export function useDuoSession(opts: {
         voiceDurationMs: clampedDur,
       };
       setMessages((prev) => [...prev, msgObj]);
-      if (channelRef.current) {
+      if (channelRef.current && connectionStateRef.current === 'connected') {
         await channelRef.current.send({ type: 'broadcast', event: 'chat', payload: inserted.row });
       }
       return { ok: true };
     },
-    []
+    [cacheVoiceUrl]
   );
 
   const loadVoiceBlobUrl = useCallback(async (msg: DuoPlainMessage): Promise<string | null> => {
     const cached = voiceUrlCacheRef.current.get(msg.id);
     if (cached) return cached;
+    const inFlight = voiceInFlightRef.current.get(msg.id);
+    if (inFlight) return inFlight;
     const key = sharedKeyRef.current;
     if (!key || !msg.voicePath || !msg.voiceIvB64) return null;
-    const encBytes = await downloadEncryptedVoiceBlobDb(msg.voicePath);
-    if (!encBytes) return null;
-    const plainBuf = await decryptDuoBytes(key, encBytes, msg.voiceIvB64);
-    if (!plainBuf) return null;
-    const blob = new Blob([plainBuf], { type: msg.voiceMime || 'audio/webm' });
-    const url = URL.createObjectURL(blob);
-    voiceUrlCacheRef.current.set(msg.id, url);
-    return url;
-  }, []);
+    const task = (async () => {
+      try {
+        const encBytes = await downloadEncryptedVoiceBlobDb(msg.voicePath!);
+        if (!encBytes) return null;
+        const plainBuf = await decryptDuoBytes(key, encBytes, msg.voiceIvB64!);
+        if (!plainBuf) return null;
+        const blob = new Blob([plainBuf], { type: msg.voiceMime || 'audio/webm' });
+        const url = URL.createObjectURL(blob);
+        cacheVoiceUrl(msg.id, url);
+        return url;
+      } finally {
+        voiceInFlightRef.current.delete(msg.id);
+      }
+    })();
+    voiceInFlightRef.current.set(msg.id, task);
+    return task;
+  }, [cacheVoiceUrl]);
 
   const reportMessage = useCallback(
     async (msg: DuoPlainMessage, reason: string) => {
@@ -1105,6 +1532,7 @@ export function useDuoSession(opts: {
     driftMs,
     rttMs,
     lastPartnerActivity,
+    pendingSendCount,
     waitForPartner,
     setWaitForPartner,
     setErrorMsg,
@@ -1114,6 +1542,7 @@ export function useDuoSession(opts: {
     leaveSession,
     endSession,
     sendMessage,
+    retryMessage,
     sendVoiceNote,
     loadVoiceBlobUrl,
     sendTyping,

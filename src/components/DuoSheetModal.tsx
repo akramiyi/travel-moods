@@ -63,6 +63,7 @@ interface DuoSheetModalProps {
     msgType?: 'chat' | 'song_note',
     trackId?: string | null
   ) => Promise<{ ok: boolean; error?: string }>;
+  onRetryMessage?: (msgId: string) => Promise<{ ok: boolean; error?: string }>;
   onSendVoiceNote: (
     blob: Blob,
     mime: string,
@@ -108,6 +109,7 @@ export const DuoSheetModal: React.FC<DuoSheetModalProps> = ({
   onLeaveSession,
   onEndSession,
   onSendMessage,
+  onRetryMessage,
   onSendVoiceNote,
   onLoadVoiceUrl,
   onTyping,
@@ -267,7 +269,7 @@ export const DuoSheetModal: React.FC<DuoSheetModalProps> = ({
       const chosenMime = preferredTypes.find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
       const recorder = new MediaRecorder(
         stream,
-        chosenMime ? { mimeType: chosenMime, audioBitsPerSecond: 24_000 } : { audioBitsPerSecond: 24_000 }
+        chosenMime ? { mimeType: chosenMime, audioBitsPerSecond: 16_000 } : { audioBitsPerSecond: 16_000 }
       );
       recStreamRef.current = stream;
       mediaRecRef.current = recorder;
@@ -516,7 +518,11 @@ export const DuoSheetModal: React.FC<DuoSheetModalProps> = ({
                       : 'bg-amber-500/20 text-amber-300'
                   }`}
                 >
-                  {connectionState === 'connected' ? 'Live' : 'Syncing…'}
+                  {connectionState === 'connected'
+                    ? 'Live'
+                    : connectionState === 'reconnecting'
+                      ? 'Reconnecting…'
+                      : 'Connecting…'}
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -644,6 +650,18 @@ export const DuoSheetModal: React.FC<DuoSheetModalProps> = ({
                           </div>
                           <div className="flex items-center gap-2 mt-0.5 px-1 text-[10px] text-white/45">
                             <span>{m.senderName}</span>
+                            {isMine && m.localStatus === 'sending' && (
+                              <span className="text-amber-300/85">Sending…</span>
+                            )}
+                            {isMine && m.localStatus === 'failed' && onRetryMessage && (
+                              <button
+                                type="button"
+                                onClick={() => void onRetryMessage(m.id)}
+                                className="text-rose-300 hover:text-rose-200 underline cursor-pointer"
+                              >
+                                Queued • Retry
+                              </button>
+                            )}
                             {!isMine && (
                               <button
                                 type="button"
