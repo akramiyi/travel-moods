@@ -1207,6 +1207,8 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     loading: boolean;
   } | null>(null);
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
+  const mobileChipsScrollRef = React.useRef<HTMLDivElement | null>(null);
+  const mobileChipsHintPlayedRef = React.useRef(false);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const desktopSearchInputRef = React.useRef<HTMLInputElement | null>(null);
   const searchSeqRef = React.useRef(0);
@@ -1986,6 +1988,69 @@ export const MusicPage: React.FC<MusicPageProps> = ({
     setDuoStripActive(showDuoBottomStrip);
     return () => setDuoStripActive(false);
   }, [showDuoBottomStrip]);
+
+  // APK-only Spotify-style attention peek: slide chips bar left to end, pause briefly, then slide back to start
+  useEffect(() => {
+    if (!isNativeCapacitor() || activeQuery || mobileChipsHintPlayedRef.current) return;
+    if (typeof window === 'undefined') return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+
+    let rafId = 0;
+    let cancelled = false;
+    let pauseTimer = 0;
+    let elRef: HTMLDivElement | null = null;
+    const stop = () => {
+      cancelled = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (pauseTimer) window.clearTimeout(pauseTimer);
+    };
+
+    const startTimer = window.setTimeout(() => {
+      const el = mobileChipsScrollRef.current;
+      if (!el || cancelled || mobileChipsHintPlayedRef.current) return;
+      const maxScroll = el.scrollWidth - el.clientWidth;
+      if (maxScroll <= 12 || el.scrollLeft > 4) return;
+      mobileChipsHintPlayedRef.current = true;
+      elRef = el;
+      el.addEventListener('touchstart', stop, { passive: true, once: true });
+      el.addEventListener('pointerdown', stop, { passive: true, once: true });
+      el.addEventListener('wheel', stop, { passive: true, once: true });
+
+      const easeInOutCubic = (t: number) =>
+        t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+      const animateTo = (from: number, to: number, durationMs: number, done?: () => void) => {
+        const startedAt = performance.now();
+        const step = (now: number) => {
+          if (cancelled) return;
+          const p = Math.min(1, (now - startedAt) / durationMs);
+          el.scrollLeft = from + (to - from) * easeInOutCubic(p);
+          if (p < 1) {
+            rafId = window.requestAnimationFrame(step);
+          } else if (done) {
+            done();
+          }
+        };
+        rafId = window.requestAnimationFrame(step);
+      };
+
+      animateTo(0, maxScroll, 950, () => {
+        pauseTimer = window.setTimeout(() => {
+          animateTo(el.scrollLeft, 0, 850);
+        }, 380);
+      });
+    }, 750);
+
+    return () => {
+      window.clearTimeout(startTimer);
+      stop();
+      if (elRef) {
+        elRef.removeEventListener('touchstart', stop);
+        elRef.removeEventListener('pointerdown', stop);
+        elRef.removeEventListener('wheel', stop);
+      }
+    };
+  }, [activeQuery]);
 
   const requireAuth = useCallback(
     (msg = 'Please sign up or sign in first.', mode: 'signin' | 'signup' = 'signin') => {
@@ -5527,7 +5592,11 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   aria-hidden="true"
                   className="pointer-events-none absolute right-0 top-0 bottom-0 w-3.5 z-10 bg-gradient-to-l from-[#121212] to-transparent"
                 />
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap pl-1.5 pr-3.5 py-2.5 -my-2">
+                <div
+                  ref={mobileChipsScrollRef}
+                  data-tm-chips-scroll="true"
+                  className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap pl-1.5 pr-3.5 py-2.5 -my-2"
+                >
                   <button
                     key="mob-chip-all"
                     type="button"
