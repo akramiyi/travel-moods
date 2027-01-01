@@ -592,3 +592,14 @@ video[data-tm-canvas-video="true"]::-webkit-media-controls-overlay-play-button {
     transform: translate3d(0, 0, 0);
   }
 }
+
+/* Hide mobile bottom nav, mini-player & bottom strip while actively typing in Spotify-style Search mode */
+@media (max-width: 1023.98px) {
+  html[data-tm-search-focused="1"] [data-tm-bottom-nav="true"],
+  html[data-tm-search-focused="1"] [data-tm-mini-player="true"],
+  html[data-tm-search-focused="1"] [data-tm-reco-banner="true"],
+  html[data-tm-search-focused="1"] [data-tm-dock-backdrop="true"],
+  html[data-tm-search-focused="1"] [data-tm-duo-bottom-strip="true"] {
+    display: none !important;
+  }
+}

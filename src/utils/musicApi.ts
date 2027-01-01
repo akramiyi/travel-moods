@@ -43,6 +43,7 @@ export interface MusicFetchResult {
   tracks: Track[];
   artists?: SearchArtistItem[];
   albums?: CatalogAlbum[];
+  playlists?: CatalogPlaylist[];
   provider: string;
   hasJamendoKey: boolean;
 }
@@ -114,6 +115,7 @@ export async function searchMusicTracks(
     retries?: number;
     timeoutMs?: number;
     forceFresh?: boolean;
+    signal?: AbortSignal;
     onRevalidate?: (result: MusicFetchResult) => void;
   }
 ): Promise<MusicFetchResult> {
@@ -135,7 +137,10 @@ export async function searchMusicTracks(
     onRevalidate: options?.onRevalidate,
     shouldCache: (r) =>
       r.provider !== 'local' &&
-      (r.tracks.length > 0 || (r.artists?.length || 0) > 0 || (r.albums?.length || 0) > 0),
+      (r.tracks.length > 0 ||
+        (r.artists?.length || 0) > 0 ||
+        (r.albums?.length || 0) > 0 ||
+        (r.playlists?.length || 0) > 0),
     fetcher: async () => {
       let networkFailure: unknown = null;
       try {
@@ -147,6 +152,7 @@ export async function searchMusicTracks(
           {
             timeoutMs: options?.timeoutMs ?? 12000,
             retries: options?.retries ?? 2,
+            signal: options?.signal,
           }
         );
         recordServerCacheHeaders('search', res);
@@ -155,11 +161,13 @@ export async function searchMusicTracks(
           const tracks: Track[] = Array.isArray(data?.tracks) ? data.tracks : [];
           const artists: SearchArtistItem[] = Array.isArray(data?.artists) ? data.artists : [];
           const albums: CatalogAlbum[] = Array.isArray(data?.albums) ? data.albums : [];
-          if (tracks.length > 0 || artists.length > 0 || albums.length > 0) {
+          const playlists: CatalogPlaylist[] = Array.isArray(data?.playlists) ? data.playlists : [];
+          if (tracks.length > 0 || artists.length > 0 || albums.length > 0 || playlists.length > 0) {
             return {
               tracks,
               artists,
               albums,
+              playlists,
               provider: data?.provider || 'jiosaavn-mirror',
               hasJamendoKey: Boolean(data?.hasJamendoKey),
             };
@@ -168,6 +176,9 @@ export async function searchMusicTracks(
           networkFailure = new Error(`Search failed (${res.status})`);
         }
       } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') {
+          throw err;
+        }
         networkFailure = err;
       }
 

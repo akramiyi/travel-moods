@@ -601,9 +601,10 @@ function scoreTrackRelevance(tr: any, query: string): number {
     score += Math.round((matched / qTokens.length) * 30);
   }
 
+  const queryWantsVariant = /\b(lofi|lo-fi|slowed|reverb|mashup|remix|instrumental|karaoke|cover|8d|ringtone|tribute|unplugged)\b/i.test(q);
   if (/\(from\s+["']/i.test(tr.title || '')) score += 15;
   if (tr.language === 'hindi') score += 8;
-  if (/\b(lofi|lo-fi|slowed|reverb|mashup|remix|instrumental|karaoke|cover|8d|ringtone|tribute)\b/i.test(tr.title || '')) {
+  if (!queryWantsVariant && /\b(lofi|lo-fi|slowed|reverb|mashup|remix|instrumental|karaoke|cover|8d|ringtone|tribute)\b/i.test(tr.title || '')) {
     score -= 22;
   }
   const plays = Number(tr.playCount || 0) || 0;
@@ -705,13 +706,15 @@ export async function handleSearchRequest(
           !p.degradedFallback &&
           ((Array.isArray(p.tracks) && p.tracks.length > 0) ||
             (Array.isArray(p.artists) && p.artists.length > 0) ||
-            (Array.isArray(p.albums) && p.albums.length > 0))
+            (Array.isArray(p.albums) && p.albums.length > 0) ||
+            (Array.isArray(p.playlists) && p.playlists.length > 0))
       ),
     fetcher: async () => {
       const customBase = getEnv(env, 'SAAVN_API_BASE') || getEnv(env, 'MUSIC_SEARCH_API_BASE');
       let tracks: any[] = [];
       let artists: any[] = [];
       let albums: any[] = [];
+      let playlists: any[] = [];
       let provider = 'jiosaavn-direct';
       let degradedFallback = false;
 
@@ -730,13 +733,16 @@ export async function handleSearchRequest(
           }
         };
         try {
-          const [sRes, aRes, alRes] = await Promise.all([
+          const [sRes, aRes, alRes, plRes] = await Promise.all([
             timedMirrorFetch(`${cleanBase}/search/songs?query=${encodeURIComponent(query)}&page=${page}&limit=${Math.min(40, limit * 2)}`),
             page === 1
               ? timedMirrorFetch(`${cleanBase}/search/artists?query=${encodeURIComponent(query)}&limit=3`).catch(() => null)
               : Promise.resolve(null),
             page === 1
               ? timedMirrorFetch(`${cleanBase}/search/albums?query=${encodeURIComponent(query)}&limit=10`).catch(() => null)
+              : Promise.resolve(null),
+            page === 1
+              ? timedMirrorFetch(`${cleanBase}/search/playlists?query=${encodeURIComponent(query)}&limit=6`).catch(() => null)
               : Promise.resolve(null),
           ]);
           if (sRes.ok) {
@@ -776,6 +782,22 @@ export async function handleSearchRequest(
               };
             });
           }
+          if (plRes && plRes.ok) {
+            const pld: any = await plRes.json();
+            const rawPl = Array.isArray(pld?.data?.results) ? pld.data.results : [];
+            playlists = rawPl
+              .filter((p: any) => p?.id && (p?.name || p?.title))
+              .slice(0, 6)
+              .map((p: any) => {
+                const imgs = Array.isArray(p?.image) ? p.image : [];
+                return {
+                  id: String(p.id),
+                  name: decodeHtml(p.name || p.title || 'Playlist'),
+                  subtitle: p?.songCount ? `${p.songCount} songs` : 'Playlist',
+                  coverUrl: imgs[imgs.length - 1]?.url || imgs[imgs.length - 1]?.link || '',
+                };
+              });
+          }
         } catch (err) {
           logEdgeError('search', 'mirrorFetch', err, { query });
         }
@@ -783,14 +805,16 @@ export async function handleSearchRequest(
 
       if (tracks.length === 0 && jiosaavnCircuitBreaker.getState() !== 'OPEN') {
         try {
-          const [directTracks, directArtists, directAlbums] = await Promise.all([
+          const [directTracks, directArtists, directAlbums, directPlaylists] = await Promise.all([
             searchSongsDirect(query, limit, page),
             artists.length > 0 || page > 1 ? Promise.resolve(artists) : searchArtistsDirect(query, 4),
             albums.length > 0 || page > 1 ? Promise.resolve(albums) : searchAlbumsDirect(query, 10),
+            playlists.length > 0 || page > 1 ? Promise.resolve(playlists) : searchPlaylistsDirect(query, 6),
           ]);
           tracks = directTracks;
           artists = directArtists;
           albums = directAlbums;
+          playlists = directPlaylists;
 
           if (page === 1 && /\btum\s+hi\b/i.test(query) && jiosaavnCircuitBreaker.getState() !== 'OPEN') {
             const hasHindi = tracks.some((t) => t.language === 'hindi');
@@ -863,10 +887,20 @@ export async function handleSearchRequest(
         })
         .slice(0, 8);
 
+      const seenPlIds = new Set<string>();
+      const cleanPlaylists = playlists
+        .filter((pl) => {
+          if (!pl?.id || !pl?.name || seenPlIds.has(pl.id)) return false;
+          seenPlIds.add(pl.id);
+          return true;
+        })
+        .slice(0, 6);
+
       return {
         tracks: ranked,
         artists,
         albums: cleanAlbums,
+        playlists: cleanPlaylists,
         page,
         provider,
         ...(degradedFallback ? { degradedFallback: true } : {}),
