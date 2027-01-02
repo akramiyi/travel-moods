@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import tls from 'node:tls';
 import { fetchCloudflareDailyQuota } from '../lib/cfQuota.mjs';
+import { escapeHtml, renderProgressBar } from '../lib/telegramUi.mjs';
 
 const DEFAULT_BASE_URL = 'https://travelmoods.sbs';
 const DEFAULT_SUPABASE_URL = 'https://tfykgzrycygmtlxezmjv.supabase.co';
@@ -114,6 +115,7 @@ export async function sendTelegramMessage(token, chatId, text, fetchImpl = fetch
       body: JSON.stringify({
         chat_id: cleanChatId,
         text: text.slice(0, 3900),
+        parse_mode: 'HTML',
         disable_web_page_preview: true,
       }),
       signal: AbortSignal.timeout(10000),
@@ -360,22 +362,30 @@ async function runMonitor() {
   }
 
   const buildSummaryMessage = (headerTitle) => {
+    const quotaBar =
+      cfQuota && !cfQuota.error ? renderProgressBar(cfQuota.requests, 100_000) : null;
+    const sslBar = sslRes.daysLeft !== null ? renderProgressBar(sslRes.daysLeft, 90) : null;
     const lines = [
-      headerTitle,
+      `<b>${escapeHtml(headerTitle)}</b>`,
+      `━━━━━━━━━━━━━━`,
       `• Overall: ${alerts.length === 0 ? '✅ ALL SYSTEMS HEALTHY' : `🔴 ${alerts.length} ALERT(S)`}`,
-      `• Health: ${report.checks.health.ok ? 'OK' : 'ISSUE'} (${report.checks.health.ms}ms, circuit=${circuitState})`,
-      `• Search Sanity: ${report.checks.searchSanity.ok ? 'OK' : 'FAIL'} (${report.checks.searchSanity.ms}ms, ${trackCount} tracks)`,
+      `• Health: <code>${report.checks.health.ok ? 'OK' : 'ISSUE'}</code> (<code>${report.checks.health.ms}ms</code>, circuit=<code>${escapeHtml(circuitState)}</code>)`,
+      `• Search Sanity: <code>${report.checks.searchSanity.ok ? 'OK' : 'FAIL'}</code> (<code>${trackCount}/3</code>, <code>${report.checks.searchSanity.ms}ms</code>)`,
       report.checks.cacheStats
-        ? `• Cache Hit Rate: ${report.checks.cacheStats.hitRate} (hits=${report.checks.cacheStats.hits}, entries=${report.checks.cacheStats.entries})`
-        : `• Cache Stats: ADMIN_TOKEN unset`,
-      `• OTA/APK SHA: ${report.checks.otaAndRelease.otaSha} / ${report.checks.otaAndRelease.ghSha} (APK ${report.checks.otaAndRelease.apkSizeMb} MB)`,
-      `• SSL Days Left: ${sslRes.daysLeft ?? 'unknown'}d`,
-      `• Supabase Auth: ${report.checks.supabaseAuth.ok ? 'OK' : 'FAIL'} (${report.checks.supabaseAuth.ms}ms)`,
-      cfQuota && !cfQuota.error
-        ? `• CF Daily Quota: ${cfQuota.requests}/100k (${cfQuota.pctOfFreeQuota}%, pages=${cfQuota.pagesRequests}, workers=${cfQuota.workersRequests}, errors=${cfQuota.errors})`
+        ? `• Cache Hit Rate: <code>${escapeHtml(report.checks.cacheStats.hitRate)}</code> (hits=<code>${report.checks.cacheStats.hits}</code>, entries=<code>${report.checks.cacheStats.entries}</code>)`
+        : `• Cache Stats: <code>ADMIN_TOKEN unset</code>`,
+      `• OTA/APK SHA: <code>${escapeHtml(report.checks.otaAndRelease.otaSha)}</code> / <code>${escapeHtml(report.checks.otaAndRelease.ghSha)}</code> (${report.checks.otaAndRelease.apkSizeMb} MB)`,
+      sslBar
+        ? `• SSL Left: <code>[${sslBar.bar}] ${sslRes.daysLeft}d</code>`
+        : `• SSL Days Left: <code>unknown</code>`,
+      `• Supabase Auth: <code>${report.checks.supabaseAuth.ok ? 'OK' : 'FAIL'}</code> (<code>${report.checks.supabaseAuth.ms}ms</code>)`,
+      quotaBar
+        ? `• CF Quota: <code>[${quotaBar.bar}] ${quotaBar.pctText}</code> (<code>${cfQuota.requests}/100k</code>, pages=<code>${cfQuota.pagesRequests}</code>)`
         : null,
-      alerts.length > 0 ? `• Failing Checks: ${alerts.map((a) => `${a.key}: ${a.message}`).join(' | ')}` : null,
-      `• Checked At: ${report.checkedAt}`,
+      alerts.length > 0
+        ? `• Failing: <code>${escapeHtml(alerts.map((a) => `${a.key}: ${a.message}`).join(' | '))}</code>`
+        : null,
+      `• Checked: <code>${escapeHtml(report.checkedAt)}</code>`,
     ].filter(Boolean);
     return lines.join('\n');
   };
@@ -400,13 +410,14 @@ async function runMonitor() {
   } else {
     if (toSend.length > 0) {
       const lines = [
-        `🔴 Travel Moods Alert (${host})`,
-        ...toSend.map((a) => `• [${a.key}] ${a.message}`),
-        `Time: ${new Date().toISOString()}`,
+        `🔴 <b>Travel Moods Alert (${escapeHtml(host)})</b>`,
+        `━━━━━━━━━━━━━━`,
+        ...toSend.map((a) => `• <code>[${escapeHtml(a.key)}]</code> ${escapeHtml(a.message)}`),
+        `• Time: <code>${new Date().toISOString()}</code>`,
       ];
       telegramResult = await sendTelegramMessage(tgToken, tgChatId, lines.join('\n'));
     } else if (recovered.length > 0) {
-      const msg = `✅ Travel Moods Recovered (${host}): ${recovered.join(', ')}`;
+      const msg = `✅ <b>Travel Moods Recovered (${escapeHtml(host)})</b>\n<code>${escapeHtml(recovered.join(', '))}</code>`;
       telegramResult = await sendTelegramMessage(tgToken, tgChatId, msg);
     } else {
       const secretsReady = Boolean(tgToken && tgChatId);
