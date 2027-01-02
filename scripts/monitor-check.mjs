@@ -5,6 +5,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import tls from 'node:tls';
+import { fetchCloudflareDailyQuota } from '../lib/cfQuota.mjs';
 
 const DEFAULT_BASE_URL = 'https://travelmoods.sbs';
 const DEFAULT_SUPABASE_URL = 'https://tfykgzrycygmtlxezmjv.supabase.co';
@@ -85,44 +86,7 @@ export async function checkSslExpiryDays(hostname, port = 443) {
   });
 }
 
-async function checkCloudflareDailyQuota(cfToken, accountId) {
-  if (!cfToken || !accountId) return null;
-  const todayUtc = new Date().toISOString().slice(0, 10);
-  const query = `
-    query ($accountTag: String!, $date: Date!) {
-      viewer {
-        accounts(filter: { accountTag: $accountTag }) {
-          workersInvocationsAdaptive(
-            filter: { date_geq: $date, date_leq: $date }
-            limit: 10
-          ) {
-            sum { requests errors subrequests }
-          }
-        }
-      }
-    }
-  `;
-  const res = await fetch('https://api.cloudflare.com/client/v4/graphql', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${cfToken}`,
-    },
-    body: JSON.stringify({ query, variables: { accountTag: accountId, date: todayUtc } }),
-    signal: AbortSignal.timeout(10000),
-  });
-  if (!res.ok) return { error: `HTTP ${res.status}` };
-  const payload = await res.json();
-  const rows = payload?.data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive || [];
-  let requests = 0;
-  let errors = 0;
-  for (const r of rows) {
-    requests += Number(r?.sum?.requests || 0);
-    errors += Number(r?.sum?.errors || 0);
-  }
-  const pctOfFreeQuota = Math.round((requests / 100_000) * 1000) / 10;
-  return { requests, errors, pctOfFreeQuota };
-}
+// Daily quota helper imported from ../lib/cfQuota.mjs
 
 export async function sendTelegramMessage(token, chatId, text, fetchImpl = fetch) {
   const cleanToken = String(token || '').trim();
@@ -257,7 +221,7 @@ async function runMonitor() {
         `${supabaseUrl}/auth/v1/health`,
         supabaseAnonKey ? { apikey: supabaseAnonKey } : {}
       ).catch((e) => ({ ok: false, status: 0, error: e.message })),
-      checkCloudflareDailyQuota(cfToken, cfAccountId).catch((e) => ({ error: e.message })),
+      fetchCloudflareDailyQuota(cfToken, cfAccountId).catch((e) => ({ error: e.message })),
     ]);
 
   // 1. Deep Health + D1 + JioSaavn Circuit Breaker
@@ -408,7 +372,7 @@ async function runMonitor() {
       `• SSL Days Left: ${sslRes.daysLeft ?? 'unknown'}d`,
       `• Supabase Auth: ${report.checks.supabaseAuth.ok ? 'OK' : 'FAIL'} (${report.checks.supabaseAuth.ms}ms)`,
       cfQuota && !cfQuota.error
-        ? `• Workers Daily Quota: ${cfQuota.requests}/100k (${cfQuota.pctOfFreeQuota}%, errors=${cfQuota.errors})`
+        ? `• CF Daily Quota: ${cfQuota.requests}/100k (${cfQuota.pctOfFreeQuota}%, pages=${cfQuota.pagesRequests}, workers=${cfQuota.workersRequests}, errors=${cfQuota.errors})`
         : null,
       alerts.length > 0 ? `• Failing Checks: ${alerts.map((a) => `${a.key}: ${a.message}`).join(' | ')}` : null,
       `• Checked At: ${report.checkedAt}`,

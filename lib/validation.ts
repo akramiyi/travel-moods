@@ -1,6 +1,19 @@
 // lib/validation.ts
 // Zero-dependency request schema validation, bounded JSON body reader, and structured edge logging.
 
+export function constantTimeEqual(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  const len = Math.max(ab.length, bb.length);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return diff === 0;
+}
+
 export class RequestValidationError extends Error {
   readonly status: number;
   constructor(message: string, status = 400) {

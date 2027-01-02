@@ -26,6 +26,7 @@ import {
 } from './jiosaavnDirect.js';
 import {
   RequestValidationError,
+  constantTimeEqual,
   logEdgeError,
   readBoundedJsonBody,
   validateClampedInt,
@@ -36,6 +37,7 @@ import {
 import { fetchPinterestBoardImages } from './pinterest.js';
 import { generateMoodPlaylist } from './moodPlaylist.js';
 import { resolveCanvasVideo } from './canvasService.js';
+import { handleTelegramWebhookRequest } from './telegramWebhook.js';
 import { generateRecommendations } from '../music/recommendationEngine.js';
 import {
   buildRecoSnapshotTarget,
@@ -86,6 +88,7 @@ const ADMIN_RATE_MAX_REQ = 10;
 const moodRateBuckets = new Map<string, { count: number; resetAt: number }>();
 const moodUserRateBuckets = new Map<string, { count: number; resetAt: number }>();
 const adminRateBuckets = new Map<string, { count: number; resetAt: number }>();
+const tgWebhookBuckets = new Map<string, { count: number; resetAt: number }>();
 
 function getClientIp(req: Request): string {
   return (
@@ -93,19 +96,6 @@ function getClientIp(req: Request): string {
     req.headers.get('x-forwarded-for')?.split(',')[0] ||
     'unknown'
   ).trim();
-}
-
-function constantTimeEqual(a: string, b: string): boolean {
-  if (!a || !b) return false;
-  const enc = new TextEncoder();
-  const ab = enc.encode(a);
-  const bb = enc.encode(b);
-  const len = Math.max(ab.length, bb.length);
-  let diff = ab.length ^ bb.length;
-  for (let i = 0; i < len; i++) {
-    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
-  }
-  return diff === 0;
 }
 
 function checkBucketRateLimit(
@@ -2097,6 +2087,24 @@ export async function routeApiRequest(
     if (pathname === '/api/music/stream') return respond(await handleStreamRequest(req, env));
     if (pathname === '/api/pinterest-board') return respond(await handlePinterestRequest(req, env));
     if (pathname === '/api/mood-playlist') return respond(await handleMoodPlaylistRequest(req, env));
+    if (pathname === '/api/telegram-webhook') {
+      return await handleTelegramWebhookRequest(req, env, {
+        runDeepHealth: async (origin) => {
+          const res = await handleHealthRequest(new Request(`${origin}/api/health?deep=1`, { method: 'GET' }), env);
+          return res.json();
+        },
+        runSearchSanity: async (origin, query) => {
+          const res = await handleSearchRequest(
+            new Request(`${origin}/api/music/search?q=${encodeURIComponent(query)}&limit=3&page=1`, { method: 'GET' }),
+            env,
+            waitUntil
+          );
+          return res.json();
+        },
+        checkRateLimit: (key, maxReq, windowMs) => checkBucketRateLimit(tgWebhookBuckets, key, maxReq, windowMs),
+        getEnv: (key) => getEnv(env, key),
+      });
+    }
     return respond(jsonResponse({ error: 'API route not found' }, 404));
   } catch (err) {
     if (err instanceof RequestValidationError) {
