@@ -4,11 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Run mode (check or digest)'
+        description: 'Run mode (test = always send Telegram ping + direct curl test, check = alerts only, digest = summary)'
         required: true
-        default: 'check'
+        default: 'test'
         type: choice
         options:
+          - test
           - check
           - digest
   schedule:
@@ -50,6 +51,35 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/monitor-check.mjs
+
+      - name: Direct Telegram API curl test (manual test mode)
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.mode == 'test' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          TELEGRAM_BOT_TOKEN="$(printf '%s' "$TELEGRAM_BOT_TOKEN" | tr -d '[:space:]')"
+          TELEGRAM_CHAT_ID="$(printf '%s' "$TELEGRAM_CHAT_ID" | tr -d '[:space:]')"
+          export TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "::error::Missing GitHub Secrets — TELEGRAM_BOT_TOKEN set=$( [ -n "$TELEGRAM_BOT_TOKEN" ] && echo yes || echo no ), TELEGRAM_CHAT_ID set=$( [ -n "$TELEGRAM_CHAT_ID" ] && echo yes || echo no )"
+            exit 1
+          fi
+          PAYLOAD_FILE="$(mktemp)"
+          RESP_FILE="$(mktemp)"
+          CFG_FILE="$(mktemp)"
+          node -e 'const chatId=process.env.TELEGRAM_CHAT_ID; const repo=process.env.GITHUB_REPOSITORY; const runId=process.env.GITHUB_RUN_ID; process.stdout.write(JSON.stringify({ chat_id: chatId, text: `🔔 Travel Moods Direct Telegram Curl Test OK!\nRepo: ${repo}\nRun: https://github.com/${repo}/actions/runs/${runId}`, disable_web_page_preview: true }));' > "$PAYLOAD_FILE"
+          printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TELEGRAM_BOT_TOKEN" > "$CFG_FILE"
+          HTTP_CODE=$(curl -sS -o "$RESP_FILE" -w "%{http_code}" -K "$CFG_FILE" -H "Content-Type: application/json" --data-binary "@$PAYLOAD_FILE" || true)
+          rm -f "$CFG_FILE" "$PAYLOAD_FILE"
+          echo "Telegram API HTTP status: $HTTP_CODE"
+          cat "$RESP_FILE"
+          echo ""
+          rm -f "$RESP_FILE"
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::error::Direct Telegram curl test failed with HTTP $HTTP_CODE (401=bad token, 400=bad chat_id or /start not clicked, 429=rate limit)"
+            exit 1
+          fi
 
       - name: Persist monitor cooldown state
         if: always()

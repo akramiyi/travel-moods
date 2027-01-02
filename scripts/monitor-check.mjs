@@ -124,19 +124,94 @@ async function checkCloudflareDailyQuota(cfToken, accountId) {
   return { requests, errors, pctOfFreeQuota };
 }
 
-async function sendTelegramMessage(token, chatId, text) {
-  if (!token || !chatId) return { sent: false, reason: 'missing_secrets' };
-  const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text: text.slice(0, 3900),
-      disable_web_page_preview: true,
-    }),
-    signal: AbortSignal.timeout(10000),
-  });
-  return { sent: res.ok, status: res.status };
+export async function sendTelegramMessage(token, chatId, text, fetchImpl = fetch) {
+  const cleanToken = String(token || '').trim();
+  const cleanChatId = String(chatId || '').trim();
+  const hasToken = Boolean(cleanToken);
+  const hasChatId = Boolean(cleanChatId);
+  if (!hasToken || !hasChatId) {
+    const reason =
+      !hasToken && !hasChatId
+        ? 'missing_both_secrets'
+        : !hasToken
+        ? 'missing_bot_token'
+        : 'missing_chat_id';
+    const hint = !hasToken
+      ? 'Set TELEGRAM_BOT_TOKEN (from @BotFather) in GitHub Repo Settings -> Secrets and variables -> Actions.'
+      : 'Set TELEGRAM_CHAT_ID (numeric ID from @userinfobot) in GitHub Repo Settings -> Secrets and variables -> Actions.';
+    console.error(`[Telegram] Not sent (${reason}): ${hint}`);
+    return { sent: false, status: 0, reason, hint };
+  }
+
+  try {
+    const res = await fetchImpl(`https://api.telegram.org/bot${cleanToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: cleanChatId,
+        text: text.slice(0, 3900),
+        disable_web_page_preview: true,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const rawText = await res.text();
+    let payload = null;
+    try {
+      payload = JSON.parse(rawText);
+    } catch {
+      payload = null;
+    }
+
+    if (!res.ok || payload?.ok === false) {
+      const errorCode = Number(payload?.error_code || res.status || 0);
+      const description = String(payload?.description || res.statusText || rawText || 'Unknown error').slice(0, 240);
+      let hint = `Telegram API error (HTTP ${res.status}): ${description}`;
+      if (errorCode === 401 || res.status === 401) {
+        hint = '401 Unauthorized: TELEGRAM_BOT_TOKEN is invalid or revoked. Re-copy token from @BotFather without quotes/spaces.';
+      } else if (res.status === 400 && /chat not found/i.test(description)) {
+        hint = '400 Chat Not Found: Check TELEGRAM_CHAT_ID and make sure you clicked Start (/start) in your bot chat first.';
+      } else if (res.status === 400) {
+        hint = `400 Bad Request: ${description}`;
+      } else if (res.status === 403) {
+        hint = `403 Forbidden: Bot was blocked by user or lacks permission to message this chat (${description}).`;
+      } else if (res.status === 429) {
+        const retryAfter = payload?.parameters?.retry_after;
+        hint = `429 Rate Limited: Telegram throttled requests${retryAfter ? ` (retry after ${retryAfter}s)` : ''}.`;
+      }
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          component: 'telegram',
+          status: res.status,
+          errorCode,
+          description,
+          hint,
+        })
+      );
+      return {
+        sent: false,
+        status: res.status,
+        errorCode,
+        reason: 'telegram_api_error',
+        description,
+        hint,
+      };
+    }
+
+    const messageId = payload?.result?.message_id ?? null;
+    console.log(`[Telegram] Delivered successfully (HTTP ${res.status}, message_id=${messageId ?? 'unknown'})`);
+    return { sent: true, status: res.status, messageId };
+  } catch (err) {
+    const errMsg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+    console.error(`[Telegram] Request failed before response: ${errMsg}`);
+    return {
+      sent: false,
+      status: 0,
+      reason: 'network_error',
+      description: errMsg.slice(0, 240),
+      hint: 'Check network/DNS access to api.telegram.org or timeout settings.',
+    };
+  }
 }
 
 async function runMonitor() {
@@ -158,6 +233,12 @@ async function runMonitor() {
     checkedAt: new Date().toISOString(),
     mode,
     baseUrl,
+    secretsConfigured: {
+      telegramBotToken: Boolean(tgToken),
+      telegramChatId: Boolean(tgChatId),
+      adminToken: Boolean(adminToken),
+      cloudflareQuota: Boolean(cfToken && cfAccountId),
+    },
     checks: {},
   };
 
@@ -314,23 +395,10 @@ async function runMonitor() {
     console.warn('Unable to write cooldown state:', err?.message);
   }
 
-  // Send Telegram messages when appropriate
-  let telegramResult = null;
-  if (toSend.length > 0) {
+  const buildSummaryMessage = (headerTitle) => {
     const lines = [
-      `🔴 Travel Moods Alert (${host})`,
-      ...toSend.map((a) => `• [${a.key}] ${a.message}`),
-      `Time: ${new Date().toISOString()}`,
-    ];
-    telegramResult = await sendTelegramMessage(tgToken, tgChatId, lines.join('\n'));
-  } else if (recovered.length > 0) {
-    const msg = `✅ Travel Moods Recovered (${host}): ${recovered.join(', ')}`;
-    telegramResult = await sendTelegramMessage(tgToken, tgChatId, msg);
-  }
-
-  if (mode === 'digest') {
-    const digestLines = [
-      `📊 Travel Moods Daily Digest (09:00 IST)`,
+      headerTitle,
+      `• Overall: ${alerts.length === 0 ? '✅ ALL SYSTEMS HEALTHY' : `🔴 ${alerts.length} ALERT(S)`}`,
       `• Health: ${report.checks.health.ok ? 'OK' : 'ISSUE'} (${report.checks.health.ms}ms, circuit=${circuitState})`,
       `• Search Sanity: ${report.checks.searchSanity.ok ? 'OK' : 'FAIL'} (${report.checks.searchSanity.ms}ms, ${trackCount} tracks)`,
       report.checks.cacheStats
@@ -342,8 +410,58 @@ async function runMonitor() {
       cfQuota && !cfQuota.error
         ? `• Workers Daily Quota: ${cfQuota.requests}/100k (${cfQuota.pctOfFreeQuota}%, errors=${cfQuota.errors})`
         : null,
+      alerts.length > 0 ? `• Failing Checks: ${alerts.map((a) => `${a.key}: ${a.message}`).join(' | ')}` : null,
+      `• Checked At: ${report.checkedAt}`,
     ].filter(Boolean);
-    telegramResult = await sendTelegramMessage(tgToken, tgChatId, digestLines.join('\n'));
+    return lines.join('\n');
+  };
+
+  // Send Telegram messages when appropriate:
+  // - mode=test   -> ALWAYS send (success or failure) to verify bot token + chat_id delivery
+  // - mode=digest -> ALWAYS send daily summary
+  // - mode=check  -> send ONLY on new/expired-cooldown alerts or recovery (zero 30-min spam)
+  let telegramResult = null;
+  if (mode === 'test') {
+    telegramResult = await sendTelegramMessage(
+      tgToken,
+      tgChatId,
+      buildSummaryMessage(`🧪 Travel Moods Monitor Test (${host})`)
+    );
+  } else if (mode === 'digest') {
+    telegramResult = await sendTelegramMessage(
+      tgToken,
+      tgChatId,
+      buildSummaryMessage('📊 Travel Moods Daily Digest (09:00 IST)')
+    );
+  } else {
+    if (toSend.length > 0) {
+      const lines = [
+        `🔴 Travel Moods Alert (${host})`,
+        ...toSend.map((a) => `• [${a.key}] ${a.message}`),
+        `Time: ${new Date().toISOString()}`,
+      ];
+      telegramResult = await sendTelegramMessage(tgToken, tgChatId, lines.join('\n'));
+    } else if (recovered.length > 0) {
+      const msg = `✅ Travel Moods Recovered (${host}): ${recovered.join(', ')}`;
+      telegramResult = await sendTelegramMessage(tgToken, tgChatId, msg);
+    } else {
+      const secretsReady = Boolean(tgToken && tgChatId);
+      telegramResult = {
+        sent: false,
+        skipped: true,
+        reason: 'healthy_no_alerts',
+        secretsReady,
+      };
+      if (!secretsReady) {
+        console.warn(
+          '[Monitor] Mode=check passed cleanly, but TELEGRAM_BOT_TOKEN and/or TELEGRAM_CHAT_ID secrets are NOT set — alerts will not reach Telegram until added.'
+        );
+      } else {
+        console.log(
+          '[Monitor] Mode=check passed cleanly (0 alerts). Skipping Telegram message in check mode; use mode=test or mode=digest to force delivery.'
+        );
+      }
+    }
   }
 
   report.alertsTriggered = alerts.length;
@@ -352,9 +470,16 @@ async function runMonitor() {
   report.telegram = telegramResult;
 
   if (process.env.GITHUB_STEP_SUMMARY) {
+    const tgStatusText = telegramResult?.sent
+      ? `✅ Sent (HTTP ${telegramResult.status}, msg_id=${telegramResult.messageId ?? 'ok'})`
+      : telegramResult?.skipped
+      ? `⏭️ Skipped (${telegramResult.reason}; secretsReady=${telegramResult.secretsReady})`
+      : `❌ Failed (${telegramResult?.reason || 'unknown'}: ${telegramResult?.hint || telegramResult?.description || 'see logs'})`;
     const summaryMd = [
       '### Travel Moods Monitor Report',
       `- Checked At: \`${report.checkedAt}\` (mode: \`${mode}\`)`,
+      `- Secrets Present: \`TELEGRAM_BOT_TOKEN=${Boolean(tgToken)}\`, \`TELEGRAM_CHAT_ID=${Boolean(tgChatId)}\`, \`ADMIN_TOKEN=${Boolean(adminToken)}\``,
+      `- Telegram Delivery: **${tgStatusText}**`,
       `- Health: **${report.checks.health.ok ? 'OK' : 'FAIL'}** (circuit: \`${circuitState}\`, d1: \`${d1Ok}\`, jiosaavn: \`${jioOk}\`)`,
       `- Search Sanity ("kesariya"): **${report.checks.searchSanity.ok ? 'OK' : 'FAIL'}** (${trackCount} tracks, ${report.checks.searchSanity.ms}ms)`,
       `- OTA/Release SHA: \`${report.checks.otaAndRelease.otaSha}\` vs \`${report.checks.otaAndRelease.ghSha}\` (APK ${report.checks.otaAndRelease.apkSizeMb} MB)`,
@@ -366,8 +491,8 @@ async function runMonitor() {
   }
 
   console.log(JSON.stringify(report, null, 2));
-  // Fail exit only if core endpoint or search sanity is actively down so workflow badge stays accurate
-  if (!report.checks.health.ok || !report.checks.searchSanity.ok) {
+  // Fail exit if core endpoints failed OR explicit mode=test failed to deliver to Telegram
+  if (!report.checks.health.ok || !report.checks.searchSanity.ok || (mode === 'test' && !telegramResult?.sent)) {
     process.exitCode = 1;
   }
 }
