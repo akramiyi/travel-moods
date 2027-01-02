@@ -84,6 +84,7 @@ function getLegalPageFromPath(): LegalPageKind | null {
   if (path === '/privacy') return 'privacy';
   if (path === '/terms') return 'terms';
   if (path === '/dmca') return 'dmca';
+  if (path === '/status') return 'status';
   return null;
 }
 
@@ -577,7 +578,7 @@ function AppContent() {
   useEffect(() => {
     const onOpenLegal = (e: Event) => {
       const detail = (e as CustomEvent<LegalPageKind>).detail;
-      if (detail === 'privacy' || detail === 'terms' || detail === 'dmca') {
+      if (detail === 'privacy' || detail === 'terms' || detail === 'dmca' || detail === 'status') {
         openLegalPage(detail);
       }
     };

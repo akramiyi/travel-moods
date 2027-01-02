@@ -1,7 +1,38 @@
-import React, { useEffect } from 'react';
-import { ArrowLeft, FileText, Mail, ShieldCheck, Scale } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Activity, ArrowLeft, CheckCircle2, FileText, Mail, RefreshCw, ShieldCheck, Scale, AlertTriangle } from 'lucide-react';
+import { resolveApiUrl } from '../utils/capacitorAudio';
 
-export type LegalPageKind = 'privacy' | 'terms' | 'dmca';
+export type LegalPageKind = 'privacy' | 'terms' | 'dmca' | 'status';
+
+interface HealthStatusData {
+  status: string;
+  timestamp: string;
+  runtime: string;
+  latencyMs: number;
+  d1Bound: boolean;
+  services?: {
+    d1?: string;
+    jiosaavn?: string;
+    cache?: string;
+  };
+  circuitBreaker?: {
+    state?: string;
+    totalSuccesses?: number;
+    totalFailures?: number;
+    totalShortCircuits?: number;
+  };
+  cacheStats?: {
+    size?: number;
+    hitRate?: string;
+    hits?: number;
+    l2Hits?: number;
+    misses?: number;
+  };
+  deepChecks?: {
+    d1?: { ok?: boolean; latencyMs?: number };
+    jiosaavn?: { ok?: boolean; latencyMs?: number };
+  };
+}
 
 interface LegalPagesViewProps {
   page: LegalPageKind;
@@ -18,6 +49,33 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
   onSelectPage,
   onBackToApp,
 }) => {
+  const [statusData, setStatusData] = useState<HealthStatusData | null>(null);
+  const [statusLoading, setStatusLoading] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
+
+  const loadHealthStatus = useCallback(async (deep = false) => {
+    setStatusLoading(true);
+    setStatusError(null);
+    try {
+      const res = await fetch(resolveApiUrl(`/api/health${deep ? '?deep=1' : ''}`), {
+        cache: 'no-store',
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = (await res.json()) as HealthStatusData;
+      setStatusData(json);
+    } catch (err: any) {
+      setStatusError(err?.message || 'Unable to reach /api/health');
+    } finally {
+      setStatusLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (page === 'status') {
+      void loadHealthStatus(false);
+    }
+  }, [page, loadHealthStatus]);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -27,7 +85,9 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
         ? 'Privacy Policy — Travel Moods'
         : page === 'terms'
           ? 'Terms of Service — Travel Moods'
-          : 'DMCA & Copyright Notice — Travel Moods';
+          : page === 'status'
+            ? 'System Status — Travel Moods'
+            : 'DMCA & Copyright Notice — Travel Moods';
     document.title = label;
     return () => {
       document.title = prevTitle;
@@ -51,9 +111,10 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
             <span>Back to Travel Moods</span>
           </button>
 
-          <nav aria-label="Legal navigation" className="flex items-center gap-1.5">
+          <nav aria-label="Legal and status navigation" className="flex items-center gap-1.5 flex-wrap">
             {(
               [
+                { id: 'status', label: 'Status' },
                 { id: 'privacy', label: 'Privacy Policy' },
                 { id: 'terms', label: 'Terms of Service' },
                 { id: 'dmca', label: 'DMCA' },
@@ -83,6 +144,137 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
       </header>
 
       <main className="max-w-3xl mx-auto px-4 sm:px-6 pt-8 space-y-6">
+        {page === 'status' && (
+          <article className="space-y-6">
+            <div className="space-y-2 border-b border-white/10 pb-5 flex items-start justify-between gap-4 flex-wrap">
+              <div className="space-y-2">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#1ed760]/15 text-[#1ed760] text-xs font-bold">
+                  <Activity className="w-3.5 h-3.5" />
+                  <span>Live System Status</span>
+                </div>
+                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+                  Travel Moods Service Status
+                </h1>
+                <p className="text-xs text-[#a7a7a7]">
+                  Real-time edge health, Cloudflare D1 recommendations store, upstream circuit breaker, and caching telemetry.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={statusLoading}
+                  onClick={() => void loadHealthStatus(false)}
+                  className="px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${statusLoading ? 'animate-spin' : ''}`} />
+                  <span>Refresh</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={statusLoading}
+                  onClick={() => void loadHealthStatus(true)}
+                  className="px-3.5 py-2 rounded-full bg-[#1ed760] text-black text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Run Deep Upstream Check
+                </button>
+              </div>
+            </div>
+
+            {statusError && (
+              <div className="rounded-2xl bg-rose-950/50 border border-rose-500/40 p-4 text-xs text-rose-200 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{statusError}</span>
+              </div>
+            )}
+
+            {statusData ? (
+              <div className="space-y-4">
+                <div className="rounded-2xl bg-[#141414] border border-white/[0.08] p-5 flex items-center justify-between gap-4 flex-wrap">
+                  <div className="flex items-center gap-3">
+                    {statusData.status === 'ok' ? (
+                      <CheckCircle2 className="w-7 h-7 text-[#1ed760] shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-7 h-7 text-amber-400 shrink-0" />
+                    )}
+                    <div>
+                      <p className="text-lg font-black text-white">
+                        {statusData.status === 'ok'
+                          ? 'All Systems Operational'
+                          : 'Degraded Upstream — Fallback Active'}
+                      </p>
+                      <p className="text-xs text-[#a7a7a7]">
+                        Runtime: {statusData.runtime} • Edge latency: {statusData.latencyMs}ms • Updated:{' '}
+                        {new Date(statusData.timestamp).toLocaleTimeString()}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="rounded-2xl bg-[#141414] border border-white/[0.07] p-4 space-y-1">
+                    <p className="text-xs font-bold text-[#a7a7a7]">Cloudflare D1 Recommendations</p>
+                    <p className={`text-base font-extrabold ${statusData.d1Bound ? 'text-[#1ed760]' : 'text-amber-300'}`}>
+                      {statusData.d1Bound ? 'Connected (Bound)' : 'Fallback Mode'}
+                    </p>
+                    {statusData.deepChecks?.d1 && (
+                      <p className="text-[11px] text-[#b3b3b3]">
+                        Deep probe: {statusData.deepChecks.d1.ok ? 'Pass' : 'Fail'} ({statusData.deepChecks.d1.latencyMs ?? 0}ms)
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="rounded-2xl bg-[#141414] border border-white/[0.07] p-4 space-y-1">
+                    <p className="text-xs font-bold text-[#a7a7a7]">Music Catalog Circuit Breaker</p>
+                    <p
+                      className={`text-base font-extrabold ${
+                        statusData.circuitBreaker?.state === 'CLOSED'
+                          ? 'text-[#1ed760]'
+                          : 'text-amber-300'
+                      }`}
+                    >
+                      {statusData.circuitBreaker?.state || 'CLOSED'}
+                    </p>
+                    {statusData.deepChecks?.jiosaavn ? (
+                      <p className="text-[11px] text-[#b3b3b3]">
+                        Upstream probe: {statusData.deepChecks.jiosaavn.ok ? 'Healthy' : 'Unreachable'} (
+                        {statusData.deepChecks.jiosaavn.latencyMs ?? 0}ms)
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-[#b3b3b3]">
+                        Successes: {statusData.circuitBreaker?.totalSuccesses ?? 0} • Short-circuits:{' '}
+                        {statusData.circuitBreaker?.totalShortCircuits ?? 0}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="rounded-2xl bg-[#141414] border border-white/[0.07] p-4 space-y-1">
+                    <p className="text-xs font-bold text-[#a7a7a7]">Edge Isolate Cache Hit Rate</p>
+                    <p className="text-base font-extrabold text-white">
+                      {statusData.cacheStats?.hitRate || '0%'}
+                    </p>
+                    <p className="text-[11px] text-[#b3b3b3]">
+                      Entries: {statusData.cacheStats?.size ?? 0} • L1 Hits: {statusData.cacheStats?.hits ?? 0} • L2 Hits:{' '}
+                      {statusData.cacheStats?.l2Hits ?? 0}
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl bg-[#141414] border border-white/[0.07] p-4 space-y-1">
+                    <p className="text-xs font-bold text-[#a7a7a7]">Automated Monitoring</p>
+                    <p className="text-base font-extrabold text-white">Every 30m + Daily 09:00 IST</p>
+                    <p className="text-[11px] text-[#b3b3b3]">
+                      Checks edge health, search sanity, SSL certificate, Supabase Auth &amp; OTA release parity.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-[#141414] border border-white/[0.07] p-8 text-center text-xs text-[#a7a7a7]">
+                Checking live service health…
+              </div>
+            )}
+          </article>
+        )}
+
         {page === 'privacy' && (
           <article className="space-y-6">
             <div className="space-y-2 border-b border-white/10 pb-5">
@@ -260,6 +452,16 @@ export const LegalPagesView: React.FC<LegalPagesViewProps> = ({
         <footer className="pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs text-[#9c9c9c]">
           <span>© 2026 Travel Moods by {DEVELOPER_NAME} • https://travelmoods.sbs</span>
           <div className="flex flex-wrap items-center gap-4">
+            <a
+              href="/status"
+              onClick={(e) => {
+                e.preventDefault();
+                onSelectPage('status');
+              }}
+              className="hover:text-white underline underline-offset-4"
+            >
+              Status
+            </a>
             <a
               href="/privacy"
               onClick={(e) => {

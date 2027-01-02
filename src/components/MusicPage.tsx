@@ -178,6 +178,16 @@ import {
   resolveImportedQueries,
 } from '../utils/playlistTransfer';
 import {
+  cancelBulkOfflineQueue,
+  exportPlaylistM3uFile,
+  getBulkOfflineQueueState,
+  pauseBulkOfflineQueue,
+  resumeBulkOfflineQueue,
+  startBulkOfflineDownload,
+  subscribeBulkOfflineQueue,
+  type BulkOfflineProgressState,
+} from '../utils/offlineBatchQueue';
+import {
   User as SupabaseUser,
   CustomPlaylist,
   UserPreferences,
@@ -256,6 +266,9 @@ const DuoSheetModal = React.lazy(() =>
 );
 const AdminDuoSection = React.lazy(() =>
   import('./AdminDuoSection').then((m) => ({ default: m.AdminDuoSection }))
+);
+const AdminCacheStatsCard = React.lazy(() =>
+  import('./AdminCacheStatsCard').then((m) => ({ default: m.AdminCacheStatsCard }))
 );
 const ProfileViewsSuite = React.lazy(() =>
   import('./ProfileViews').then((m) => ({ default: m.ProfileViewsSuite }))
@@ -2275,6 +2288,40 @@ export const MusicPage: React.FC<MusicPageProps> = ({
       return next;
     });
   };
+
+  const [bulkOfflineState, setBulkOfflineState] = useState<BulkOfflineProgressState>(() =>
+    getBulkOfflineQueueState()
+  );
+  useEffect(() => subscribeBulkOfflineQueue(setBulkOfflineState), []);
+
+  const handleBulkOfflineDownload = useCallback(async (label: string, tracks: Track[]) => {
+    const res = await startBulkOfflineDownload(label, tracks);
+    if (!res.started) {
+      setPlaylistToast(res.reason || 'Could not start offline download');
+      window.setTimeout(() => setPlaylistToast(null), 2600);
+      return;
+    }
+    const notes: string[] = [];
+    if (res.cappedFrom) notes.push(`queued first 50 of ${res.cappedFrom}`);
+    if (res.alreadySaved) notes.push(`skipped ${res.alreadySaved} already offline`);
+    setPlaylistToast(
+      notes.length > 0
+        ? `Offline download started (${notes.join(', ')})`
+        : `Downloading "${label}" offline…`
+    );
+    window.setTimeout(() => setPlaylistToast(null), 3200);
+  }, []);
+
+  const handleExportM3u = useCallback(async (name: string, tracks: Track[], by?: string) => {
+    setPlaylistToast('Preparing .m3u playlist…');
+    const res = await exportPlaylistM3uFile(name, tracks, by);
+    setPlaylistToast(
+      res.ok
+        ? `Exported ${res.count} songs (.m3u)! Note: stream links expire in 1–3h.`
+        : 'Nothing to export'
+    );
+    window.setTimeout(() => setPlaylistToast(null), 3400);
+  }, []);
 
   const handleRemoveTrackFromPlaylist = async (playlistId: string, trackId: string) => {
     if (!requireAuth('Please sign up or sign in to edit playlists.')) return;
@@ -5602,6 +5649,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   >
                     DMCA
                   </a>
+                  <a
+                    href="/status"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      window.dispatchEvent(
+                        new CustomEvent('travel-moods-open-legal-page', { detail: 'status' })
+                      );
+                    }}
+                    className="hover:text-white cursor-pointer"
+                  >
+                    Status
+                  </a>
                   <button
                     type="button"
                     onClick={() => {
@@ -7255,6 +7314,18 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               className="text-white/80 hover:text-white underline underline-offset-4 transition-colors"
             >
               DMCA
+            </a>
+            <a
+              href="/status"
+              onClick={(e) => {
+                e.preventDefault();
+                window.dispatchEvent(
+                  new CustomEvent('travel-moods-open-legal-page', { detail: 'status' })
+                );
+              }}
+              className="text-white/80 hover:text-white underline underline-offset-4 transition-colors"
+            >
+              Status
             </a>
             <a
               href={GITHUB_REPO_URL}
@@ -10156,18 +10227,47 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   )}
                   <p className="text-xs text-[#b3b3b3]">{formatPlaylistStats(selectedCollection.tracks)}</p>
                   {selectedCollection.tracks.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onPlayQueue(selectedCollection.tracks, 0, selectedCollection.name);
-                        setSelectedCollection(null);
-                      }}
-                      className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#1ed760] hover:bg-[#3be477] hover:scale-[1.04] active:scale-95 text-black flex items-center justify-center shadow-xl cursor-pointer transition-all duration-[50ms]"
-                      aria-label={`Play ${selectedCollection.name}`}
-                      title="Play All"
-                    >
-                      <Play className="w-5 h-5 sm:w-6 sm:h-6 fill-current ml-0.5" />
-                    </button>
+                    <div className="flex items-center gap-2.5 flex-wrap pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onPlayQueue(selectedCollection.tracks, 0, selectedCollection.name);
+                          setSelectedCollection(null);
+                        }}
+                        className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#1ed760] hover:bg-[#3be477] hover:scale-[1.04] active:scale-95 text-black flex items-center justify-center shadow-xl cursor-pointer transition-all duration-[50ms]"
+                        aria-label={`Play ${selectedCollection.name}`}
+                        title="Play All"
+                      >
+                        <Play className="w-5 h-5 sm:w-6 sm:h-6 fill-current ml-0.5" />
+                      </button>
+                      {isNativeQueueAvailable() && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleBulkOfflineDownload(
+                              selectedCollection.name,
+                              selectedCollection.tracks
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
+                          title="Download up to 50 songs for offline APK playback"
+                        >
+                          <ArrowDownCircle className="w-4 h-4 text-[#1ed760]" />
+                          <span>Download Offline</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleExportM3u(selectedCollection.name, selectedCollection.tracks)
+                        }
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
+                        title="Export temporary .m3u playlist (VLC/Kodi)"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Export .m3u</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>
@@ -11316,6 +11416,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   </div>
 
                   <Suspense fallback={null}>
+                    <AdminCacheStatsCard />
                     <AdminDuoSection />
                   </Suspense>
 
@@ -12064,7 +12165,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             </div>
 
             {likedSongs.length > 0 && (
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2.5 flex-wrap">
                 <button
                   type="button"
                   onClick={() => onPlayQueue(likedSongs, 0, 'Liked Songs')}
@@ -12072,6 +12173,26 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   title="Play Liked Songs"
                 >
                   <Play className="w-5 h-5 fill-current ml-0.5" />
+                </button>
+                {isNativeQueueAvailable() && (
+                  <button
+                    type="button"
+                    onClick={() => void handleBulkOfflineDownload('Liked Songs', likedSongs)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
+                    title="Download up to 50 liked songs for offline APK playback"
+                  >
+                    <ArrowDownCircle className="w-4 h-4 text-[#1ed760]" />
+                    <span>Download Offline</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleExportM3u('Liked Songs', likedSongs, username || undefined)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
+                  title="Export temporary .m3u playlist (1-3h links)"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export .m3u</span>
                 </button>
               </div>
             )}
@@ -12694,6 +12815,37 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   >
                     Save to My Library
                   </button>
+                  {sharedPlaylistView.tracks.length > 0 && isNativeQueueAvailable() && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleBulkOfflineDownload(
+                          sharedPlaylistView.name,
+                          sharedPlaylistView.tracks
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
+                    >
+                      <ArrowDownCircle className="w-3.5 h-3.5 text-[#1ed760]" />
+                      <span>Download Offline</span>
+                    </button>
+                  )}
+                  {sharedPlaylistView.tracks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleExportM3u(
+                          sharedPlaylistView.name,
+                          sharedPlaylistView.tracks,
+                          sharedPlaylistView.by
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Export .m3u</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -12911,6 +13063,39 @@ export const MusicPage: React.FC<MusicPageProps> = ({
                   <Download className="w-3.5 h-3.5" />
                   <span>Export JSON</span>
                 </button>
+                {activeCustomPlaylist.tracks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleExportM3u(
+                        activeCustomPlaylist.name,
+                        activeCustomPlaylist.tracks,
+                        username || undefined
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
+                    title="Export lightweight .m3u playlist (temporary stream URLs)"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export .m3u</span>
+                  </button>
+                )}
+                {activeCustomPlaylist.tracks.length > 0 && isNativeQueueAvailable() && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleBulkOfflineDownload(
+                        activeCustomPlaylist.name,
+                        activeCustomPlaylist.tracks
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
+                    title="Download up to 50 songs offline via OfflineAudioStore"
+                  >
+                    <ArrowDownCircle className="w-3.5 h-3.5 text-[#1ed760]" />
+                    <span>Download Offline</span>
+                  </button>
+                )}
               </div>
 
               {/* Pic-1 Secondary Pill Row: + Add | Name and details */}
@@ -14653,6 +14838,57 @@ export const MusicPage: React.FC<MusicPageProps> = ({
           </div>
         </div>
       )}
+      {bulkOfflineState.active && (
+        <div
+          data-tm-bulk-offline-progress="true"
+          className="fixed left-3 right-3 sm:left-auto sm:right-6 sm:w-80 bottom-[calc(var(--tm-mini-bottom)+var(--tm-mini-h)+10px)] lg:bottom-[86px] z-[78] rounded-xl bg-[#181818]/95 backdrop-blur-md border border-[#1ed760]/40 p-3 shadow-2xl text-white space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="min-w-0 flex-1">
+              <p className="font-bold text-[#1ed760] truncate">
+                {bulkOfflineState.paused ? 'Paused' : 'Offline Sync'}: {bulkOfflineState.completed}/{bulkOfflineState.total}
+                {bulkOfflineState.skipped > 0 ? ` (${bulkOfflineState.skipped} skipped)` : ''}
+              </p>
+              <p className="text-[11px] text-[#b3b3b3] truncate">{bulkOfflineState.currentTitle}</p>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  bulkOfflineState.paused ? resumeBulkOfflineQueue() : pauseBulkOfflineQueue()
+                }
+                className="px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-bold cursor-pointer"
+              >
+                {bulkOfflineState.paused ? 'Resume' : 'Pause'}
+              </button>
+              <button
+                type="button"
+                aria-label="Cancel offline queue"
+                onClick={cancelBulkOfflineQueue}
+                className="p-1 rounded-full bg-white/10 hover:bg-rose-500/30 text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+          <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+            <div
+              className="h-full bg-[#1ed760] transition-all duration-300"
+              style={{
+                width: `${Math.min(
+                  100,
+                  Math.round(
+                    ((bulkOfflineState.completed + bulkOfflineState.failed) /
+                      Math.max(1, bulkOfflineState.total)) *
+                      100
+                  )
+                )}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
       <DuoReactionsOverlay
         reactions={duo.reactions}
         noteBanner={duo.activeNoteBanner}
